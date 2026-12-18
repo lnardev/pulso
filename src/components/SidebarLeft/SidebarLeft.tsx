@@ -1,5 +1,8 @@
 import { isMacOs } from "../../lib/platform";
 import { PanelToggle } from "../PanelToggle";
+import { AgentList } from "./AgentList";
+import { Footer } from "./Footer";
+import { WorkspaceList } from "./WorkspaceList";
 
 export function SidebarLeft() {
   return (
@@ -7,7 +10,9 @@ export function SidebarLeft() {
       <div data-tauri-drag-region className={`flex h-9 shrink-0 items-center px-2 ${isMacOs ? "pl-20" : ""}`}>
         <PanelToggle side="left" />
       </div>
-      <h2 className="px-3 py-2 text-xs text-muted">Workspaces</h2>
+      <WorkspaceList />
+      <AgentList />
+      <Footer />
     </section>
   );
 }

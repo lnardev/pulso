@@ -1,0 +1,47 @@
+import { Check, CircleAlert, CircleDashed } from "lucide-react";
+import type { AgentState } from "../../lib/tauri";
+import { type TerminalTab, useAppStore } from "../../store/useAppStore";
+
+const LOOK: Record<AgentState, { icon: typeof Check; color: string }> = {
+  working: { icon: CircleDashed, color: "text-amber-400" },
+  idle: { icon: Check, color: "text-muted" },
+  blocked: { icon: CircleAlert, color: "text-red-400" },
+};
+
+export function AgentList() {
+  const agents = useAppStore((state) => state.agents);
+  const tabs = useAppStore((state) => state.tabs);
+  const workspaces = useAppStore((state) => state.workspaces);
+  const selectTab = useAppStore((state) => state.selectTab);
+  const listed = agents.flatMap((agent) => {
+    const tab = tabs.find((candidate) => candidate.sessionId === agent.sessionId);
+    return tab ? [{ ...agent, tab }] : [];
+  });
+  if (listed.length === 0) return null;
+
+  const workspaceName = (tab: TerminalTab): string => workspaces.find((entry) => entry.id === tab.workspaceId)?.name ?? "Home";
+
+  return (
+    <div className="max-h-48 shrink-0 overflow-y-auto border-t border-border px-2 py-1">
+      <h2 className="px-1 py-1 text-xs text-muted">agents</h2>
+      <ul>
+        {listed.map(({ agent, state, tab }) => {
+          const { icon: Icon, color } = LOOK[state];
+          return (
+            <li key={tab.id}>
+              <button type="button" className="flex w-full items-start gap-2 rounded-md px-1 py-1 text-left hover:bg-hover" onClick={() => selectTab(tab.id)}>
+                <Icon size={14} aria-hidden className={`mt-0.5 shrink-0 ${color}`} />
+                <span className="min-w-0 font-mono text-xs">
+                  <span className="block truncate text-fg">
+                    {workspaceName(tab)} · {agent}
+                  </span>
+                  <span className={`block ${color}`}>{state}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { onPtyExit, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
+import { configLoad, configSave, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
 
 const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -14,6 +14,7 @@ describe("PTY IPC contract", () => {
     [() => ptyResize("s1", 100, 30), "pty_resize", { sessionId: "s1", cols: 100, rows: 30 }],
     [() => ptyKill("s1"), "pty_kill", { sessionId: "s1" }],
     [() => ptyAck("s1", 4096), "pty_ack", { sessionId: "s1", bytes: 4096 }],
+    [() => openInIde("/code/api", "zed"), "open_in_ide", { path: "/code/api", ide: "zed" }],
   ])("invokes the backend command %#", async (call, command, args) => {
     await call();
     expect(invoke).toHaveBeenCalledWith(command, args);
@@ -30,8 +31,41 @@ describe("PTY IPC contract", () => {
     expect(received).toEqual([new Uint8Array([226, 148, 128])]);
   });
 
+  it.each([
+    [hooksInstalled, "hooks_installed"],
+    [hooksInstall, "hooks_install"],
+    [hooksUninstall, "hooks_uninstall"],
+  ])("invokes a backend command without arguments %#", async (call, command) => {
+    await call();
+    expect(invoke).toHaveBeenCalledWith(command);
+  });
+
+  it("delivers the agent list whenever it changes", async () => {
+    const received: unknown[] = [];
+    await onAgentsChanged((agents) => received.push(agents));
+
+    const [event, handler] = listen.mock.calls[0];
+    handler({ payload: [{ sessionId: "s1", agent: "claude", state: "idle" }] });
+
+    expect(event).toBe("agents-changed");
+    expect(received).toEqual([[{ sessionId: "s1", agent: "claude", state: "idle" }]]);
+  });
+
   it("subscribes to the exit event of one session", async () => {
     await onPtyExit("s1", () => {});
     expect(listen.mock.calls[0][0]).toBe("pty-exit:s1");
+  });
+});
+
+describe("config IPC contract", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("loads and saves the whole configuration", async () => {
+    const config = { workspaces: [{ id: "w1", name: "api", path: "/code/api", archived: false }], ide: "zed", shell: null };
+
+    await configLoad();
+    await configSave(config);
+
+    expect(invoke.mock.calls).toEqual([["config_load"], ["config_save", { config }]]);
   });
 });

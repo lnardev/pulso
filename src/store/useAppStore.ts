@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { Agent, AppConfig, Workspace } from "../lib/tauri";
 
 export type PanelSide = "left" | "right";
 
@@ -7,11 +8,26 @@ export interface TerminalTab {
   number: number;
   title: string;
   exited: boolean;
+  /** `null` is the Home group, for terminals outside any workspace. */
+  workspaceId: string | null;
+  /** The PTY session shown by this tab, once it has one. */
+  sessionId: string | null;
 }
 
 export const tabLabel = (tab: TerminalTab): string => tab.title || `Terminal ${tab.number}`;
 
-interface AppState {
+interface AppState extends AppConfig {
+  activeWorkspaceId: string | null;
+  notice: string | null;
+  applyConfig: (config: AppConfig) => void;
+  setNotice: (notice: string) => void;
+  setIde: (ide: string | null) => void;
+  setShell: (shell: string | null) => void;
+  addWorkspace: (path: string) => void;
+  selectWorkspace: (id: string | null) => void;
+  /** Hides the workspace and closes its terminals. */
+  archiveWorkspace: (id: string) => void;
+  restoreWorkspace: (id: string) => void;
   tabs: TerminalTab[];
   activeTabId: string | null;
   nextTabNumber: number;
@@ -19,6 +35,9 @@ interface AppState {
   selectTab: (id: string) => void;
   closeTab: (id: string) => void;
   setTabTitle: (id: string, title: string) => void;
+  setSession: (id: string, sessionId: string) => void;
+  agents: Agent[];
+  setAgents: (agents: Agent[]) => void;
   markExited: (id: string) => void;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
@@ -30,7 +49,48 @@ interface AppState {
 const updateTab = (tabs: TerminalTab[], id: string, change: Partial<TerminalTab>): TerminalTab[] =>
   tabs.map((tab) => (tab.id === id ? { ...tab, ...change } : tab));
 
+const folderName = (path: string): string => path.split("/").filter(Boolean).pop() ?? path;
+
+const inWorkspace = (tabs: TerminalTab[], workspaceId: string | null): TerminalTab[] =>
+  tabs.filter((tab) => tab.workspaceId === workspaceId);
+
+const setArchived = (workspaces: Workspace[], id: string, archived: boolean): Workspace[] =>
+  workspaces.map((workspace) => (workspace.id === id ? { ...workspace, archived } : workspace));
+
+const activate = (tabs: TerminalTab[], workspaceId: string | null) => ({
+  activeWorkspaceId: workspaceId,
+  activeTabId: inWorkspace(tabs, workspaceId).at(-1)?.id ?? null,
+});
+
 export const useAppStore = create<AppState>()((set) => ({
+  workspaces: [],
+  ide: null,
+  shell: null,
+  activeWorkspaceId: null,
+  notice: null,
+  applyConfig: (config) => set(config),
+  setNotice: (notice) => set({ notice }),
+  setIde: (ide) => set({ ide }),
+  setShell: (shell) => set({ shell }),
+  addWorkspace: (path) =>
+    set((state) => {
+      const known = state.workspaces.find((workspace) => workspace.path === path);
+      if (known?.archived) return { workspaces: setArchived(state.workspaces, known.id, false), ...activate(state.tabs, known.id) };
+      if (known) return activate(state.tabs, known.id);
+      const workspace: Workspace = { id: crypto.randomUUID(), name: folderName(path), path, archived: false };
+      return { workspaces: [...state.workspaces, workspace], ...activate(state.tabs, workspace.id) };
+    }),
+  selectWorkspace: (id) => set((state) => activate(state.tabs, id)),
+  archiveWorkspace: (id) =>
+    set((state) => {
+      const workspaces = setArchived(state.workspaces, id, true);
+      const tabs = state.tabs.filter((tab) => tab.workspaceId !== id);
+      if (state.activeWorkspaceId !== id) return { workspaces, tabs };
+      const next = workspaces.find((workspace) => !workspace.archived)?.id ?? null;
+      return { workspaces, tabs, ...activate(tabs, next) };
+    }),
+  restoreWorkspace: (id) =>
+    set((state) => ({ workspaces: setArchived(state.workspaces, id, false), ...activate(state.tabs, id) })),
   leftCollapsed: false,
   rightCollapsed: false,
   tabs: [],
@@ -38,19 +98,35 @@ export const useAppStore = create<AppState>()((set) => ({
   nextTabNumber: 1,
   addTab: () =>
     set((state) => {
-      const tab: TerminalTab = { id: crypto.randomUUID(), number: state.nextTabNumber, title: "", exited: false };
+      const tab: TerminalTab = {
+        id: crypto.randomUUID(),
+        number: state.nextTabNumber,
+        title: "",
+        exited: false,
+        workspaceId: state.activeWorkspaceId,
+        sessionId: null,
+      };
       return { tabs: [...state.tabs, tab], activeTabId: tab.id, nextTabNumber: state.nextTabNumber + 1 };
     }),
-  selectTab: (id) => set({ activeTabId: id }),
+  selectTab: (id) =>
+    set((state) => ({
+      activeTabId: id,
+      activeWorkspaceId: state.tabs.find((tab) => tab.id === id)?.workspaceId ?? null,
+    })),
   closeTab: (id) =>
     set((state) => {
-      const index = state.tabs.findIndex((tab) => tab.id === id);
+      const closing = state.tabs.find((tab) => tab.id === id);
       const tabs = state.tabs.filter((tab) => tab.id !== id);
-      if (state.activeTabId !== id) return { tabs };
-      const neighbour = tabs[Math.max(index - 1, 0)];
+      if (!closing || state.activeTabId !== id) return { tabs };
+      const siblings = inWorkspace(state.tabs, closing.workspaceId);
+      const index = siblings.indexOf(closing);
+      const neighbour = siblings[index - 1] ?? siblings[index + 1];
       return { tabs, activeTabId: neighbour?.id ?? null };
     }),
   setTabTitle: (id, title) => set((state) => ({ tabs: updateTab(state.tabs, id, { title }) })),
+  setSession: (id, sessionId) => set((state) => ({ tabs: updateTab(state.tabs, id, { sessionId }) })),
+  agents: [],
+  setAgents: (agents) => set({ agents }),
   markExited: (id) => set((state) => ({ tabs: updateTab(state.tabs, id, { exited: true }) })),
   toggleLeftPanel: () => set((state) => ({ leftCollapsed: !state.leftCollapsed })),
   toggleRightPanel: () => set((state) => ({ rightCollapsed: !state.rightCollapsed })),

@@ -24,6 +24,8 @@ describe("TerminalPane", () => {
     render(<TerminalPane />);
     await spawned();
     expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/home/user", 80, 24);
+    const [sessionId] = ipc.onPtyOutput.mock.calls[0];
+    expect(useAppStore.getState().tabs[0].sessionId).toBe(sessionId);
   });
 
   it("kills the session and unsubscribes when the last tab closes, then offers a new one", async () => {
@@ -46,6 +48,7 @@ describe("TerminalPane", () => {
     await spawned();
     act(() => FakeTerminal.instances[0].titleHandler("vim plan.md"));
     expect(screen.getByRole("heading")).toHaveTextContent("vim plan.md");
+    expect(screen.queryByRole("button", { name: /^Open in/ })).not.toBeInTheDocument();
   });
 
   it("marks the tab when its shell exits", async () => {
@@ -60,5 +63,34 @@ describe("TerminalPane", () => {
     render(<TerminalPane />);
     expect(await screen.findByRole("alert")).toHaveTextContent("directory does not exist: /home/user");
     expect(screen.getByRole("tab")).toBeInTheDocument();
+  });
+});
+
+describe("TerminalPane with workspaces", () => {
+  beforeEach(() => {
+    resetTerminalMocks();
+    useAppStore.setState(useAppStore.getInitialState());
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addTab();
+  });
+
+  it("starts the shell in the workspace folder and names it in the header", async () => {
+    render(<TerminalPane />);
+    await spawned();
+    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/code/api", 80, 24);
+    expect(screen.getByRole("banner")).toHaveTextContent("api");
+    expect(screen.getByRole("button", { name: "Open in VS Code" })).toBeInTheDocument();
+  });
+
+  it("keeps sessions alive when another workspace is selected, showing only its tabs", async () => {
+    render(<TerminalPane />);
+    await spawned();
+
+    act(() => useAppStore.getState().addWorkspace("/code/web"));
+
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.getByText("No open terminals")).toBeInTheDocument();
+    expect(ipc.ptyKill).not.toHaveBeenCalled();
+    expect(ipc.ptySpawn).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,15 +2,17 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::BorrowedFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use tauri::{AppHandle, Emitter, State};
+
+use crate::{agents, config, hooks};
 
 const FALLBACK_SHELL: &str = "/bin/sh";
 const CHILD_POLL: Duration = Duration::from_millis(50);
@@ -40,6 +42,7 @@ struct FlowState {
     unacked: usize,
     paused: bool,
     mode: Mode,
+    last_output: Option<Instant>,
 }
 
 /// Holds output back while the frontend is behind, so it cannot pile up in memory.
@@ -67,6 +70,7 @@ impl Flow {
         let mut state = self.state();
         state.unacked += bytes;
         state.paused |= state.unacked >= HIGH_WATERMARK;
+        state.last_output = Some(Instant::now());
     }
 
     fn ack(&self, bytes: usize) {
@@ -74,6 +78,10 @@ impl Flow {
         state.unacked = state.unacked.saturating_sub(bytes);
         state.paused &= state.unacked > LOW_WATERMARK;
         self.changed.notify_all();
+    }
+
+    fn quiet_for(&self) -> Option<Duration> {
+        self.state().last_output.map(|at| at.elapsed())
     }
 
     /// Lets the remaining output through once the shell has ended.
@@ -112,6 +120,17 @@ pub struct PtyManager {
     shell: String,
     sessions: Sessions,
     next_generation: AtomicU64,
+    /// Where each session's agent hooks report, one file per session.
+    agent_dir: OnceLock<PathBuf>,
+}
+
+/// What is running in front of one terminal.
+pub struct Foreground {
+    pub session_id: String,
+    /// Leader of the terminal's foreground process group.
+    pub pid: i32,
+    /// Time since the last output; `None` before any.
+    pub quiet: Option<Duration>,
 }
 
 pub fn resolve_shell(configured: Option<&str>) -> String {
@@ -142,13 +161,18 @@ fn size(cols: u16, rows: u16) -> PtySize {
     }
 }
 
-fn shell_command(shell: &str, cwd: &Path) -> CommandBuilder {
+fn shell_command(shell: &str, cwd: &Path, agent_file: Option<&Path>) -> CommandBuilder {
     let mut command = CommandBuilder::new(shell);
     // Login shell: apps launched from the desktop do not inherit the user's PATH.
     command.arg("-l");
     command.cwd(cwd);
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
+    // Never inherit the file of a terminal that Pulso itself was started from.
+    match agent_file {
+        Some(file) => command.env(hooks::MARKER, file),
+        None => command.env_remove(hooks::MARKER),
+    }
     let has_locale = ["LC_ALL", "LC_CTYPE", "LANG"]
         .iter()
         .any(|key| std::env::var_os(key).is_some());
@@ -256,6 +280,48 @@ impl PtyManager {
             shell: shell.into(),
             sessions: Sessions::default(),
             next_generation: AtomicU64::new(0),
+            agent_dir: OnceLock::new(),
+        }
+    }
+
+    pub fn foreground(&self) -> Vec<Foreground> {
+        lock(&self.sessions)
+            .iter()
+            .filter_map(|(id, session)| {
+                Some(Foreground {
+                    session_id: id.clone(),
+                    pid: session.master.process_group_leader()?,
+                    quiet: session.flow.quiet_for(),
+                })
+            })
+            .collect()
+    }
+
+    pub fn report_agents_to(&self, dir: PathBuf) {
+        // Without the directory hooks write nothing and activity is used instead.
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let _ = self.agent_dir.set(dir);
+        }
+    }
+
+    pub fn agent_file(&self, id: &str) -> Option<PathBuf> {
+        let dir = self.agent_dir.get()?;
+        is_valid_id(id).then(|| dir.join(id))
+    }
+
+    pub fn default_shell(&self) -> &str {
+        &self.shell
+    }
+
+    /// The preferred shell when it exists, else the default and what to tell the user.
+    fn choose_shell<'a>(&'a self, preferred: Option<&'a str>) -> (&'a str, Option<String>) {
+        match preferred.filter(|path| !path.is_empty()) {
+            None => (&self.shell, None),
+            Some(path) if Path::new(path).is_file() => (path, None),
+            Some(path) => {
+                let notice = format!("Pulso: {path} not found, using {}\r\n", self.shell);
+                (&self.shell, Some(notice))
+            }
         }
     }
 
@@ -265,6 +331,7 @@ impl PtyManager {
         cwd: &Path,
         cols: u16,
         rows: u16,
+        preferred_shell: Option<&str>,
         sink: impl PtySink,
     ) -> Result<(), String> {
         if !is_valid_id(id) {
@@ -287,14 +354,20 @@ impl PtyManager {
             .try_clone_reader()
             .map_err(|error| error.to_string())?;
         let writer = input_handle(pty.master.as_ref())?;
+        let (shell, notice) = self.choose_shell(preferred_shell);
+        let agent_file = self.agent_file(id);
         let child = pty
             .slave
-            .spawn_command(shell_command(&self.shell, cwd))
+            .spawn_command(shell_command(shell, cwd, agent_file.as_deref()))
             .map_err(|error| error.to_string())?;
 
         let input = spawn_writer(writer);
         let flow = Arc::new(Flow::default());
         let sink: Arc<dyn PtySink> = Arc::new(sink);
+        // Sent before the reader starts, so it precedes the shell's own output.
+        if let Some(notice) = notice {
+            sink.output(notice.into_bytes());
+        }
         let drained = stream_output(reader, Arc::clone(&sink), Arc::clone(&flow));
 
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
@@ -318,6 +391,10 @@ impl PtyManager {
                 sessions.remove(&id);
             }
             drop(sessions);
+            if let Some(file) = agent_file {
+                // Usually there is no report to remove.
+                let _ = std::fs::remove_file(file);
+            }
             sink.exit();
         });
         Ok(())
@@ -390,11 +467,23 @@ pub fn pty_spawn(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
+    // An unreadable configuration must not stop terminals from opening.
+    let preferred = config::path(&app)
+        .and_then(|path| config::load(&path))
+        .ok()
+        .and_then(|config| config.shell);
     let sink = EventSink {
         app,
         id: session_id.clone(),
     };
-    manager.spawn(&session_id, Path::new(&cwd), cols, rows, sink)
+    manager.spawn(
+        &session_id,
+        Path::new(&cwd),
+        cols,
+        rows,
+        preferred.as_deref(),
+        sink,
+    )
 }
 
 #[tauri::command]
@@ -403,7 +492,11 @@ pub fn pty_write(
     session_id: String,
     data: String,
 ) -> Result<(), String> {
-    manager.write(&session_id, &data)
+    manager.write(&session_id, &data)?;
+    if let Some(file) = manager.agent_file(&session_id) {
+        agents::answered(&file, &data);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -455,7 +548,7 @@ mod tests {
     fn start(manager: &PtyManager, id: &str) -> Receiver<Event> {
         let (sink, events) = channel();
         manager
-            .spawn(id, &std::env::temp_dir(), 80, 24, sink)
+            .spawn(id, &std::env::temp_dir(), 80, 24, None, sink)
             .expect("spawn");
         events
     }
@@ -551,7 +644,7 @@ mod tests {
         let manager = manager();
         let (sink, _events) = channel();
         let error = manager
-            .spawn("a", Path::new("/nope/dir"), 80, 24, sink)
+            .spawn("a", Path::new("/nope/dir"), 80, 24, None, sink)
             .unwrap_err();
         assert!(error.contains("/nope/dir"), "{error}");
         assert_eq!(manager.write("a", "x"), Err("unknown session".into()));
@@ -562,7 +655,7 @@ mod tests {
         let manager = manager();
         let events = start(&manager, "a");
         let (sink, _other) = channel();
-        let duplicate = manager.spawn("a", &std::env::temp_dir(), 80, 24, sink);
+        let duplicate = manager.spawn("a", &std::env::temp_dir(), 80, 24, None, sink);
         assert_eq!(duplicate, Err("session already exists".into()));
         manager.write("a", "echo still_$((1))\n").expect("write");
         read_until(&events, "still_1");
@@ -573,7 +666,7 @@ mod tests {
         let manager = manager();
         for id in ["", "a b", "a.b"] {
             let (sink, _events) = channel();
-            let result = manager.spawn(id, &std::env::temp_dir(), 80, 24, sink);
+            let result = manager.spawn(id, &std::env::temp_dir(), 80, 24, None, sink);
             assert_eq!(result, Err("invalid session id".into()), "{id:?}");
         }
     }
@@ -694,5 +787,34 @@ mod tests {
             assert_eq!(manager.write("a", "x"), Err("unknown session".into()));
             wait_for_threads_to_end(&events);
         }
+    }
+
+    fn start_with_shell(manager: &PtyManager, shell: &str) -> Receiver<Event> {
+        let (sink, events) = channel();
+        manager
+            .spawn("a", &std::env::temp_dir(), 80, 24, Some(shell), sink)
+            .expect("spawn");
+        events
+    }
+
+    #[test]
+    fn a_preferred_shell_replaces_the_default() {
+        use std::os::unix::fs::PermissionsExt;
+        let script = std::env::temp_dir().join(format!("pulso-shell-{}", std::process::id()));
+        std::fs::write(&script, "#!/bin/sh\necho preferred_$((1))\nsleep 5\n").expect("write");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let manager = manager();
+        let events = start_with_shell(&manager, script.to_str().expect("utf-8"));
+        read_until(&events, "preferred_1");
+        let _ = std::fs::remove_file(&script);
+    }
+
+    #[test]
+    fn a_missing_preferred_shell_is_reported_and_replaced() {
+        let manager = manager();
+        let events = start_with_shell(&manager, "/nope/fish");
+        read_until(&events, "/nope/fish not found, using /bin/sh");
+        manager.write("a", "echo still_$((1))\n").expect("write");
+        read_until(&events, "still_1");
     }
 }

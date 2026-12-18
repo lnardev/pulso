@@ -1,5 +1,6 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../../store/useAppStore";
 import { FakeTerminal, fit, ipc, resetTerminalMocks } from "../../test/terminalMocks";
 import { XtermView } from "./XtermView";
 
@@ -15,7 +16,7 @@ describe("XtermView resizing", () => {
   beforeEach(resetTerminalMocks);
 
   it("forwards a new size to the session", async () => {
-    render(<XtermView tabId="t1" active />);
+    render(<XtermView tabId="t1" cwd={null} active />);
     await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
 
     fit.dimensions = { cols: 120, rows: 40 };
@@ -25,7 +26,7 @@ describe("XtermView resizing", () => {
   });
 
   it("never sends an empty size from a collapsed panel", async () => {
-    render(<XtermView tabId="t1" active />);
+    render(<XtermView tabId="t1" cwd={null} active />);
     await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
     ipc.ptyResize.mockClear();
 
@@ -40,7 +41,7 @@ describe("XtermView flow control", () => {
   beforeEach(resetTerminalMocks);
 
   it("acknowledges output only once the terminal has processed it", async () => {
-    render(<XtermView tabId="t1" active />);
+    render(<XtermView tabId="t1" cwd={null} active />);
     await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
 
     act(() => ipc.outputHandlers[0](new Uint8Array([108, 115, 10])));
@@ -48,5 +49,34 @@ describe("XtermView flow control", () => {
 
     act(() => FakeTerminal.instances[0].pendingWrites[0]());
     expect(ipc.ptyAck).toHaveBeenCalledWith(ipc.onPtyOutput.mock.calls[0][0], 3);
+  });
+});
+
+describe("XtermView when the session fails", () => {
+  beforeEach(() => {
+    resetTerminalMocks();
+    useAppStore.setState(useAppStore.getInitialState());
+    useAppStore.getState().addTab();
+  });
+
+  const tab = () => useAppStore.getState().tabs[0];
+
+  it("does not count a shell that never started as running", async () => {
+    ipc.ptySpawn.mockRejectedValueOnce("directory does not exist: /gone");
+    render(<XtermView tabId={tab().id} cwd="/gone" active />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("/gone");
+    expect(tab().exited).toBe(true);
+  });
+
+  it("keeps a started shell as running when only the follow-up resize fails", async () => {
+    ipc.ptySpawn.mockImplementationOnce(async () => {
+      FakeTerminal.instances[0].cols = 100;
+    });
+    ipc.ptyResize.mockRejectedValueOnce("resize failed");
+    render(<XtermView tabId={tab().id} cwd={null} active />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("resize failed");
+    expect(tab().exited).toBe(false);
   });
 });
