@@ -4,11 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { WorkspaceList } from "./WorkspaceList";
 
-const { pickDirectory, confirmArchive } = vi.hoisted(() => ({
-  pickDirectory: vi.fn<() => Promise<string | null>>(),
+const { confirmArchive } = vi.hoisted(() => ({
   confirmArchive: vi.fn<(name: string) => Promise<boolean>>(),
 }));
-vi.mock("../../lib/tauri", () => ({ pickDirectory, confirmArchive }));
+vi.mock("../../lib/tauri", () => ({ confirmArchive }));
 
 const group = (name: string) => screen.getByRole("group", { name });
 const add = () => userEvent.click(screen.getByRole("button", { name: "Add workspace" }));
@@ -24,28 +23,10 @@ describe("WorkspaceList", () => {
     expect(screen.getByRole("heading", { name: "Spaces" })).toBeInTheDocument();
   });
 
-  it("adds the chosen folder with a terminal in it", async () => {
-    pickDirectory.mockResolvedValue("/code/api");
+  it("asks to add a project", async () => {
     render(<WorkspaceList />);
     await add();
-    expect(within(group("api")).getByRole("button", { name: /Terminal 1$/ })).toHaveAttribute("aria-current", "true");
-  });
-
-  it("changes nothing when the dialog is cancelled", async () => {
-    pickDirectory.mockResolvedValue(null);
-    render(<WorkspaceList />);
-    await add();
-    expect(useAppStore.getState().workspaces).toEqual([]);
-    expect(useAppStore.getState().tabs).toEqual([]);
-  });
-
-  it("does not list the same folder twice", async () => {
-    pickDirectory.mockResolvedValue("/code/api");
-    render(<WorkspaceList />);
-    await add();
-    await add();
-    expect(screen.getAllByRole("group", { name: "api" })).toHaveLength(1);
-    expect(useAppStore.getState().tabs).toHaveLength(1);
+    expect(useAppStore.getState().addingProject).toBe(true);
   });
 
   it("groups sessions under their workspace and activates the one clicked", async () => {
@@ -63,11 +44,10 @@ describe("WorkspaceList", () => {
     expect(useAppStore.getState().activeTabId).toBe(useAppStore.getState().tabs[0].id);
   });
 
-  it("shows why settings or the dialog failed", async () => {
-    pickDirectory.mockRejectedValue("dialog unavailable");
+  it("shows the notices of failed actions", () => {
+    useAppStore.getState().setNotice("Could not add the project.");
     render(<WorkspaceList />);
-    await add();
-    expect(screen.getByRole("alert")).toHaveTextContent("dialog unavailable");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not add the project.");
   });
 });
 

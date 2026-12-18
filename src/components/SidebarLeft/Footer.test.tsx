@@ -41,4 +41,22 @@ describe("Footer", () => {
     expect(useAppStore.getState().shell).toBeNull();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("asks to add a project", async () => {
+    render(<Footer />);
+    await userEvent.click(screen.getByRole("button", { name: "Add project" }));
+    expect(useAppStore.getState().addingProject).toBe(true);
+  });
+
+  it("shows the archived workspaces, one window at a time, until Escape", async () => {
+    render(<Footer />);
+    const archived = screen.getByRole("button", { name: "Archived workspaces" });
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    await userEvent.click(archived);
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("Archived workspaces");
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
 });

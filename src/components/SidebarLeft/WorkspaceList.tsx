@@ -1,18 +1,6 @@
 import { Archive, Plus } from "lucide-react";
-import { confirmArchive, pickDirectory } from "../../lib/tauri";
+import { confirmArchive } from "../../lib/tauri";
 import { tabLabel, type TerminalTab, useAppStore } from "../../store/useAppStore";
-import { ArchivedList } from "./ArchivedList";
-
-async function addFolder(): Promise<void> {
-  try {
-    const path = await pickDirectory();
-    if (!path) return;
-    useAppStore.getState().addWorkspace(path);
-    if (useAppStore.getState().activeTabId === null) useAppStore.getState().addTab();
-  } catch (error) {
-    useAppStore.getState().setNotice(`Could not open the folder dialog. ${String(error)}`);
-  }
-}
 
 async function archive(id: string, name: string): Promise<void> {
   const running = useAppStore.getState().tabs.some((tab) => tab.workspaceId === id && !tab.exited);
@@ -96,7 +84,7 @@ export function WorkspaceList() {
     <div className="min-h-0 flex-1 overflow-y-auto px-2">
       <div className="flex items-center justify-between py-1 pl-1">
         <h2 className="text-xs text-muted">Spaces</h2>
-        <button type="button" className="icon-button" aria-label="Add workspace" title="Add workspace" onClick={() => void addFolder()}>
+        <button type="button" className="icon-button" aria-label="Add workspace" title="Add workspace" onClick={() => useAppStore.getState().setAddingProject(true)}>
           <Plus size={14} aria-hidden />
         </button>
       </div>
@@ -109,7 +97,6 @@ export function WorkspaceList() {
         <WorkspaceGroup key={workspace.id} id={workspace.id} name={workspace.name} path={workspace.path} />
       ))}
       {showHome && <WorkspaceGroup id={null} name="Home" />}
-      <ArchivedList />
     </div>
   );
 }

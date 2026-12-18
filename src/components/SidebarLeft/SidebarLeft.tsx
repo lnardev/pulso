@@ -1,9 +1,12 @@
+import { useAppStore } from "../../store/useAppStore";
 import { PanelToggle } from "../PanelToggle";
+import { AddProjectDialog } from "./AddProject/AddProjectDialog";
 import { AgentList } from "./AgentList";
 import { Footer } from "./Footer";
 import { WorkspaceList } from "./WorkspaceList";
 
 export function SidebarLeft() {
+  const adding = useAppStore((state) => state.addingProject);
   return (
     <section aria-label="Workspaces" className="flex h-full flex-col bg-surface">
       {/* The toggle sits on the right, clear of the macOS window buttons. */}
@@ -13,6 +16,7 @@ export function SidebarLeft() {
       <WorkspaceList />
       <AgentList />
       <Footer />
+      {adding && <AddProjectDialog onClose={() => useAppStore.getState().setAddingProject(false)} />}
     </section>
   );
 }

@@ -1,41 +1,30 @@
-import { ArchiveRestore, ChevronDown, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { ArchiveRestore } from "lucide-react";
+import { useEscape } from "../../lib/useEscape";
 import { useAppStore } from "../../store/useAppStore";
 
-export function ArchivedList() {
+/** The window listing the workspaces that were archived, to bring them back. */
+export function ArchivedList({ onClose }: { onClose: () => void }) {
   const workspaces = useAppStore((state) => state.workspaces);
   const restoreWorkspace = useAppStore((state) => state.restoreWorkspace);
-  const [open, setOpen] = useState(false);
   const archived = workspaces.filter((workspace) => workspace.archived);
-  if (archived.length === 0) return null;
-  const Chevron = open ? ChevronDown : ChevronRight;
+
+  useEscape(onClose);
 
   return (
-    <div className="mt-2">
-      <button type="button" aria-expanded={open} className="flex h-7 items-center gap-1 px-1 text-xs text-muted" onClick={() => setOpen(!open)}>
-        <Chevron size={12} aria-hidden />
-        Archived ({archived.length})
-      </button>
-      {open && (
-        <ul>
-          {archived.map((workspace) => (
-            <li key={workspace.id} className="flex h-7 items-center justify-between pl-5 pr-1 text-sm text-muted">
-              <span title={workspace.path} className="truncate">
-                {workspace.name}
-              </span>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={`Restore ${workspace.name}`}
-                title="Restore"
-                onClick={() => restoreWorkspace(workspace.id)}
-              >
-                <ArchiveRestore size={14} aria-hidden />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+    <div role="dialog" aria-label="Archived workspaces" className="absolute bottom-11 left-2 right-2 z-10 max-h-64 overflow-y-auto rounded-md border border-border bg-bg p-2 text-sm text-muted">
+      {archived.length === 0 && <p className="px-1 text-xs">No archived workspaces</p>}
+      <ul>
+        {archived.map((workspace) => (
+          <li key={workspace.id} className="flex h-7 items-center justify-between pl-1">
+            <span title={workspace.path} className="truncate">
+              {workspace.name}
+            </span>
+            <button type="button" className="icon-button" aria-label={`Restore ${workspace.name}`} title="Restore" onClick={() => restoreWorkspace(workspace.id)}>
+              <ArchiveRestore size={14} aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

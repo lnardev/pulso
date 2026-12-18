@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { EDITORS } from "../../lib/editors";
+import { useEscape } from "../../lib/useEscape";
 import { useAppStore } from "../../store/useAppStore";
 import { ExactStatus } from "./ExactStatus";
 
@@ -10,14 +11,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [draft, setDraft] = useState(shell ?? "");
   const commit = (): void => setShell(draft.trim() || null);
 
-  // Listens on the window so Escape still works once focus has left the dialog.
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
+  useEscape(onClose);
 
   return (
     <div
