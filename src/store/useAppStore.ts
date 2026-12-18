@@ -12,6 +12,8 @@ export interface TerminalTab {
   workspaceId: string | null;
   /** The PTY session shown by this tab, once it has one. */
   sessionId: string | null;
+  /** When the terminal was opened, in milliseconds since the epoch. */
+  openedAt: number;
 }
 
 export const tabLabel = (tab: TerminalTab): string => tab.title || `Terminal ${tab.number}`;
@@ -110,6 +112,7 @@ export const useAppStore = create<AppState>()((set) => ({
         exited: false,
         workspaceId: state.activeWorkspaceId,
         sessionId: null,
+        openedAt: Date.now(),
       };
       return { tabs: [...state.tabs, tab], activeTabId: tab.id, nextTabNumber: state.nextTabNumber + 1 };
     }),

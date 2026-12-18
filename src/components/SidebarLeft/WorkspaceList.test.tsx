@@ -1,6 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { WorkspaceList } from "./WorkspaceList";
 
@@ -13,14 +13,51 @@ const group = (name: string) => screen.getByRole("group", { name });
 const add = () => userEvent.click(screen.getByRole("button", { name: "Add workspace" }));
 
 describe("WorkspaceList", () => {
+  afterEach(() => void vi.useRealTimers());
+
   beforeEach(() => {
     vi.clearAllMocks();
     useAppStore.setState(useAppStore.getInitialState());
   });
 
-  it("is headed Spaces", () => {
+  it("is headed Workspaces", () => {
     render(<WorkspaceList />);
-    expect(screen.getByRole("heading", { name: "Spaces" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Workspaces" })).toBeInTheDocument();
+  });
+
+  it("shows each project with its initial on a colour of its own", () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addWorkspace("/code/web");
+    render(<WorkspaceList />);
+
+    const [api, web] = ["api", "web"].map((name) => within(group(name)).getByText(name.charAt(0)));
+    expect(api).toHaveAttribute("aria-hidden", "true");
+    expect(api.className).not.toBe(web.className);
+  });
+
+  it("folds the terminals of a project away and back", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addTab();
+    render(<WorkspaceList />);
+    const fold = within(group("api")).getByRole("button", { name: "Terminals of api" });
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+
+    await userEvent.click(fold);
+    expect(within(group("api")).queryByRole("button", { name: /Terminal 1/ })).not.toBeInTheDocument();
+
+    await userEvent.click(fold);
+    expect(within(group("api")).getByRole("button", { name: /Terminal 1/ })).toBeInTheDocument();
+  });
+
+  it("says how long each terminal has been open, as time passes", () => {
+    vi.useFakeTimers();
+    useAppStore.getState().addTab();
+    render(<WorkspaceList />);
+    expect(screen.getByRole("button", { name: /Terminal 1/ })).toHaveTextContent("now");
+
+    act(() => void vi.advanceTimersByTime(5 * 60_000));
+
+    expect(screen.getByRole("button", { name: /Terminal 1/ })).toHaveTextContent("5m");
   });
 
   it("asks to add a project", async () => {
@@ -38,7 +75,7 @@ describe("WorkspaceList", () => {
     render(<WorkspaceList />);
 
     expect(within(group("api")).getByRole("img", { name: "Process exited" })).toBeInTheDocument();
-    await userEvent.click(within(group("Home")).getByRole("button", { name: /Terminal 1$/ }));
+    await userEvent.click(within(group("Home")).getByRole("button", { name: /Terminal 1/ }));
 
     expect(useAppStore.getState().activeWorkspaceId).toBeNull();
     expect(useAppStore.getState().activeTabId).toBe(useAppStore.getState().tabs[0].id);
