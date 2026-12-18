@@ -25,7 +25,9 @@ export class FakeTerminal {
   cols = 80;
   rows = 24;
   titleHandler: (title: string) => void = () => {};
-  constructor() {
+  options: Record<string, unknown>;
+  constructor(options: Record<string, unknown> = {}) {
+    this.options = { ...options };
     FakeTerminal.instances.push(this);
   }
   loadAddon(): void {}

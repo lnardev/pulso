@@ -3,6 +3,7 @@ import { Group, Panel, type PanelImperativeHandle, Separator, useDefaultLayout, 
 import { SidebarLeft } from "./components/SidebarLeft/SidebarLeft";
 import { SidebarRight } from "./components/SidebarRight/SidebarRight";
 import { TerminalPane } from "./components/TerminalPane/TerminalPane";
+import { useAppearance } from "./lib/useAppearance";
 import { type PanelSide, useAppStore } from "./store/useAppStore";
 
 function useCollapsiblePanel(side: PanelSide, ref: RefObject<PanelImperativeHandle | null>) {
@@ -32,6 +33,7 @@ function useCollapsiblePanel(side: PanelSide, ref: RefObject<PanelImperativeHand
 }
 
 export function App() {
+  useAppearance();
   const leftRef = usePanelRef();
   const rightRef = usePanelRef();
   const left = useCollapsiblePanel("left", leftRef);

@@ -1,14 +1,13 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal } from "@xterm/xterm";
+import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { homeDir, onPtyExit, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../../lib/tauri";
+import { terminalOptions } from "../../lib/themes";
+import { useTheme } from "../../lib/useAppearance";
 import { useAppStore } from "../../store/useAppStore";
-
-const FONT_FAMILY =
-  '"JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Hack Nerd Font", "MesloLGS NF", ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace';
 
 /** Input, resize and acks can race the session ending; the exit event reports that. */
 const ignoreClosedSession = (): void => {};
@@ -27,12 +26,7 @@ function loadWebgl(terminal: Terminal): void {
 function startSession(container: HTMLElement, tabId: string, folder: string | null, onError: (message: string) => void) {
   const sessionId = crypto.randomUUID();
   useAppStore.getState().setSession(tabId, sessionId);
-  const terminal = new Terminal({
-    fontFamily: FONT_FAMILY,
-    fontSize: 13,
-    cursorBlink: true,
-    theme: { background: "#16181d", foreground: "#e6e8ee" },
-  });
+  const terminal = new Terminal({ cursorBlink: true });
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
   terminal.loadAddon(new WebLinksAddon());
@@ -90,6 +84,11 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
 
   return {
     focus: () => terminal.focus(),
+    restyle: (options: ITerminalOptions) => {
+      terminal.options = options;
+      // Another font changes how many cells fit.
+      resize();
+    },
     dispose: () => {
       disposed = true;
       cancelAnimationFrame(frame);
@@ -107,6 +106,9 @@ export function XtermView({ tabId, cwd, active }: { tabId: string; cwd: string |
   const folderRef = useRef(cwd);
   const sessionRef = useRef<ReturnType<typeof startSession>>(null);
   const [error, setError] = useState<string | null>(null);
+  const appearance = useAppStore((state) => state.appearance);
+  const theme = useTheme();
+  const options = useMemo(() => terminalOptions(appearance, theme), [appearance, theme]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -114,6 +116,9 @@ export function XtermView({ tabId, cwd, active }: { tabId: string; cwd: string |
     sessionRef.current = session;
     return session.dispose;
   }, [tabId]);
+
+  // After the session is created, so it also styles a new terminal.
+  useEffect(() => sessionRef.current?.restyle(options), [options, tabId]);
 
   useEffect(() => {
     if (active) sessionRef.current?.focus();
