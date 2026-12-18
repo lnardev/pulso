@@ -17,13 +17,12 @@ export function AgentList() {
     const tab = tabs.find((candidate) => candidate.sessionId === agent.sessionId);
     return tab ? [{ ...agent, tab }] : [];
   });
-  if (listed.length === 0) return null;
-
   const workspaceName = (tab: TerminalTab): string => workspaces.find((entry) => entry.id === tab.workspaceId)?.name ?? "Home";
 
   return (
-    <div className="max-h-48 shrink-0 overflow-y-auto border-t border-border px-2 py-1">
-      <h2 className="px-1 py-1 text-xs text-muted">agents</h2>
+    <div className="min-h-0 flex-1 overflow-y-auto border-t border-border px-2 py-1">
+      <h2 className="px-1 py-1 text-xs text-muted">Agents</h2>
+      {listed.length === 0 && <p className="px-1 py-1 text-sm text-muted">Agents show up here once they are running in a terminal.</p>}
       <ul>
         {listed.map(({ agent, state, tab }) => {
           const { icon: Icon, color } = LOOK[state];

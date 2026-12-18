@@ -52,16 +52,14 @@ function WorkspaceGroup({ id, name, path }: { id: string | null; name: string; p
 
   return (
     <div role="group" aria-label={name} className="mb-1">
-      <div className="group flex items-center rounded-md hover:bg-hover">
+      <div className={`group flex items-center rounded-md hover:bg-hover ${active ? "bg-hover" : ""}`}>
         <button
           type="button"
           title={path ?? name}
-          className={`flex h-8 min-w-0 flex-1 items-center gap-2 px-1 text-left text-sm ${active ? "text-fg" : "text-muted"}`}
+          className={`flex h-8 min-w-0 flex-1 items-center gap-2 px-1 text-left text-sm ${active ? "font-medium text-fg" : "text-muted"}`}
           onClick={() => selectWorkspace(id)}
         >
-          <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded bg-accent/20 text-xs uppercase text-accent">
-            {name.charAt(0)}
-          </span>
+          <span aria-hidden className="mx-1 size-2 shrink-0 rounded-full bg-teal-400" />
           <span className="truncate">{name}</span>
         </button>
         {id !== null && (
@@ -97,7 +95,7 @@ export function WorkspaceList() {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-2">
       <div className="flex items-center justify-between py-1 pl-1">
-        <h2 className="text-xs text-muted">Workspaces</h2>
+        <h2 className="text-xs text-muted">Spaces</h2>
         <button type="button" className="icon-button" aria-label="Add workspace" title="Add workspace" onClick={() => void addFolder()}>
           <Plus size={14} aria-hidden />
         </button>

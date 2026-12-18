@@ -17,10 +17,13 @@ function openSession(sessionId: string): string {
 describe("AgentList", () => {
   beforeEach(() => useAppStore.setState(useAppStore.getInitialState()));
 
-  it("is absent without agents, and ignores sessions that have no terminal", () => {
+  it("says when agents will show up, ignoring sessions that have no terminal", () => {
     state().setAgents([{ sessionId: "gone", agent: "claude", state: "idle" }]);
-    const { container } = render(<AgentList />);
-    expect(container).toBeEmptyDOMElement();
+    render(<AgentList />);
+
+    expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
+    expect(screen.getByText("Agents show up here once they are running in a terminal.")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("names each agent by workspace with its state, and goes to its terminal", async () => {
@@ -52,10 +55,11 @@ describe("AgentList", () => {
   it("drops the agent of a closed terminal", () => {
     const tab = openSession("s1");
     state().setAgents([{ sessionId: "s1", agent: "claude", state: "idle" }]);
-    const { container } = render(<AgentList />);
+    render(<AgentList />);
 
     act(() => state().closeTab(tab));
 
-    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText(/Agents show up here/)).toBeInTheDocument();
   });
 });

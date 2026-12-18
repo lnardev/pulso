@@ -19,6 +19,11 @@ describe("WorkspaceList", () => {
     useAppStore.setState(useAppStore.getInitialState());
   });
 
+  it("is headed Spaces", () => {
+    render(<WorkspaceList />);
+    expect(screen.getByRole("heading", { name: "Spaces" })).toBeInTheDocument();
+  });
+
   it("adds the chosen folder with a terminal in it", async () => {
     pickDirectory.mockResolvedValue("/code/api");
     render(<WorkspaceList />);
