@@ -1,0 +1,43 @@
+import { isMacOs } from "../../lib/platform";
+import { tabLabel, useAppStore } from "../../store/useAppStore";
+import { PanelToggle } from "../PanelToggle";
+import { TabBar } from "./TabBar";
+import { XtermView } from "./XtermView";
+
+export function TerminalPane() {
+  const leftCollapsed = useAppStore((state) => state.leftCollapsed);
+  const rightCollapsed = useAppStore((state) => state.rightCollapsed);
+
+  const tabs = useAppStore((state) => state.tabs);
+  const activeTabId = useAppStore((state) => state.activeTabId);
+  const addTab = useAppStore((state) => state.addTab);
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+
+  return (
+    <section aria-label="Terminal" className="flex h-full flex-col bg-bg">
+      <header
+        data-tauri-drag-region
+        className={`flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 ${leftCollapsed && isMacOs ? "pl-20" : ""}`}
+      >
+        {leftCollapsed && <PanelToggle side="left" />}
+        <h1 className="truncate text-sm">{activeTab ? tabLabel(activeTab) : "Pulso"}</h1>
+        <div className="ml-auto">{rightCollapsed && <PanelToggle side="right" />}</div>
+      </header>
+      {tabs.length > 0 ? (
+        <>
+          <TabBar />
+          {tabs.map((tab) => (
+            <XtermView key={tab.id} tabId={tab.id} active={tab.id === activeTabId} />
+          ))}
+        </>
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted">
+          <p>No open terminals</p>
+          <button type="button" className="rounded-md border border-border px-3 py-1.5 text-fg hover:bg-hover" onClick={addTab}>
+            New terminal
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

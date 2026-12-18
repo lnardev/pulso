@@ -1,0 +1,87 @@
+import { vi } from "vitest";
+
+export const ipc = {
+  homeDir: vi.fn(async () => "/home/user"),
+  ptySpawn: vi.fn(async () => {}),
+  ptyWrite: vi.fn(async () => {}),
+  ptyResize: vi.fn(async () => {}),
+  ptyKill: vi.fn(async () => {}),
+  ptyAck: vi.fn(async () => {}),
+  unlisten: vi.fn(),
+  exitHandlers: [] as Array<() => void>,
+  outputHandlers: [] as Array<(bytes: Uint8Array) => void>,
+  onPtyOutput: vi.fn(async (_sessionId: string, handler: (bytes: Uint8Array) => void) => {
+    ipc.outputHandlers.push(handler);
+    return ipc.unlisten;
+  }),
+  onPtyExit: vi.fn(async (_sessionId: string, handler: () => void) => {
+    ipc.exitHandlers.push(handler);
+    return ipc.unlisten;
+  }),
+};
+
+export class FakeTerminal {
+  static instances: FakeTerminal[] = [];
+  cols = 80;
+  rows = 24;
+  titleHandler: (title: string) => void = () => {};
+  constructor() {
+    FakeTerminal.instances.push(this);
+  }
+  loadAddon(): void {}
+  open(): void {}
+  pendingWrites: Array<() => void> = [];
+  write(_bytes: Uint8Array, processed: () => void): void {
+    this.pendingWrites.push(processed);
+  }
+  focus(): void {}
+  dispose(): void {}
+  onData(): void {}
+  onTitleChange(handler: (title: string) => void): void {
+    this.titleHandler = handler;
+  }
+}
+
+export const fit = {
+  dimensions: { cols: 80, rows: 24 },
+  observers: [] as Array<() => void>,
+};
+
+export class FakeFitAddon {
+  proposeDimensions(): { cols: number; rows: number } {
+    return fit.dimensions;
+  }
+  fit(): void {
+    const terminal = FakeTerminal.instances.at(-1);
+    if (terminal) Object.assign(terminal, fit.dimensions);
+  }
+}
+
+export class FakeAddon {
+  onContextLoss(): void {}
+  dispose(): void {}
+}
+
+export function resetTerminalMocks(): void {
+  vi.clearAllMocks();
+  ipc.exitHandlers.length = 0;
+  ipc.outputHandlers.length = 0;
+  FakeTerminal.instances.length = 0;
+  fit.dimensions = { cols: 80, rows: 24 };
+  fit.observers.length = 0;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        fit.observers.push(callback);
+      }
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+  vi.stubGlobal("requestAnimationFrame", (callback: () => void) => {
+    callback();
+    return 0;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+}

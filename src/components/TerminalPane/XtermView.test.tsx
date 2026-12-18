@@ -1,0 +1,52 @@
+import { act, render, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeTerminal, fit, ipc, resetTerminalMocks } from "../../test/terminalMocks";
+import { XtermView } from "./XtermView";
+
+vi.mock("../../lib/tauri", async () => (await import("../../test/terminalMocks")).ipc);
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("../../test/terminalMocks")).FakeTerminal }));
+vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("../../test/terminalMocks")).FakeFitAddon }));
+vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("../../test/terminalMocks")).FakeAddon }));
+vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("../../test/terminalMocks")).FakeAddon }));
+
+const resize = () => act(() => fit.observers.forEach((notify) => notify()));
+
+describe("XtermView resizing", () => {
+  beforeEach(resetTerminalMocks);
+
+  it("forwards a new size to the session", async () => {
+    render(<XtermView tabId="t1" active />);
+    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
+
+    fit.dimensions = { cols: 120, rows: 40 };
+    resize();
+
+    expect(ipc.ptyResize).toHaveBeenLastCalledWith(expect.any(String), 120, 40);
+  });
+
+  it("never sends an empty size from a collapsed panel", async () => {
+    render(<XtermView tabId="t1" active />);
+    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
+    ipc.ptyResize.mockClear();
+
+    fit.dimensions = { cols: 0, rows: 0 };
+    resize();
+
+    expect(ipc.ptyResize).not.toHaveBeenCalled();
+  });
+});
+
+describe("XtermView flow control", () => {
+  beforeEach(resetTerminalMocks);
+
+  it("acknowledges output only once the terminal has processed it", async () => {
+    render(<XtermView tabId="t1" active />);
+    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
+
+    act(() => ipc.outputHandlers[0](new Uint8Array([108, 115, 10])));
+    expect(ipc.ptyAck).not.toHaveBeenCalled();
+
+    act(() => FakeTerminal.instances[0].pendingWrites[0]());
+    expect(ipc.ptyAck).toHaveBeenCalledWith(ipc.onPtyOutput.mock.calls[0][0], 3);
+  });
+});
