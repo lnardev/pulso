@@ -4,6 +4,7 @@ mod files;
 mod git;
 mod hooks;
 mod ide;
+mod project;
 mod pty;
 
 use tauri::Manager;
@@ -12,6 +13,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::PtyManager::default())
+        .manage(project::Clones::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 app.state::<pty::PtyManager>()
@@ -31,6 +33,9 @@ pub fn run() {
             ide::open_in_ide,
             files::fs_read_dir,
             files::fs_search_files,
+            project::project_folders,
+            project::project_create,
+            project::project_clone,
             git::git_status,
             git::git_diff,
             git::git_branches,
@@ -39,6 +44,11 @@ pub fn run() {
             hooks::hooks_install,
             hooks::hooks_uninstall
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Pulso");
+        .build(tauri::generate_context!())
+        .expect("error while running Pulso")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<project::Clones>().stop_all();
+            }
+        });
 }

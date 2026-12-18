@@ -55,7 +55,7 @@ pub struct GitStatus {
     pub files: Vec<ChangedFile>,
 }
 
-fn git_command(dir: &Path) -> Command {
+pub(crate) fn git_command(dir: &Path) -> Command {
     let mut command = Command::new("git");
     command
         // A repository's own settings must not run programs just by being looked at.

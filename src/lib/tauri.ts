@@ -100,6 +100,22 @@ export const gitBranches = (cwd: string): Promise<BranchList> => invoke("git_bra
 export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean): Promise<void> =>
   invoke("git_checkout_branch", { cwd, branch, create });
 
+export interface Folder {
+  name: string;
+  path: string;
+  /** The path with the home directory written as `~`. */
+  label: string;
+}
+
+/** Folders to open as projects: completions of a typed path, or those matching `query` near `roots`. */
+export const projectFolders = (query: string, roots: string[]): Promise<Folder[]> => invoke("project_folders", { query, roots });
+
+/** Creates a folder inside `parent` and returns its path. */
+export const projectCreate = (parent: string, name: string): Promise<string> => invoke("project_create", { parent, name });
+
+/** Clones into a folder of `parent` and returns its path. */
+export const projectClone = (url: string, parent: string): Promise<string> => invoke("project_clone", { url, parent });
+
 export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number): Promise<void> =>
   invoke("pty_spawn", { sessionId, cwd, cols, rows });
 
