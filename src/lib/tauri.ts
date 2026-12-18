@@ -46,6 +46,17 @@ export const hooksInstall = (): Promise<void> => invoke("hooks_install");
 
 export const hooksUninstall = (): Promise<void> => invoke("hooks_uninstall");
 
+export interface FileNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+}
+
+export const fsReadDir = (path: string): Promise<FileNode[]> => invoke("fs_read_dir", { path });
+
+/** Files below `root` whose relative path contains `query`. */
+export const fsSearchFiles = (root: string, query: string): Promise<string[]> => invoke("fs_search_files", { root, query });
+
 export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number): Promise<void> =>
   invoke("pty_spawn", { sessionId, cwd, cols, rows });
 
