@@ -21,6 +21,9 @@ interface AppState extends AppConfig {
   notice: string | null;
   applyConfig: (config: AppConfig) => void;
   setNotice: (notice: string) => void;
+  /** Whether the Add project window is open. */
+  addingProject: boolean;
+  setAddingProject: (open: boolean) => void;
   setIde: (ide: string | null) => void;
   setShell: (shell: string | null) => void;
   addWorkspace: (path: string) => void;
@@ -70,6 +73,8 @@ export const useAppStore = create<AppState>()((set) => ({
   notice: null,
   applyConfig: (config) => set(config),
   setNotice: (notice) => set({ notice }),
+  addingProject: false,
+  setAddingProject: (addingProject) => set({ addingProject }),
   setIde: (ide) => set({ ide }),
   setShell: (shell) => set({ shell }),
   addWorkspace: (path) =>
