@@ -1,6 +1,7 @@
 mod agents;
 mod config;
 mod files;
+mod git;
 mod hooks;
 mod ide;
 mod pty;
@@ -30,6 +31,8 @@ pub fn run() {
             ide::open_in_ide,
             files::fs_read_dir,
             files::fs_search_files,
+            git::git_status,
+            git::git_diff,
             hooks::hooks_installed,
             hooks::hooks_install,
             hooks::hooks_uninstall
