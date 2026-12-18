@@ -57,6 +57,36 @@ export const fsReadDir = (path: string): Promise<FileNode[]> => invoke("fs_read_
 /** Files below `root` whose relative path contains `query`. */
 export const fsSearchFiles = (root: string, query: string): Promise<string[]> => invoke("fs_search_files", { root, query });
 
+/** Lines added and removed; `null` when they cannot be counted. */
+export interface LineStat {
+  added: number | null;
+  removed: number | null;
+}
+
+export type ChangeKind = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
+
+export interface ChangedFile {
+  /** Relative to the repository root. */
+  path: string;
+  oldPath: string | null;
+  kind: ChangeKind;
+  staged: LineStat | null;
+  unstaged: LineStat | null;
+}
+
+export interface GitStatus {
+  branch: string;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  files: ChangedFile[];
+}
+
+/** `null` when the folder is not inside a repository. */
+export const gitStatus = (cwd: string): Promise<GitStatus | null> => invoke("git_status", { cwd });
+
+export const gitDiff = (cwd: string, filePath: string, staged: boolean): Promise<string> => invoke("git_diff", { cwd, filePath, staged });
+
 export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number): Promise<void> =>
   invoke("pty_spawn", { sessionId, cwd, cols, rows });
 

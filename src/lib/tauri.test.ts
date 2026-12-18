@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configLoad, configSave, fsReadDir, fsSearchFiles, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
+import { configLoad, configSave, fsReadDir, fsSearchFiles, gitDiff, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
 
 const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -17,6 +17,8 @@ describe("PTY IPC contract", () => {
     [() => openInIde("/code/api", "zed"), "open_in_ide", { path: "/code/api", ide: "zed" }],
     [() => fsReadDir("/code/api"), "fs_read_dir", { path: "/code/api" }],
     [() => fsSearchFiles("/code/api", "main"), "fs_search_files", { root: "/code/api", query: "main" }],
+    [() => gitStatus("/code/api"), "git_status", { cwd: "/code/api" }],
+    [() => gitDiff("/code/api", "src/a.ts", true), "git_diff", { cwd: "/code/api", filePath: "src/a.ts", staged: true }],
   ])("invokes the backend command %#", async (call, command, args) => {
     await call();
     expect(invoke).toHaveBeenCalledWith(command, args);
