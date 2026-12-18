@@ -2,34 +2,20 @@ import { useState } from "react";
 import { useAppStore } from "../../store/useAppStore";
 import { PanelToggle } from "../PanelToggle";
 import { ChangesView } from "./Changes/ChangesView";
+import { DiffTab, type OpenedDiff } from "./Changes/DiffTab";
 import { FileSearch } from "./FileSearch";
 import { FileTree } from "./FileTree";
-
-const VIEWS = { files: "Files", changes: "Changes" } as const;
-
-type View = keyof typeof VIEWS;
+import { type InspectorView, InspectorTabs } from "./InspectorTabs";
 
 export function SidebarRight() {
   const workspace = useAppStore((state) => state.workspaces.find((entry) => entry.id === state.activeWorkspaceId));
-  const [view, setView] = useState<View>("files");
+  const [view, setView] = useState<InspectorView>("files");
+  const [opened, setOpened] = useState<OpenedDiff | null>(null);
 
   return (
     <section aria-label="Inspector" className="flex h-full flex-col bg-surface">
-      <div data-tauri-drag-region className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
-        <div role="tablist" aria-label="Inspector views" className="flex gap-1 text-sm">
-          {(Object.keys(VIEWS) as View[]).map((key) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={view === key}
-              className={`rounded-md px-2 py-0.5 ${view === key ? "bg-hover" : "text-muted hover:text-fg"}`}
-              onClick={() => setView(key)}
-            >
-              {VIEWS[key]}
-            </button>
-          ))}
-        </div>
+      <div data-tauri-drag-region className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-2">
+        <InspectorTabs active={view} onSelect={setView} />
         <PanelToggle side="right" />
       </div>
       {!workspace && (
@@ -43,7 +29,20 @@ export function SidebarRight() {
           </FileSearch>
         </div>
       )}
-      {workspace && view === "changes" && <ChangesView key={workspace.id} root={workspace.path} />}
+      {workspace && view !== "files" && (
+        // Stays mounted behind Diff: it keeps its filter and folders, and reads the repository.
+        <div hidden={view !== "changes"} className="flex min-h-0 flex-1 flex-col">
+          <ChangesView
+            key={workspace.id}
+            root={workspace.path}
+            onOpen={(path, filter) => {
+              setOpened({ root: workspace.path, path, filter });
+              setView("diff");
+            }}
+          />
+        </div>
+      )}
+      {workspace && view === "diff" && <DiffTab root={workspace.path} opened={opened} onBack={() => setView("changes")} />}
     </section>
   );
 }

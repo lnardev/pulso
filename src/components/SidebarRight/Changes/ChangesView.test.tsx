@@ -8,6 +8,8 @@ import { ChangesView } from "./ChangesView";
 const ipc = vi.hoisted(() => ({
   gitStatus: vi.fn(),
   gitDiff: vi.fn(async () => "@@ -1 +1 @@\n-old\n+new\n"),
+  gitBranches: vi.fn(async () => ({ current: "feature/x", local: ["feature/x", "main"], remote: [] })),
+  gitCheckoutBranch: vi.fn(async () => {}),
 }));
 vi.mock("../../../lib/tauri", () => ipc);
 
@@ -18,6 +20,7 @@ const files: ChangedFile[] = [
 ];
 const status = (changes: ChangedFile[]): GitStatus => ({ branch: "feature/x", upstream: "origin/feature/x", ahead: 2, behind: 1, files: changes });
 
+const onOpen = vi.fn();
 const row = (name: RegExp) => screen.findByRole("button", { name });
 const summary = () => screen.getByRole("group", { name: "Summary" });
 
@@ -29,7 +32,7 @@ describe("ChangesView", () => {
   });
 
   it("shows the branch, the totals and the changed files by folder", async () => {
-    render(<ChangesView root="/code/api" />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} />);
 
     expect(await row(/main\.rs.*\+5.*-1/)).toBeInTheDocument();
     expect(screen.getByText("feature/x")).toBeInTheDocument();
@@ -42,7 +45,7 @@ describe("ChangesView", () => {
   });
 
   it("filters the files and totals, and closes a folder", async () => {
-    render(<ChangesView root="/code/api" />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} />);
     await row(/main\.rs/);
 
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Filter changes" }), "staged");
@@ -53,18 +56,31 @@ describe("ChangesView", () => {
     expect(screen.queryByRole("button", { name: /main\.rs/ })).not.toBeInTheDocument();
   });
 
-  it("opens the diff of a file and returns to the list", async () => {
-    render(<ChangesView root="/code/api" />);
-    await userEvent.click(await row(/main\.rs/));
+  it("asks for the diff of the chosen file with the filter in use", async () => {
+    render(<ChangesView root="/code/api" onOpen={onOpen} />);
+    await row(/main\.rs/);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Filter changes" }), "staged");
 
-    expect((await screen.findAllByText("+new")).length).toBe(2);
+    await userEvent.click(screen.getByRole("button", { name: /main\.rs/ }));
 
-    await userEvent.click(screen.getByRole("button", { name: "Back to changes" }));
-    expect(screen.getByRole("button", { name: /main\.rs/ })).toBeInTheDocument();
+    expect(onOpen).toHaveBeenCalledWith("src/main.rs", "staged");
+    expect(ipc.gitDiff).not.toHaveBeenCalled();
+  });
+
+  it("reads the repository again after switching branches", async () => {
+    render(<ChangesView root="/code/api" onOpen={onOpen} />);
+    await row(/main\.rs/);
+    ipc.gitStatus.mockResolvedValue({ ...status([]), branch: "main" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Branch feature/x" }));
+    await userEvent.click(await screen.findByRole("option", { name: "main" }));
+
+    expect(await screen.findByRole("button", { name: "Branch main" })).toBeInTheDocument();
+    expect(screen.getByText("No changes")).toBeInTheDocument();
   });
 
   it("reads the repository again on refresh", async () => {
-    render(<ChangesView root="/code/api" />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} />);
     await row(/main\.rs/);
     ipc.gitStatus.mockResolvedValue(status([]));
 
@@ -78,7 +94,7 @@ describe("ChangesView", () => {
     ["when git cannot be read", () => ipc.gitStatus.mockRejectedValue("cannot run git"), "cannot run git"],
   ])("says so %s", async (_case, arrange, message) => {
     arrange();
-    render(<ChangesView root="/code/api" />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} />);
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
 });
