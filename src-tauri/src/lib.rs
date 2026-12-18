@@ -1,5 +1,6 @@
 mod agents;
 mod config;
+mod files;
 mod hooks;
 mod ide;
 mod pty;
@@ -27,6 +28,8 @@ pub fn run() {
             config::config_load,
             config::config_save,
             ide::open_in_ide,
+            files::fs_read_dir,
+            files::fs_search_files,
             hooks::hooks_installed,
             hooks::hooks_install,
             hooks::hooks_uninstall

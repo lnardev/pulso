@@ -12,12 +12,12 @@ const NOT_FOUND: i32 = 127;
 const LAUNCH: &str = r#"command -v "$PULSO_IDE" >/dev/null || exit 127; exec "$PULSO_IDE" "$PULSO_IDE_PATH""#;
 
 /// Runs through a login shell, which knows the user's PATH.
-fn launch(shell: &str, program: &str, folder: &Path) -> Result<(), String> {
+fn launch(shell: &str, program: &str, path: &Path) -> Result<(), String> {
     // No pipes: an editor that stays running would otherwise keep them open.
     let status = Command::new(shell)
         .args(["-l", "-c", LAUNCH])
         .env("PULSO_IDE", program)
-        .env("PULSO_IDE_PATH", folder)
+        .env("PULSO_IDE_PATH", path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -30,14 +30,15 @@ fn launch(shell: &str, program: &str, folder: &Path) -> Result<(), String> {
     }
 }
 
-pub fn open(shell: &str, ide: &str, folder: &Path) -> Result<(), String> {
+/// Opens a folder or a single file.
+pub fn open(shell: &str, ide: &str, path: &Path) -> Result<(), String> {
     if !EDITORS.contains(&ide) {
         return Err(format!("unsupported editor: {ide}"));
     }
-    if !folder.is_dir() {
-        return Err(format!("directory does not exist: {}", folder.display()));
+    if !path.exists() {
+        return Err(format!("path does not exist: {}", path.display()));
     }
-    launch(shell, ide, folder)
+    launch(shell, ide, path)
 }
 
 #[tauri::command(async)]
@@ -83,6 +84,18 @@ mod tests {
     fn a_program_that_is_not_installed_is_named_in_the_error() {
         let error = launch("/bin/sh", "pulso-no-such-ide", &temp_dir("absent")).unwrap_err();
         assert!(error.contains("pulso-no-such-ide is not installed"), "{error}");
+    }
+
+    #[test]
+    fn a_file_can_be_opened_but_not_a_missing_path() {
+        let dir = temp_dir("file");
+        let file = dir.join("main.rs");
+        fs::write(&file, "x").expect("write");
+        // `true` as the shell accepts the launch without starting a real editor.
+        open("/usr/bin/true", "zed", &file).expect("open a file");
+
+        let error = open("/usr/bin/true", "zed", &dir.join("gone")).unwrap_err();
+        assert!(error.starts_with("path does not exist"), "{error}");
     }
 
     #[test]

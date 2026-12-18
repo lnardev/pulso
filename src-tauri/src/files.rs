@@ -1,0 +1,210 @@
+//! Read-only listing and search of a workspace folder.
+use std::fs;
+use std::path::Path;
+
+use serde::Serialize;
+
+/// Folders that search skips: version control data and generated output.
+const NOT_SEARCHED: [&str; 3] = [".git", "node_modules", "target"];
+const MAX_RESULTS: usize = 200;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileNode {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// One folder's entries, folders first, without `.git`.
+pub fn read_dir(dir: &Path) -> Result<Vec<FileNode>, String> {
+    let fail = |error: std::io::Error| format!("cannot read {}: {error}", dir.display());
+    let mut nodes = Vec::new();
+    for entry in fs::read_dir(dir).map_err(fail)? {
+        let entry = entry.map_err(fail)?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == ".git" {
+            continue;
+        }
+        let path = entry.path();
+        nodes.push(FileNode {
+            name,
+            is_dir: path.is_dir(),
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
+    nodes.sort_by_cached_key(|node| (!node.is_dir, node.name.to_lowercase()));
+    Ok(nodes)
+}
+
+/// Relative paths of every file below `root`. Links to folders are not followed,
+/// and folders that cannot be read are skipped.
+fn files_below(root: &Path) -> Result<Vec<String>, String> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(dir) = pending.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if dir == root => {
+                return Err(format!("cannot read {}: {error}", root.display()));
+            }
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let skipped = NOT_SEARCHED.iter().any(|name| entry.file_name() == *name);
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                if !skipped {
+                    pending.push(path);
+                }
+            } else if !path.is_dir() {
+                if let Ok(relative) = path.strip_prefix(root) {
+                    files.push(relative.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Files whose relative path contains `query`, ignoring case; matches in the
+/// file name come first.
+pub fn search_files(root: &Path, query: &str) -> Result<Vec<String>, String> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ranked: Vec<(bool, String)> = files_below(root)?
+        .into_iter()
+        .filter(|path| path.to_lowercase().contains(&query))
+        .map(|path| {
+            let name = path.rsplit('/').next().unwrap_or_default().to_lowercase();
+            (!name.contains(&query), path)
+        })
+        .collect();
+    ranked.sort();
+    ranked.truncate(MAX_RESULTS);
+    Ok(ranked.into_iter().map(|(_, path)| path).collect())
+}
+
+#[tauri::command(async)]
+pub fn fs_read_dir(path: String) -> Result<Vec<FileNode>, String> {
+    read_dir(Path::new(&path))
+}
+
+#[tauri::command(async)]
+pub fn fs_search_files(root: String, query: String) -> Result<Vec<String>, String> {
+    search_files(Path::new(&root), &query)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::path::PathBuf;
+
+    fn tree(name: &str, files: &[&str]) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("pulso-files-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("root");
+        for file in files {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+            fs::write(path, "x").expect("write");
+        }
+        root
+    }
+
+    fn names(dir: &Path) -> Vec<(String, bool)> {
+        read_dir(dir)
+            .expect("read")
+            .into_iter()
+            .map(|node| (node.name, node.is_dir))
+            .collect()
+    }
+
+    #[test]
+    fn folders_come_first_and_names_ignore_case() {
+        let root = tree(
+            "order",
+            &["b.txt", "A.md", "src/x", "Docs/y", ".git/HEAD", ".env"],
+        );
+        let expected = [
+            ("Docs", true),
+            ("src", true),
+            (".env", false),
+            ("A.md", false),
+            ("b.txt", false),
+        ];
+        assert_eq!(
+            names(&root),
+            expected.map(|(name, is_dir)| (name.to_string(), is_dir))
+        );
+    }
+
+    #[test]
+    fn names_with_spaces_and_accents_keep_their_full_path() {
+        let root = tree("unicode", &["mi año \"1\".txt"]);
+        let nodes = read_dir(&root).expect("read");
+        assert_eq!(Path::new(&nodes[0].path), root.join("mi año \"1\".txt"));
+        assert_eq!(
+            search_files(&root, "AÑO").expect("search"),
+            ["mi año \"1\".txt"]
+        );
+    }
+
+    #[test]
+    fn an_empty_folder_lists_nothing() {
+        assert!(names(&tree("empty", &[])).is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_folder_fails_on_its_own() {
+        let root = tree("locked", &["locked/secret", "open.txt"]);
+        let locked = root.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
+
+        assert_eq!(names(&root).len(), 2);
+        assert!(read_dir(&locked).is_err());
+        assert_eq!(search_files(&root, "t").expect("search"), ["open.txt"]);
+
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+
+    #[test]
+    fn search_lists_name_matches_before_path_matches() {
+        let root = tree(
+            "rank",
+            &["api/zeta.rs", "src/Api.ts", "src/other.ts", "api/a/b.rs"],
+        );
+        assert_eq!(
+            search_files(&root, "api").expect("search"),
+            ["src/Api.ts", "api/a/b.rs", "api/zeta.rs"]
+        );
+        assert!(search_files(&root, "  ").expect("search").is_empty());
+    }
+
+    #[test]
+    fn search_skips_generated_folders_and_link_loops() {
+        let root = tree(
+            "skip",
+            &[
+                ".git/match",
+                "node_modules/p/match",
+                "target/match",
+                "src/match",
+            ],
+        );
+        symlink(&root, root.join("src/loop")).expect("symlink");
+        assert_eq!(search_files(&root, "match").expect("search"), ["src/match"]);
+    }
+
+    #[test]
+    fn search_returns_at_most_two_hundred_files() {
+        let files: Vec<String> = (0..250).map(|index| format!("file-{index:03}")).collect();
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let found = search_files(&tree("limit", &files), "file").expect("search");
+        assert_eq!(found.len(), 200);
+        assert_eq!(found[199], "file-199");
+    }
+}
