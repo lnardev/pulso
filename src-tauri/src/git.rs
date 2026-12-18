@@ -1,4 +1,4 @@
-//! Reads a repository through the `git` command line, never through a shell.
+//! Reads and changes a repository through the `git` command line, never through a shell.
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
@@ -344,6 +344,117 @@ pub fn diff(cwd: &Path, path: &str, staged: bool) -> Result<String, String> {
     capped_diff(&root, &args)
 }
 
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct BranchList {
+    /// The branch name, or the short commit when the head is detached.
+    pub current: String,
+    pub local: Vec<String>,
+    /// Named with their remote, as in `origin/main`.
+    pub remote: Vec<String>,
+}
+
+fn has_ref(root: &Path, name: &str) -> Result<bool, String> {
+    let status = git_command(root)
+        .args(["show-ref", "--verify", "--quiet", name])
+        .status()
+        .map_err(cannot_run)?;
+    Ok(status.success())
+}
+
+fn current_branch(root: &Path) -> Result<String, String> {
+    let head = match text(root, &["symbolic-ref", "--quiet", "HEAD"]) {
+        Ok(head) => head,
+        // A detached head names no branch.
+        Err(_) => text(root, &["rev-parse", "--short=7", "HEAD"])?,
+    };
+    Ok(head.trim_end().trim_start_matches("refs/heads/").to_string())
+}
+
+pub fn branches(cwd: &Path) -> Result<BranchList, String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    let listing = text(
+        &root,
+        &[
+            "for-each-ref",
+            "--format=%(refname)%00%(symref)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )?;
+    let mut list = BranchList {
+        current: current_branch(&root)?,
+        ..BranchList::default()
+    };
+    // A symbolic ref such as `origin/HEAD` is an alias of a branch already listed.
+    for name in listing.lines().filter_map(|line| line.strip_suffix('\0')) {
+        if let Some(local) = name.strip_prefix("refs/heads/") {
+            list.local.push(local.to_string());
+        } else if let Some(remote) = name.strip_prefix("refs/remotes/") {
+            list.remote.push(remote.to_string());
+        }
+    }
+    Ok(list)
+}
+
+/// Only a plain branch name: never an option, nor shorthand such as `@{-1}`.
+fn check_branch_name(root: &Path, name: &str) -> Result<(), String> {
+    let expanded = text(root, &["check-ref-format", "--branch", name])?;
+    // Git also accepts `@`, which every later command reads as `HEAD`.
+    if name == "@" || expanded.trim_end_matches('\n') != name {
+        return Err(format!("'{name}' is not a valid branch name"));
+    }
+    Ok(())
+}
+
+/// What to hand `git switch` for a branch that already exists. A remote one is
+/// reached through the local branch of the same name, only if that one tracks it.
+fn existing_target<'a>(root: &Path, branch: &'a str) -> Result<Vec<&'a str>, String> {
+    let is_local = |name: &str| has_ref(root, &format!("refs/heads/{name}"));
+    let remote = format!("refs/remotes/{branch}");
+    if is_local(branch)? || !has_ref(root, &remote)? {
+        return Ok(vec!["--no-guess", branch]);
+    }
+    let Some((_, local)) = branch.split_once('/') else {
+        return Ok(vec!["--track", branch]);
+    };
+    // The name comes from the repository, so it could read as an option.
+    check_branch_name(root, local)?;
+    if !is_local(local)? {
+        return Ok(vec!["--track", branch]);
+    }
+    let format = "--format=%(upstream)";
+    let tracked = text(root, &["for-each-ref", format, &format!("refs/heads/{local}")])?;
+    if tracked.trim_end() != remote {
+        return Err(format!("'{local}' already exists and does not track '{branch}'"));
+    }
+    Ok(vec!["--no-guess", local])
+}
+
+/// Switches to `branch`, or creates it from the current commit. Git is never
+/// forced and ignored files are never written over, so local content is either
+/// carried over or the switch is refused.
+pub fn checkout(cwd: &Path, branch: &str, create: bool) -> Result<(), String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    check_branch_name(&root, branch)?;
+    let mut args = vec!["switch", "--no-overwrite-ignore"];
+    args.extend(if create {
+        vec!["-c", branch]
+    } else {
+        existing_target(&root, branch)?
+    });
+    text(&root, &args).map(drop)
+}
+
+#[tauri::command(async)]
+pub fn git_branches(cwd: String) -> Result<BranchList, String> {
+    branches(Path::new(&cwd))
+}
+
+#[tauri::command(async)]
+pub fn git_checkout_branch(cwd: String, branch: String, create: bool) -> Result<(), String> {
+    checkout(Path::new(&cwd), &branch, create)
+}
+
 #[tauri::command(async)]
 pub fn git_status(cwd: String) -> Result<Option<GitStatus>, String> {
     status(Path::new(&cwd))
@@ -593,5 +704,169 @@ mod tests {
             "{}",
             &cut[cut.len() - 80..]
         );
+    }
+
+    fn current(dir: &Path) -> String {
+        branches(dir).expect("branches").current
+    }
+
+    /// A repository on `main` with one commit, holding `a` with "base".
+    fn committed(name: &str) -> PathBuf {
+        let dir = init(name);
+        write(&dir, "a", "base\n");
+        commit_all(&dir);
+        dir
+    }
+
+    /// Adds `origin/topic` and `origin/HEAD` as a fetch would have left them.
+    fn with_remote(dir: &Path) {
+        run(dir, &["remote", "add", "origin", "/nowhere"]);
+        run(dir, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+        run(dir, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/topic"]);
+    }
+
+    #[test]
+    fn branches_are_listed_by_origin_without_the_remote_head() {
+        let dir = committed("branches");
+        with_remote(&dir);
+        run(&dir, &["branch", "feature/x"]);
+
+        let list = branches(&dir).expect("branches");
+
+        assert_eq!(list.current, "main");
+        assert_eq!(list.local, ["feature/x", "main"]);
+        assert_eq!(list.remote, ["origin/topic"]);
+    }
+
+    #[test]
+    fn a_detached_head_is_shown_by_its_short_commit() {
+        let dir = committed("detached-branches");
+        run(&dir, &["switch", "-q", "--detach"]);
+
+        assert_eq!(current(&dir).len(), 7);
+    }
+
+    #[test]
+    fn switching_keeps_local_changes() {
+        let dir = committed("switch-keeps");
+        run(&dir, &["branch", "other"]);
+        write(&dir, "a", "edited\n");
+
+        checkout(&dir, "other", false).expect("switch");
+
+        assert_eq!(current(&dir), "other");
+        assert_eq!(fs::read_to_string(dir.join("a")).expect("a"), "edited\n");
+    }
+
+    #[test]
+    fn a_switch_that_would_overwrite_changes_is_refused() {
+        let dir = committed("switch-refused");
+        run(&dir, &["switch", "-q", "-c", "other"]);
+        write(&dir, "a", "theirs\n");
+        commit_all(&dir);
+        run(&dir, &["switch", "-q", "main"]);
+        write(&dir, "a", "mine\n");
+
+        let error = checkout(&dir, "other", false).expect_err("refused");
+
+        assert!(error.contains("overwritten"), "{error}");
+        assert_eq!(current(&dir), "main");
+        assert_eq!(fs::read_to_string(dir.join("a")).expect("a"), "mine\n");
+    }
+
+    #[test]
+    fn a_new_branch_is_created_once() {
+        let dir = committed("create-branch");
+
+        checkout(&dir, "feature/new", true).expect("create");
+        assert_eq!(current(&dir), "feature/new");
+
+        let error = checkout(&dir, "main", true).expect_err("it exists");
+        assert!(error.contains("already exists"), "{error}");
+        assert_eq!(current(&dir), "feature/new");
+    }
+
+    #[test]
+    fn a_name_that_is_not_a_branch_name_never_reaches_switch() {
+        let dir = committed("bad-names");
+        run(&dir, &["switch", "-q", "-c", "other"]);
+        run(&dir, &["switch", "-q", "main"]);
+
+        for name in ["-", "-x", "--force", "--detach", "a..b", "with space", "@{-1}", "@", ""] {
+            for create in [false, true] {
+                assert!(checkout(&dir, name, create).is_err(), "{name:?} {create}");
+            }
+        }
+        assert_eq!(current(&dir), "main");
+        assert_eq!(branches(&dir).expect("branches").local, ["main", "other"]);
+    }
+
+    #[test]
+    fn choosing_a_remote_branch_tracks_it_in_a_local_one() {
+        let dir = committed("track-remote");
+        with_remote(&dir);
+
+        checkout(&dir, "origin/topic", false).expect("track");
+        assert_eq!(current(&dir), "topic");
+        assert_eq!(read_status(&dir).upstream.as_deref(), Some("origin/topic"));
+
+        run(&dir, &["switch", "-q", "main"]);
+        checkout(&dir, "origin/topic", false).expect("the local one already exists");
+        assert_eq!(current(&dir), "topic");
+    }
+
+    #[test]
+    fn a_local_name_taken_from_a_remote_branch_is_never_an_option() {
+        let dir = committed("option-local");
+        run(&dir, &["switch", "-q", "-c", "dev"]);
+        run(&dir, &["switch", "-q", "main"]);
+        write(&dir, "a", "only on main\n");
+        commit_all(&dir);
+        run(&dir, &["switch", "-q", "dev"]);
+        with_remote(&dir);
+        let main = text(&dir, &["rev-parse", "main"]).expect("main");
+        run(&dir, &["update-ref", "refs/remotes/origin/-Cmain", "HEAD"]);
+
+        assert!(checkout(&dir, "origin/-Cmain", false).is_err(), "no local one");
+        run(&dir, &["update-ref", "refs/heads/-Cmain", "HEAD"]);
+        assert!(checkout(&dir, "origin/-Cmain", false).is_err(), "a local one");
+
+        assert_eq!(text(&dir, &["rev-parse", "main"]).expect("main"), main);
+        assert_eq!(current(&dir), "dev");
+    }
+
+    #[test]
+    fn switching_never_writes_over_an_ignored_file() {
+        let dir = committed("ignored-kept");
+        with_remote(&dir);
+        run(&dir, &["switch", "-q", "-c", "other"]);
+        write(&dir, "local.conf", "theirs\n");
+        commit_all(&dir);
+        run(&dir, &["update-ref", "refs/remotes/origin/settings", "HEAD"]);
+        run(&dir, &["switch", "-q", "main"]);
+        write(&dir, ".git/info/exclude", "local.conf\n");
+        write(&dir, "local.conf", "mine\n");
+
+        for branch in ["other", "origin/settings"] {
+            let error = checkout(&dir, branch, false).expect_err("refused");
+            assert!(error.contains("overwritten"), "{branch}: {error}");
+        }
+        assert_eq!(current(&dir), "main");
+        assert_eq!(fs::read_to_string(dir.join("local.conf")).expect("conf"), "mine\n");
+    }
+
+    #[test]
+    fn a_local_branch_that_does_not_track_the_chosen_one_is_not_taken_for_it() {
+        let dir = committed("unrelated-local");
+        with_remote(&dir);
+        run(&dir, &["remote", "add", "upstream", "/elsewhere"]);
+        run(&dir, &["update-ref", "refs/remotes/upstream/topic", "HEAD"]);
+        checkout(&dir, "origin/topic", false).expect("track origin");
+        run(&dir, &["switch", "-q", "main"]);
+
+        let error = checkout(&dir, "upstream/topic", false).expect_err("another one");
+
+        assert!(error.contains("does not track 'upstream/topic'"), "{error}");
+        assert_eq!(current(&dir), "main");
     }
 }

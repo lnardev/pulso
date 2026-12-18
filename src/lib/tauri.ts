@@ -87,6 +87,19 @@ export const gitStatus = (cwd: string): Promise<GitStatus | null> => invoke("git
 
 export const gitDiff = (cwd: string, filePath: string, staged: boolean): Promise<string> => invoke("git_diff", { cwd, filePath, staged });
 
+export interface BranchList {
+  current: string;
+  local: string[];
+  /** Named with their remote, as in `origin/main`. */
+  remote: string[];
+}
+
+export const gitBranches = (cwd: string): Promise<BranchList> => invoke("git_branches", { cwd });
+
+/** Switches to a branch, or creates it from the current commit. Local changes are never discarded. */
+export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean): Promise<void> =>
+  invoke("git_checkout_branch", { cwd, branch, create });
+
 export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number): Promise<void> =>
   invoke("pty_spawn", { sessionId, cwd, cols, rows });
 

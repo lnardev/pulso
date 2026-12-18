@@ -33,6 +33,8 @@ pub fn run() {
             files::fs_search_files,
             git::git_status,
             git::git_diff,
+            git::git_branches,
+            git::git_checkout_branch,
             hooks::hooks_installed,
             hooks::hooks_install,
             hooks::hooks_uninstall
