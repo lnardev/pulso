@@ -1,50 +1,70 @@
+import { Palette, SlidersHorizontal, X } from "lucide-react";
 import { useState } from "react";
-import { EDITORS } from "../../lib/editors";
+import { createPortal } from "react-dom";
 import { useEscape } from "../../lib/useEscape";
-import { useAppStore } from "../../store/useAppStore";
-import { ExactStatus } from "./ExactStatus";
+import { FontSection } from "./Settings/FontSection";
+import { GeneralSettings } from "./Settings/GeneralSettings";
+import { ThemeSection } from "./Settings/ThemeSection";
 
-const FIELD = "mt-1 w-full rounded-md border border-border bg-surface px-2 py-1 text-sm text-fg";
+const TABS = [
+  { id: "look", label: "Look", icon: Palette },
+  { id: "general", label: "General", icon: SlidersHorizontal },
+] as const;
+
+type TabId = (typeof TABS)[number]["id"];
+
+function Sidebar({ active, onSelect }: { active: TabId; onSelect: (tab: TabId) => void }) {
+  return (
+    <div className="flex w-44 shrink-0 flex-col gap-3 border-r border-border p-3">
+      <h2 className="px-2 text-base font-medium text-fg">Settings</h2>
+      <div role="tablist" aria-label="Settings sections" aria-orientation="vertical" className="flex flex-col gap-1">
+        {TABS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={id === active}
+            className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${id === active ? "bg-hover text-fg" : "text-muted hover:text-fg"}`}
+            onClick={() => onSelect(id)}
+          >
+            <Icon size={14} aria-hidden />
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
-  const { ide, shell, setIde, setShell } = useAppStore();
-  const [draft, setDraft] = useState(shell ?? "");
-  const commit = (): void => setShell(draft.trim() || null);
-
+  const [tab, setTab] = useState<TabId>("look");
   useEscape(onClose);
+  const closeFromOutside = (): void => {
+    // A field being written saves when it loses focus, which closing first would skip.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    onClose();
+  };
 
-  return (
-    <div
-      role="dialog"
-      aria-label="Settings"
-      className="absolute bottom-10 left-2 right-2 z-10 flex flex-col gap-3 rounded-md border border-border bg-bg p-3 text-xs text-muted"
-    >
-      <label>
-        Editor
-        <select autoFocus className={FIELD} value={ide ?? ""} onChange={(event) => setIde(event.target.value || null)}>
-          <option value="">Default</option>
-          {Object.entries(EDITORS).map(([command, name]) => (
-            <option key={command} value={command}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Shell
-        <input
-          type="text"
-          className={FIELD}
-          placeholder="Default ($SHELL)"
-          spellCheck={false}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => event.key === "Enter" && commit()}
-        />
-      </label>
-      <p>The shell applies to new terminals.</p>
-      <ExactStatus />
-    </div>
+  // In the body, so it is centred on the window and not on the panel that opened it.
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onPointerDown={(event) => event.target === event.currentTarget && closeFromOutside()}>
+      <div role="dialog" aria-modal="true" aria-label="Settings" className="relative flex h-[38rem] max-h-full w-[54rem] max-w-full overflow-hidden rounded-2xl border border-border bg-bg shadow-2xl">
+        <Sidebar active={tab} onSelect={setTab} />
+        <div role="tabpanel" className="min-w-0 flex-1 overflow-y-auto px-6 pb-2 pt-12">
+          {tab === "look" ? (
+            <>
+              <ThemeSection />
+              <FontSection />
+            </>
+          ) : (
+            <GeneralSettings />
+          )}
+        </div>
+        <button type="button" autoFocus className="icon-button absolute right-3 top-3" aria-label="Close" onClick={onClose}>
+          <X size={16} aria-hidden />
+        </button>
+      </div>
+    </div>,
+    document.body,
   );
 }

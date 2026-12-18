@@ -21,6 +21,7 @@ describe("Footer", () => {
     const user = userEvent.setup();
     render(<Footer />);
     await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("tab", { name: "General" }));
 
     await user.selectOptions(screen.getByRole("combobox", { name: "Editor" }), "Zed");
     await user.type(screen.getByRole("textbox", { name: "Shell" }), "  /bin/bash {Enter}");
@@ -33,6 +34,7 @@ describe("Footer", () => {
     const user = userEvent.setup();
     render(<Footer />);
     await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("tab", { name: "General" }));
 
     await user.clear(screen.getByRole("textbox", { name: "Shell" }));
     await user.tab();
@@ -52,6 +54,7 @@ describe("Footer", () => {
     render(<Footer />);
     const archived = screen.getByRole("button", { name: "Archived workspaces" });
     await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
 
     await userEvent.click(archived);
     expect(screen.getByRole("dialog")).toHaveAccessibleName("Archived workspaces");

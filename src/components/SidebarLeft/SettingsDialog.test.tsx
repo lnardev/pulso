@@ -1,0 +1,104 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../../store/useAppStore";
+import { SettingsDialog } from "./SettingsDialog";
+
+vi.mock("../../lib/tauri", () => ({ hooksInstalled: async () => false }));
+
+const onClose = vi.fn();
+const appearance = () => useAppStore.getState().appearance;
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const click = (name: string | RegExp) => userEvent.click(button(name));
+
+describe("SettingsDialog", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAppStore.setState(useAppStore.getInitialState());
+    render(<SettingsDialog onClose={onClose} />);
+  });
+
+  it("opens on Look and changes to General", async () => {
+    expect(screen.getByRole("tab", { name: "Look" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("combobox", { name: "Editor" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "General" }));
+
+    expect(screen.getByRole("combobox", { name: "Editor" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Shell" })).toBeInTheDocument();
+  });
+
+  it("chooses the appearance", async () => {
+    await click("System");
+
+    expect(appearance().mode).toBe("system");
+    expect(button("System")).toHaveAttribute("aria-pressed", "true");
+    expect(button("Dark")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows the theme that is picked: a dark one in dark, Paper in light", async () => {
+    await click("Paper");
+    expect(appearance().mode).toBe("light");
+
+    await click("Ink");
+    expect(appearance()).toMatchObject({ mode: "dark", darkTheme: "ink" });
+    expect(button("Ink")).toHaveAttribute("aria-pressed", "true");
+    expect(button("Graphite")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("keeps following the system when a dark theme is picked for it", async () => {
+    await click("System");
+    await click("Moss");
+    expect(appearance()).toMatchObject({ mode: "system", darkTheme: "moss" });
+  });
+
+  it("steps the zoom up to its limit and resets it", async () => {
+    await click("Increase zoom");
+    expect(appearance().zoom).toBe(110);
+    expect(screen.getByRole("group", { name: "Zoom" })).toHaveTextContent("110%");
+
+    await click("Reset zoom");
+    expect(appearance().zoom).toBe(100);
+
+    useAppStore.getState().setAppearance({ zoom: 200 });
+    expect(await screen.findByText("200%")).toBeInTheDocument();
+    expect(button("Increase zoom")).toBeDisabled();
+  });
+
+  it("changes the terminal's size, weight and line height", async () => {
+    await click("Increase font size");
+    await click("Increase font weight");
+    await click("Increase line height");
+
+    expect(appearance()).toMatchObject({ fontSize: 14, fontWeight: 500, lineHeight: 110 });
+    expect(within(screen.getByRole("group", { name: "Terminal font weight" })).getByText("500")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveTextContent("Bold text is 700.");
+  });
+
+  it("takes the font once it is written, not on every key", async () => {
+    const field = screen.getByRole("textbox", { name: "Terminal font" });
+
+    await userEvent.type(field, "Maple Mono");
+    expect(appearance().fontFamily).toBe("");
+
+    await userEvent.keyboard("{Enter}");
+    expect(appearance().fontFamily).toBe("Maple Mono");
+  });
+
+  it("keeps a font still being written when the window is closed from outside", async () => {
+    // The window has to really go away, as it does in the app.
+    onClose.mockImplementationOnce(() => cleanup());
+    await userEvent.type(screen.getByRole("textbox", { name: "Terminal font" }), "Hack");
+
+    await userEvent.click(screen.getByRole("dialog").parentElement as HTMLElement);
+
+    expect(onClose).toHaveBeenCalled();
+    expect(appearance().fontFamily).toBe("Hack");
+  });
+
+  it("closes with its button and with Escape", async () => {
+    await click("Close");
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
