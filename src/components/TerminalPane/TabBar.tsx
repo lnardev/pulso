@@ -2,11 +2,12 @@ import { Plus, SquareTerminal, X } from "lucide-react";
 import { tabLabel, useAppStore } from "../../store/useAppStore";
 
 export function TabBar() {
-  const { tabs, activeTabId, addTab, selectTab, closeTab } = useAppStore();
+  const { tabs, activeTabId, activeWorkspaceId, addTab, selectTab, closeTab } = useAppStore();
+  const visible = tabs.filter((tab) => tab.workspaceId === activeWorkspaceId);
 
   return (
     <div role="tablist" className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-2">
-      {tabs.map((tab) => (
+      {visible.map((tab) => (
         <div
           key={tab.id}
           className={`group flex h-7 w-44 min-w-24 items-center rounded-md pr-1 ${tab.id === activeTabId ? "bg-hover text-fg" : "text-muted"}`}

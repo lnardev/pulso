@@ -1,0 +1,130 @@
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    #[serde(default)]
+    pub archived: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub workspaces: Vec<Workspace>,
+    pub ide: Option<String>,
+    pub shell: Option<String>,
+}
+
+/// A missing file is a first run; a file that cannot be read is an error, so it
+/// is never silently replaced.
+pub fn load(path: &Path) -> Result<AppConfig, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(AppConfig::default()),
+        Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+    };
+    serde_json::from_str(&text).map_err(|error| format!("invalid {}: {error}", path.display()))
+}
+
+/// Writes beside the target and renames, so a crash never leaves half a file.
+pub fn save(path: &Path, config: &AppConfig) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(config).map_err(|error| error.to_string())?;
+    let fail = |error: std::io::Error| format!("cannot write {}: {error}", path.display());
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(fail)?;
+    }
+    let pending = path.with_extension("json.tmp");
+    fs::write(&pending, text).map_err(fail)?;
+    fs::rename(&pending, path).map_err(fail)
+}
+
+pub fn path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("config.json"))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn config_load(app: AppHandle) -> Result<AppConfig, String> {
+    load(&path(&app)?)
+}
+
+#[tauri::command]
+pub fn config_save(app: AppHandle, config: AppConfig) -> Result<(), String> {
+    save(&path(&app)?, &config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pulso-config-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn sample() -> AppConfig {
+        AppConfig {
+            workspaces: vec![Workspace {
+                id: "w1".into(),
+                name: "api".into(),
+                path: "/code/my api".into(),
+                archived: true,
+            }],
+            ide: Some("zed".into()),
+            shell: Some("/bin/zsh".into()),
+        }
+    }
+
+    #[test]
+    fn a_saved_config_is_loaded_back() {
+        let path = temp_dir("roundtrip").join("config.json");
+        save(&path, &sample()).expect("save");
+        assert_eq!(load(&path), Ok(sample()));
+    }
+
+    #[test]
+    fn a_missing_file_is_an_empty_config() {
+        let path = temp_dir("missing").join("config.json");
+        assert_eq!(load(&path), Ok(AppConfig::default()));
+    }
+
+    #[test]
+    fn a_damaged_file_is_reported_and_left_alone() {
+        let path = temp_dir("damaged").join("config.json");
+        fs::write(&path, "{ nope").expect("write");
+        let error = load(&path).unwrap_err();
+        assert!(error.contains("config.json"), "{error}");
+        assert_eq!(fs::read_to_string(&path).expect("read"), "{ nope");
+    }
+
+    #[test]
+    fn missing_fields_take_defaults() {
+        let path = temp_dir("partial").join("config.json");
+        fs::write(&path, r#"{"workspaces":[{"id":"w1","name":"a","path":"/a"}]}"#).expect("write");
+        let config = load(&path).expect("load");
+        assert!(!config.workspaces[0].archived);
+        assert_eq!((config.ide, config.shell), (None, None));
+    }
+
+    #[test]
+    fn saving_creates_the_directory_and_leaves_only_the_config() {
+        let dir = temp_dir("create").join("nested");
+        save(&dir.join("config.json"), &sample()).expect("save");
+        let names: Vec<_> = fs::read_dir(&dir)
+            .expect("read dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["config.json"]);
+    }
+}

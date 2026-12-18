@@ -1,6 +1,50 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { confirm, open } from "@tauri-apps/plugin-dialog";
 export { homeDir } from "@tauri-apps/api/path";
+
+export interface Workspace {
+  id: string;
+  name: string;
+  path: string;
+  archived: boolean;
+}
+
+export interface AppConfig {
+  workspaces: Workspace[];
+  ide: string | null;
+  shell: string | null;
+}
+
+export const configLoad = (): Promise<AppConfig> => invoke("config_load");
+
+export const configSave = (config: AppConfig): Promise<void> => invoke("config_save", { config });
+
+/** Asks for a folder; `null` when the dialog is cancelled. */
+export const pickDirectory = (): Promise<string | null> => open({ directory: true, title: "Add workspace" });
+
+export const confirmArchive = (name: string): Promise<boolean> =>
+  confirm(`Archive ${name}? Its running terminals will be closed.`, { title: "Archive workspace", kind: "warning" });
+
+export const openInIde = (path: string, ide: string): Promise<void> => invoke("open_in_ide", { path, ide });
+
+export type AgentState = "working" | "idle" | "blocked";
+
+/** An agent running in the foreground of one terminal. */
+export interface Agent {
+  sessionId: string;
+  agent: string;
+  state: AgentState;
+}
+
+export const onAgentsChanged = (handler: (agents: Agent[]) => void): Promise<UnlistenFn> =>
+  listen<Agent[]>("agents-changed", (event) => handler(event.payload));
+
+export const hooksInstalled = (): Promise<boolean> => invoke("hooks_installed");
+
+export const hooksInstall = (): Promise<void> => invoke("hooks_install");
+
+export const hooksUninstall = (): Promise<void> => invoke("hooks_uninstall");
 
 export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number): Promise<void> =>
   invoke("pty_spawn", { sessionId, cwd, cols, rows });

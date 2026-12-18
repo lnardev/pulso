@@ -126,12 +126,12 @@ El backend en Rust debe exponer los siguientes comandos principales para el fron
 
 ### Fase 1: Esqueleto, Layout y Terminal Real (MVP)
 
-- [ ] Inicializar proyecto con Tauri v2 + Vite + React + TypeScript + Tailwind CSS.
-- [ ] Configurar tema oscuro minimalista (`#0d1117` / `#161b22` / bordes sutiles `#262b33`, tipografía monoespaciada).
-- [ ] Construir layout de 3 paneles redimensionables y colapsables con `react-resizable-panels`.
-- [ ] Implementar `pty.rs` en Rust usando `portable-pty` con un `HashMap` protegido por `Mutex` para manejar múltiples sesiones.
-- [ ] Integrar `xterm.js` en `TerminalPane` conectado a los comandos `pty_*` y con `FitAddon` sincronizado al redimensionar la ventana o los paneles.
-- [ ] Soportar creación (`+`) y cierre de múltiples pestañas de terminal.
+- [x] Inicializar proyecto con Tauri v2 + Vite + React + TypeScript + Tailwind CSS.
+- [x] Configurar tema oscuro minimalista (`#0d1117` / `#161b22` / bordes sutiles `#262b33`, tipografía monoespaciada).
+- [x] Construir layout de 3 paneles redimensionables y colapsables con `react-resizable-panels`.
+- [x] Implementar `pty.rs` en Rust usando `portable-pty` con un `HashMap` protegido por `Mutex` para manejar múltiples sesiones.
+- [x] Integrar `xterm.js` en `TerminalPane` conectado a los comandos `pty_*` y con `FitAddon` sincronizado al redimensionar la ventana o los paneles.
+- [x] Soportar creación (`+`) y cierre de múltiples pestañas de terminal.
 
 ### Fase 2: Panel Izquierdo (Workspaces y Sesiones)
 

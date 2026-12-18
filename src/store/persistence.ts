@@ -1,0 +1,30 @@
+import { configLoad, configSave } from "../lib/tauri";
+import { useAppStore } from "./useAppStore";
+
+/**
+ * Loads the saved configuration, then writes every later change back. If it
+ * cannot be loaded nothing is written, so a damaged file is not replaced.
+ */
+export async function startConfigSync(): Promise<() => void> {
+  const { applyConfig, setNotice } = useAppStore.getState();
+  try {
+    applyConfig(await configLoad());
+  } catch (error) {
+    setNotice(`Settings could not be loaded, so changes will not be saved. ${String(error)}`);
+    return () => {};
+  }
+  return useAppStore.subscribe((state, previous) => {
+    const { workspaces, ide, shell } = state;
+    if (workspaces === previous.workspaces && ide === previous.ide && shell === previous.shell) return;
+    configSave({ workspaces, ide, shell }).catch((error: unknown) => {
+      setNotice(`Settings could not be saved. ${String(error)}`);
+    });
+  });
+}
+
+/** Opens a terminal in the first workspace, or in the Home group without one. */
+export function openFirstSession(): void {
+  const { workspaces, selectWorkspace } = useAppStore.getState();
+  selectWorkspace(workspaces.find((workspace) => !workspace.archived)?.id ?? null);
+  useAppStore.getState().addTab();
+}

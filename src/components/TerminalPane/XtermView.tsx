@@ -24,8 +24,9 @@ function loadWebgl(terminal: Terminal): void {
 }
 
 /** Binds one xterm instance to one PTY session inside `container`. */
-function startSession(container: HTMLElement, tabId: string, onError: (message: string) => void) {
+function startSession(container: HTMLElement, tabId: string, folder: string | null, onError: (message: string) => void) {
   const sessionId = crypto.randomUUID();
+  useAppStore.getState().setSession(tabId, sessionId);
   const terminal = new Terminal({
     fontFamily: FONT_FAMILY,
     fontSize: 13,
@@ -59,11 +60,15 @@ function startSession(container: HTMLElement, tabId: string, onError: (message: 
   const connect = async (): Promise<void> => {
     unlisteners.push(await onPtyOutput(sessionId, write));
     unlisteners.push(await onPtyExit(sessionId, () => useAppStore.getState().markExited(tabId)));
-    const cwd = await homeDir();
+    const cwd = folder ?? (await homeDir());
     if (disposed) return;
     resize();
     const { cols, rows } = terminal;
-    await ptySpawn(sessionId, cwd, cols, rows);
+    await ptySpawn(sessionId, cwd, cols, rows).catch((error: unknown) => {
+      // The tab of a disposed view may already be showing another session.
+      if (!disposed) useAppStore.getState().markExited(tabId);
+      throw error;
+    });
     spawned = true;
     if (disposed) await ptyKill(sessionId);
     else if (terminal.cols !== cols || terminal.rows !== rows) await ptyResize(sessionId, terminal.cols, terminal.rows);
@@ -96,14 +101,16 @@ function startSession(container: HTMLElement, tabId: string, onError: (message: 
   };
 }
 
-export function XtermView({ tabId, active }: { tabId: string; active: boolean }) {
+export function XtermView({ tabId, cwd, active }: { tabId: string; cwd: string | null; active: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Only the folder at creation matters; a later change must not restart the shell.
+  const folderRef = useRef(cwd);
   const sessionRef = useRef<ReturnType<typeof startSession>>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
-    const session = startSession(containerRef.current, tabId, setError);
+    const session = startSession(containerRef.current, tabId, folderRef.current, setError);
     sessionRef.current = session;
     return session.dispose;
   }, [tabId]);
