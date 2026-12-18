@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_APPEARANCE } from "../lib/appearance";
 import { openFirstSession, startConfigSync } from "./persistence";
 import { useAppStore } from "./useAppStore";
 
@@ -24,7 +25,19 @@ describe("config sync", () => {
       workspaces: [saved.workspaces[0], expect.objectContaining({ name: "web", path: "/code/web" })],
       ide: "zed",
       shell: null,
+      appearance: DEFAULT_APPEARANCE,
     });
+    stop();
+  });
+
+  it("reads the saved appearance and writes its changes", async () => {
+    configLoad.mockResolvedValue({ ...saved, appearance: { mode: "light", fontSize: 99 } });
+    const stop = await startConfigSync();
+    expect(useAppStore.getState().appearance).toEqual({ ...DEFAULT_APPEARANCE, mode: "light", fontSize: 32 });
+
+    useAppStore.getState().setAppearance({ darkTheme: "ink", zoom: 10 });
+
+    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ appearance: { ...DEFAULT_APPEARANCE, mode: "light", fontSize: 32, darkTheme: "ink", zoom: 50 } }));
     stop();
   });
 

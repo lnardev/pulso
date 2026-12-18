@@ -1,3 +1,4 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
@@ -14,11 +15,15 @@ export interface AppConfig {
   workspaces: Workspace[];
   ide: string | null;
   shell: string | null;
+  /** As saved on disk; `parseAppearance` turns it into valid choices. */
+  appearance?: unknown;
 }
 
 export const configLoad = (): Promise<AppConfig> => invoke("config_load");
 
 export const configSave = (config: AppConfig): Promise<void> => invoke("config_save", { config });
+
+export const setZoom = async (factor: number): Promise<void> => getCurrentWebview().setZoom(factor);
 
 /** Asks for a folder; `null` when the dialog is cancelled. */
 export const pickDirectory = (): Promise<string | null> => open({ directory: true, title: "Add workspace" });

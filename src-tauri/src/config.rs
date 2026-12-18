@@ -20,6 +20,9 @@ pub struct AppConfig {
     pub workspaces: Vec<Workspace>,
     pub ide: Option<String>,
     pub shell: Option<String>,
+    /// Kept as written: the interface validates it, so a bad value here never
+    /// stops the workspaces from loading.
+    pub appearance: Option<serde_json::Value>,
 }
 
 /// A missing file is a first run; a file that cannot be read is an error, so it
@@ -83,6 +86,7 @@ mod tests {
             }],
             ide: Some("zed".into()),
             shell: Some("/bin/zsh".into()),
+            appearance: Some(serde_json::json!({ "mode": "light", "fontSize": 15 })),
         }
     }
 
@@ -115,6 +119,7 @@ mod tests {
         let config = load(&path).expect("load");
         assert!(!config.workspaces[0].archived);
         assert_eq!((config.ide, config.shell), (None, None));
+        assert_eq!(config.appearance, None);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import { type Appearance, DEFAULT_APPEARANCE, parseAppearance } from "../lib/appearance";
 import { create } from "zustand";
 import type { Agent, AppConfig, Workspace } from "../lib/tauri";
 
@@ -23,6 +24,8 @@ interface AppState extends AppConfig {
   notice: string | null;
   applyConfig: (config: AppConfig) => void;
   setNotice: (notice: string) => void;
+  appearance: Appearance;
+  setAppearance: (change: Partial<Appearance>) => void;
   /** Whether the Add project window is open. */
   addingProject: boolean;
   setAddingProject: (open: boolean) => void;
@@ -73,7 +76,9 @@ export const useAppStore = create<AppState>()((set) => ({
   shell: null,
   activeWorkspaceId: null,
   notice: null,
-  applyConfig: (config) => set(config),
+  appearance: DEFAULT_APPEARANCE,
+  applyConfig: (config) => set({ ...config, appearance: parseAppearance(config.appearance) }),
+  setAppearance: (change) => set((state) => ({ appearance: parseAppearance({ ...state.appearance, ...change }) })),
   setNotice: (notice) => set({ notice }),
   addingProject: false,
   setAddingProject: (addingProject) => set({ addingProject }),
