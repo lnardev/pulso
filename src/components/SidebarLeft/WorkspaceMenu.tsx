@@ -1,6 +1,6 @@
-import { Archive, Circle, Copy, FolderOpen, Pencil, Pin, PinOff, SquareCheck } from "lucide-react";
+import { Archive, Circle, Copy, FolderOpen, Pencil, Pin, PinOff, SquareCheck, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { confirmAndArchive } from "../../lib/confirmAndArchive";
+import { confirmAndArchive, confirmAndClose } from "../../lib/confirmAndArchive";
 import { copy } from "../../lib/copy";
 import { gitBranches, openInFileManager, type Workspace } from "../../lib/tauri";
 import { ARCHIVE_KEYS, useArchiveKeys } from "../../lib/useArchiveShortcut";
@@ -67,6 +67,7 @@ export function WorkspaceMenu({ workspace, at, onRename, onClose }: Props) {
       <MenuItem icon={FolderOpen} label="Open in file manager" onPick={then(() => reveal(path))} />
       <MenuItem icon={SquareCheck} label="Select" onPick={then(() => toggleSelected(id))} />
       <MenuItem icon={Archive} label="Archive" hint={inFront ? ARCHIVE_KEYS : undefined} onPick={archive} />
+      <MenuItem icon={X} label="Close workspace" onPick={then(() => void confirmAndClose(id, name))} />
     </ContextMenu>
   );
 }

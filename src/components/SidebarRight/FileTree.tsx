@@ -4,8 +4,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { FileSearch } from "./FileSearch";
 import { FileToolbar } from "./FileToolbar";
 import { NOTE, TreeFolder } from "./TreeFolder";
-
-const parentOf = (path: string): string => path.slice(0, path.lastIndexOf("/"));
+import { parentPath } from "../../lib/paths";
 
 /** The open folders, and the one that a new file or folder goes into. */
 function useFolders(root: string) {
@@ -17,7 +16,7 @@ function useFolders(root: string) {
     const closing = next.delete(path);
     if (!closing) next.add(path);
     setExpanded(next);
-    setTarget(closing ? parentOf(path) : path);
+    setTarget(closing ? parentPath(path) : path);
   };
   const collapse = (): void => {
     setExpanded(new Set());
@@ -35,7 +34,7 @@ export function FileTree({ root }: { root: string }) {
   const shown = useAppStore((state) => state.shownFile);
   const { error, open } = useOpenFile();
   const openFile = (path: string): void => {
-    setTarget(parentOf(path));
+    setTarget(parentPath(path));
     open(path);
   };
   const header = (

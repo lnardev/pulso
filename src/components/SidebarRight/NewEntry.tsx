@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { fsCreateFile, projectCreate } from "../../lib/tauri";
+import { baseName } from "../../lib/paths";
 
 export type EntryKind = "file" | "folder";
 
@@ -14,7 +15,7 @@ interface Props {
 export function NewEntry({ kind, folder, onCreated, onCancel }: Props) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const label = `New ${kind} in ${folder.split("/").at(-1)}`;
+  const label = `New ${kind} in ${baseName(folder)}`;
 
   const create = async (): Promise<void> => {
     if (!name.trim()) return onCancel();

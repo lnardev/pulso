@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { fileIcon } from "../../lib/fileIcons";
 import { fsSearchFiles } from "../../lib/tauri";
 import { useOpenFile } from "../../lib/useOpenFile";
+import { baseName } from "../../lib/paths";
 
 /** Waits for a pause in typing before walking the folder. */
 const TYPING_PAUSE_MS = 100;
@@ -80,7 +81,7 @@ function Matches({ root, query }: { root: string; query: string }) {
 }
 
 function Match({ path, onOpen }: { path: string; onOpen: () => void }) {
-  const { Icon, color } = fileIcon(path.split("/").at(-1) ?? path);
+  const { Icon, color } = fileIcon(baseName(path));
 
   return (
     <li>

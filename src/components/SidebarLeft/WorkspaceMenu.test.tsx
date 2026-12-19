@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { WorkspaceList } from "./WorkspaceList";
 
-const ipc = vi.hoisted(() => ({ confirmArchive: vi.fn(), gitBranches: vi.fn(), openInFileManager: vi.fn() }));
+const ipc = vi.hoisted(() => ({ confirmArchive: vi.fn(), confirmClose: vi.fn(), gitBranches: vi.fn(), openInFileManager: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 vi.mock("../../lib/platform", () => ({ isMacOs: true }));
 
@@ -50,7 +50,7 @@ describe("workspace menu", () => {
     await show(user, "web");
 
     expect(ipc.gitBranches).toHaveBeenCalledWith("/code/web");
-    expect(items().map((entry) => entry.textContent)).toEqual(["Copy path", "Copy branch namefeature/x", "Rename workspace", "Mark as unread", "Pin", "Labels", "Open in file manager", "Select", "Archive⇧⌘⌫"]);
+    expect(items().map((entry) => entry.textContent)).toEqual(["Copy path", "Copy branch namefeature/x", "Rename workspace", "Mark as unread", "Pin", "Labels", "Open in file manager", "Select", "Archive⇧⌘⌫", "Close workspace"]);
   });
 
   it("shows the shortcut only for the project in front, which it acts on", async () => {
@@ -74,6 +74,39 @@ describe("workspace menu", () => {
     const user = open();
     await show(user, "api");
     expect(item(/Copy branch name/)).toBeDisabled();
+  });
+
+  it("closes a project for good, leaving nothing archived", async () => {
+    const user = open();
+
+    await choose(user, "api", /Close workspace/);
+
+    expect(workspace("api")).toBeUndefined();
+    expect(names()).toEqual(["web"]);
+    expect(ipc.confirmClose).not.toHaveBeenCalled();
+  });
+
+  it("asks before closing running terminals, and keeps the project when refused", async () => {
+    ipc.confirmClose.mockResolvedValue(false);
+    const user = open();
+    act(() => useAppStore.getState().addTab());
+
+    await choose(user, "web", /Close workspace/);
+
+    expect(ipc.confirmClose).toHaveBeenCalledWith("web");
+    expect(workspace("web")).toBeDefined();
+    expect(useAppStore.getState().tabs).toHaveLength(1);
+  });
+
+  it("closes the terminals of the project in front and moves to another", async () => {
+    ipc.confirmClose.mockResolvedValue(true);
+    const user = open();
+    act(() => useAppStore.getState().addTab());
+
+    await choose(user, "web", /Close workspace/);
+
+    expect(useAppStore.getState().tabs).toHaveLength(0);
+    expect(useAppStore.getState().activeWorkspaceId).toBe(workspace("api")?.id);
   });
 
   it("renames the project, keeping the old name when the new one is empty or abandoned", async () => {

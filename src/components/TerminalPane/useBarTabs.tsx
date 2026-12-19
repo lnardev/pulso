@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { fileIcon } from "../../lib/fileIcons";
 import { paneOf, shownIn } from "../../store/arrange";
 import { type FileTab, type TerminalTab, tabLabel, useAppStore } from "../../store/useAppStore";
+import { baseName } from "../../lib/paths";
 
 /** One tab of the bar, whatever it shows. */
 export interface BarTab {
@@ -42,7 +43,7 @@ function terminalTab(tab: TerminalTab, state: State): BarTab {
 
 function fileTab(file: FileTab, state: State): BarTab {
   const { path } = file;
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  const name = baseName(path);
   const { Icon, color } = fileIcon(name);
   return {
     key: path,

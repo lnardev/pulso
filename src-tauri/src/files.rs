@@ -72,10 +72,17 @@ pub fn read_text(path: &Path) -> Result<FileText, String> {
 /// The name of one file or folder, never a path.
 pub fn entry_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
-    if matches!(name, "" | "." | "..") || name.contains('/') {
+    if !is_name(name, cfg!(windows)) {
         return Err(format!("'{name}' is not a valid name"));
     }
     Ok(name)
+}
+
+/// Windows also separates with a backslash, and reads `C:` as another drive.
+fn is_name(name: &str, windows: bool) -> bool {
+    !matches!(name, "" | "." | "..")
+        && !name.contains('/')
+        && !(windows && name.contains(['\\', ':']))
 }
 
 /// Creates an empty file, never replacing what already has the name.
@@ -172,6 +179,20 @@ mod tests {
             fs::write(path, "x").expect("write");
         }
         root
+    }
+
+    #[test]
+    fn a_name_is_never_a_path_on_either_system() {
+        for wrong in ["", " ", ".", "..", "a/b", "a/"] {
+            assert!(!is_name(wrong.trim(), false), "{wrong:?}");
+            assert!(!is_name(wrong.trim(), true), "{wrong:?}");
+        }
+        // Legal in a file name everywhere but on Windows, where they make a path.
+        for name in ["a\\b", "..\\b", "C:b", "C:\\b"] {
+            assert!(is_name(name, false), "{name:?}");
+            assert!(!is_name(name, true), "{name:?}");
+        }
+        assert!(is_name(".env", true));
     }
 
     #[test]
