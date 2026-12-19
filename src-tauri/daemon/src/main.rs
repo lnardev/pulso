@@ -1,4 +1,4 @@
-//! `pulso-daemon serve | connect | stop`
+//! `pulso-daemon serve | connect | stop | version`
 
 #[cfg(unix)]
 mod connect;
@@ -14,7 +14,11 @@ fn main() -> std::process::ExitCode {
         Some("serve") => serve::run(),
         Some("connect") => connect::bridge(),
         Some("stop") => connect::stop(),
-        _ => Err("usage: pulso-daemon serve | connect | stop".into()),
+        Some("version") => {
+            println!("{}", pulso_daemon::build());
+            Ok(())
+        }
+        _ => Err("usage: pulso-daemon serve | connect | stop | version".into()),
     };
     match outcome {
         Ok(()) => std::process::ExitCode::SUCCESS,

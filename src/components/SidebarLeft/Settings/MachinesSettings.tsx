@@ -1,11 +1,11 @@
 import { Plus, RotateCw, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { type Machine, machineCheck } from "../../../lib/tauri";
+import { confirmUninstall, type Machine, machineCheck, machineInstall, type MachineProbe, machineUninstall } from "../../../lib/tauri";
 import { useAppStore } from "../../../store/useAppStore";
 import { AddMachineDialog } from "./AddMachineDialog";
 import { BUTTON, Section } from "./controls";
 
-type Reach = { state: "checking" } | { state: "connected" } | { state: "disconnected"; reason: string };
+type Reach = { state: "checking" } | { state: "connected"; daemon?: MachineProbe["daemon"] } | { state: "disconnected"; reason: string };
 
 const BADGES: Record<Reach["state"], { text: string; tone: string }> = {
   checking: { text: "Checking…", tone: "border-border text-muted" },
@@ -22,8 +22,8 @@ function useReach({ destination, port }: Machine) {
     let current = true;
     setReach({ state: "checking" });
     machineCheck(destination, port)
-      .then(() => {
-        if (current) setReach({ state: "connected" });
+      .then(({ daemon }) => {
+        if (current) setReach({ state: "connected", daemon });
       })
       .catch((error: unknown) => {
         if (current) setReach({ state: "disconnected", reason: String(error) });
@@ -40,7 +40,7 @@ function Card({ name, detail, reach, children }: { name: string; detail?: string
   const badge = BADGES[reach.state];
   return (
     <div role="group" aria-label={name} className="px-4 py-3">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3">
         <div className="mr-auto min-w-0">
           <p className="truncate text-sm font-medium text-fg">{name}</p>
           {detail && <p className="truncate font-mono text-xs text-muted">{detail}</p>}
@@ -53,9 +53,66 @@ function Card({ name, detail, reach, children }: { name: string; detail?: string
   );
 }
 
+const INSTALL_LABELS = { missing: "Install", outdated: "Update" } as const;
+
+/** Installs and uninstalls, one at a time, then asks the machine again. */
+function useDaemonActions({ name, destination, port }: Machine, onDone: () => void) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  const act = async (doing: string, action: () => Promise<void>): Promise<void> => {
+    setBusy(doing);
+    setFailed(null);
+    try {
+      await action();
+      onDone();
+    } catch (error) {
+      setFailed(String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return {
+    busy,
+    failed,
+    install: () => act("Installing…", () => machineInstall(destination, port)),
+    uninstall: async () => {
+      if (await confirmUninstall(name)) await act("Uninstalling…", () => machineUninstall(destination, port));
+    },
+  };
+}
+
+type Actions = ReturnType<typeof useDaemonActions>;
+
+/** What can be done about the daemon of a machine that answers. */
+function DaemonSetup({ name, daemon, actions }: { name: string; daemon: MachineProbe["daemon"]; actions: Actions }) {
+  const label = daemon === "ready" ? null : INSTALL_LABELS[daemon];
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <p className="mr-auto text-xs text-muted">
+        {daemon === "ready" && "Daemon installed."}
+        {daemon === "missing" && "The daemon that keeps terminals running is not installed."}
+        {daemon === "outdated" && "Another version of the daemon is there. Updating does not touch running terminals."}
+      </p>
+      {label && (
+        <button type="button" className={BUTTON} aria-label={`${label} on ${name}`} disabled={actions.busy !== null} onClick={() => void actions.install()}>
+          {label}
+        </button>
+      )}
+      {daemon !== "missing" && (
+        <button type="button" className={BUTTON} aria-label={`Uninstall from ${name}`} disabled={actions.busy !== null} onClick={() => void actions.uninstall()}>
+          Uninstall
+        </button>
+      )}
+    </div>
+  );
+}
+
 function RemoteCard({ machine }: { machine: Machine }) {
   const removeMachine = useAppStore((state) => state.removeMachine);
   const { reach, recheck } = useReach(machine);
+  const actions = useDaemonActions(machine, recheck);
   const detail = machine.port === null ? undefined : `port ${machine.port}`;
 
   return (
@@ -66,6 +123,19 @@ function RemoteCard({ machine }: { machine: Machine }) {
       <button type="button" className="icon-button" aria-label={`Remove ${machine.name}`} onClick={() => removeMachine(machine.id)}>
         <Trash2 size={14} aria-hidden />
       </button>
+      <div className="basis-full">
+        {reach.state === "connected" && reach.daemon && <DaemonSetup name={machine.name} daemon={reach.daemon} actions={actions} />}
+        {actions.busy && (
+          <p role="status" className="mt-2 text-xs text-muted">
+            {actions.busy}
+          </p>
+        )}
+        {actions.failed && (
+          <p role="alert" className="mt-2 select-text whitespace-pre-wrap break-words text-xs text-red-400">
+            {actions.failed}
+          </p>
+        )}
+      </div>
     </Card>
   );
 }

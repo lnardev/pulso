@@ -11,6 +11,11 @@ pub const VERSION: u32 = 1;
 /// Longest frame either end accepts, so a bad length cannot exhaust memory.
 pub const MAX_FRAME: usize = 256 * 1024;
 
+/// What `pulso-daemon version` says: the crate's version and the protocol's.
+pub fn build() -> String {
+    format!("{} {VERSION}", env!("CARGO_PKG_VERSION"))
+}
+
 const CONTROL: u8 = 0;
 const DATA: u8 = 1;
 

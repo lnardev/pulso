@@ -253,3 +253,16 @@ fn stop_ends_every_session_and_the_daemon() {
     assert!(again.status.success());
     assert!(String::from_utf8_lossy(&again.stdout).contains("not running"));
 }
+
+#[test]
+fn version_names_the_build_and_the_protocol() {
+    let home = Home::new();
+
+    let output = home.run("version");
+
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        pulso_daemon::build()
+    );
+}

@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use pulso_daemon::build;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::path::BaseDirectory;
+use tauri::{AppHandle, Manager, State};
 
 use crate::process::Running;
 
@@ -21,6 +23,7 @@ const OPTIONS: [&str; 4] = [
 ];
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Where a machine is, as `ssh` takes it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -65,13 +68,99 @@ fn explain(said: String) -> String {
     format!("{said}\n{advice}")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DaemonState {
+    Missing,
+    /// Another version than the one this app carries.
+    Outdated,
+    Ready,
+}
+
+/// What `ssh` found on a machine it could reach.
+#[derive(Debug, Serialize)]
+pub struct Probe {
+    /// `None` for a system there is no daemon for.
+    pub platform: Option<&'static str>,
+    pub daemon: DaemonState,
+}
+
+/// The scripts run under `sh`, whatever the user's shell there is. Their lines
+/// are marked, so that anything a login prints is passed over.
+const PROBE: &str = r#"sh -c 'echo "pulso-os $(uname -s) $(uname -m)"; if [ -x .pulso/bin/pulso-daemon ]; then echo "pulso-daemon $(.pulso/bin/pulso-daemon version)"; fi'"#;
+
+/// The binary is replaced only once the whole of it has arrived and runs, and
+/// replacing it leaves a running daemon as it is.
+const INSTALL: &str = r#"sh -c 'set -e; umask 077; mkdir -p .pulso/bin; chmod 700 .pulso; new=.pulso/bin/pulso-daemon.new.$$; trap "rm -f $new" EXIT; cat > $new; sum=$( { sha256sum $new || shasum -a 256 $new; } 2>/dev/null ); case "$sum" in CHECKSUM*) ;; *) echo "checksum mismatch: the upload was damaged" >&2; exit 1;; esac; chmod 700 $new; $new version >/dev/null; mv $new .pulso/bin/pulso-daemon'"#;
+
+const UNINSTALL: &str = r#"sh -c 'if [ -x .pulso/bin/pulso-daemon ]; then .pulso/bin/pulso-daemon stop || exit 1; fi; rm -rf -- .pulso'"#;
+
+/// The daemon builds, by what `uname -s` and `uname -m` say.
+fn platform(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("Linux", "x86_64") => Some("linux-x86_64"),
+        ("Linux", "aarch64" | "arm64") => Some("linux-aarch64"),
+        ("Darwin", "x86_64") => Some("macos-x86_64"),
+        ("Darwin", "arm64") => Some("macos-aarch64"),
+        _ => None,
+    }
+}
+
+fn run(
+    running: &Running,
+    ssh: &Path,
+    target: &Target,
+    script: &str,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+) -> Result<String, String> {
+    let command = ssh_command(ssh, target, script)?;
+    running.run(command, input, timeout).map_err(explain)
+}
+
 /// Succeeds when `ssh` gets there without asking anything.
-pub fn check(running: &Running, ssh: &Path, target: &Target) -> Result<(), String> {
-    let command = ssh_command(ssh, target, "true")?;
-    running
-        .run(command, None, CHECK_TIMEOUT)
-        .map(drop)
-        .map_err(explain)
+pub fn check(running: &Running, ssh: &Path, target: &Target) -> Result<Probe, String> {
+    let said = run(running, ssh, target, PROBE, None, CHECK_TIMEOUT)?;
+    let value = |mark: &str| said.lines().find_map(|line| line.strip_prefix(mark));
+    let system = value("pulso-os ").ok_or_else(|| format!("unexpected answer: {said}"))?;
+    let (os, arch) = system.split_once(' ').unwrap_or((system, ""));
+    let daemon = match value("pulso-daemon") {
+        None => DaemonState::Missing,
+        Some(version) if version.trim() == build() => DaemonState::Ready,
+        Some(_) => DaemonState::Outdated,
+    };
+    Ok(Probe {
+        platform: platform(os, arch),
+        daemon,
+    })
+}
+
+fn sha256(running: &Running, bytes: Vec<u8>) -> Result<String, String> {
+    let mut command = Command::new("sh");
+    command.args([
+        "-c",
+        "if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi",
+    ]);
+    let said = running.run(command, Some(bytes), RESOLVE_TIMEOUT)?;
+    said.split_whitespace()
+        .next()
+        .map(str::to_string)
+        .ok_or_else(|| "cannot compute a checksum".to_string())
+}
+
+pub fn install(
+    running: &Running,
+    ssh: &Path,
+    target: &Target,
+    binary: Vec<u8>,
+) -> Result<(), String> {
+    let script = INSTALL.replace("CHECKSUM", &sha256(running, binary.clone())?);
+    run(running, ssh, target, &script, Some(binary), INSTALL_TIMEOUT).map(drop)
+}
+
+/// Ends the sessions there and removes what Pulso put on the machine.
+pub fn uninstall(running: &Running, ssh: &Path, target: &Target) -> Result<(), String> {
+    run(running, ssh, target, UNINSTALL, None, CHECK_TIMEOUT).map(drop)
 }
 
 /// A line's keyword, lowercased, and its values.
@@ -208,9 +297,41 @@ pub fn machine_check(
     running: State<'_, Running>,
     destination: String,
     port: Option<u16>,
-) -> Result<(), String> {
+) -> Result<Probe, String> {
     let target = Target { destination, port };
     check(&running, Path::new("ssh"), &target)
+}
+
+#[tauri::command(async)]
+pub fn machine_install(
+    app: AppHandle,
+    running: State<'_, Running>,
+    destination: String,
+    port: Option<u16>,
+) -> Result<(), String> {
+    let target = Target { destination, port };
+    let ssh = Path::new("ssh");
+    let platform = check(&running, ssh, &target)?
+        .platform
+        .ok_or("Pulso has no daemon for the system of this machine")?;
+    let resource = format!("daemon-bin/{platform}/pulso-daemon");
+    let binary = app
+        .path()
+        .resolve(resource, BaseDirectory::Resource)
+        .ok()
+        .and_then(|path| fs::read(path).ok())
+        .ok_or_else(|| format!("This build of Pulso does not include the daemon for {platform}"))?;
+    install(&running, ssh, &target, binary)
+}
+
+#[tauri::command(async)]
+pub fn machine_uninstall(
+    running: State<'_, Running>,
+    destination: String,
+    port: Option<u16>,
+) -> Result<(), String> {
+    let target = Target { destination, port };
+    uninstall(&running, Path::new("ssh"), &target)
 }
 
 #[cfg(test)]
@@ -286,20 +407,129 @@ mod tests {
         assert_eq!(address(&Running::default(), &failing, "nas"), None);
     }
 
+    /// Stands for `ssh` to a machine whose home is `dir/home`: the command
+    /// runs here, with `before` standing in its way.
+    fn machine(dir: &Path, before: &str) -> PathBuf {
+        let home = dir.join("home");
+        fs::create_dir_all(&home).expect("home");
+        let run = "while [ \"$1\" != -- ]; do shift; done; export HOME";
+        fake_ssh(
+            dir,
+            &format!(
+                "{run}; HOME='{}'; cd \"$HOME\"; {before} sh -c \"$3\"",
+                home.display()
+            ),
+        )
+    }
+
+    /// Stands for a daemon binary that reports `version`.
+    fn daemon(version: &str) -> Vec<u8> {
+        format!("#!/bin/sh\necho {version}\n").into_bytes()
+    }
+
+    fn state(ssh: &Path) -> DaemonState {
+        let running = Running::default();
+        check(&running, ssh, &target("box", None))
+            .expect("probe")
+            .daemon
+    }
+
+    fn put(ssh: &Path, binary: Vec<u8>) -> Result<(), String> {
+        install(&Running::default(), ssh, &target("box", None), binary)
+    }
+
     #[test]
     fn checking_runs_ssh_without_prompts_and_with_a_time_limit() {
         let dir = ssh_dir("check");
         let record = dir.join("arguments");
-        let ssh = fake_ssh(&dir, &format!("echo \"$@\" > '{}'", record.display()));
-
-        check(&Running::default(), &ssh, &target("leo@box", Some(2222))).expect("reachable");
-
-        let said = fs::read_to_string(&record).expect("arguments");
-        assert_eq!(
-            said.trim(),
-            "-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 \
-             -o ServerAliveCountMax=3 -p 2222 -- leo@box true"
+        let ssh = fake_ssh(
+            &dir,
+            &format!(
+                "echo \"$@\" > '{}'; echo pulso-os Linux x86_64",
+                record.display()
+            ),
         );
+
+        let found = check(&Running::default(), &ssh, &target("leo@box", Some(2222)));
+
+        assert_eq!(found.expect("reachable").platform, Some("linux-x86_64"));
+        let said = fs::read_to_string(&record).expect("arguments");
+        assert!(
+            said.starts_with(
+                "-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 \
+                 -o ServerAliveCountMax=3 -p 2222 -- leo@box "
+            ),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn an_installed_daemon_is_found_and_told_apart_by_version() {
+        let dir = ssh_dir("probe");
+        let ssh = machine(&dir, "");
+        assert_eq!(state(&ssh), DaemonState::Missing);
+
+        put(&ssh, daemon(&build())).expect("install");
+        assert_eq!(state(&ssh), DaemonState::Ready);
+
+        put(&ssh, daemon("0.0.1 1")).expect("install");
+        assert_eq!(state(&ssh), DaemonState::Outdated);
+    }
+
+    #[test]
+    fn installing_leaves_one_private_executable() {
+        let dir = ssh_dir("install");
+        let ssh = machine(&dir, "");
+
+        put(&ssh, daemon(&build())).expect("install");
+
+        let mode = |path: &Path| fs::metadata(path).expect("there").permissions().mode() & 0o777;
+        let home = dir.join("home/.pulso");
+        assert_eq!(mode(&home), 0o700);
+        assert_eq!(mode(&home.join("bin/pulso-daemon")), 0o700);
+        let names: Vec<_> = fs::read_dir(home.join("bin"))
+            .expect("bin")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["pulso-daemon"]);
+    }
+
+    #[test]
+    fn a_damaged_or_unrunnable_upload_leaves_what_was_there() {
+        let dir = ssh_dir("damaged");
+        put(&machine(&dir, ""), daemon(&build())).expect("install");
+        let installed = dir.join("home/.pulso/bin/pulso-daemon");
+
+        let cut_short = put(&machine(&dir, "head -c 5 |"), daemon("0.0.1 1"));
+        assert!(cut_short.expect_err("cut").contains("checksum"));
+        let broken = put(&machine(&dir, ""), b"#!/bin/sh\nexit 126\n".to_vec());
+        assert!(broken.is_err());
+
+        assert_eq!(fs::read(&installed).expect("kept"), daemon(&build()));
+        let left = fs::read_dir(installed.parent().expect("bin")).expect("bin");
+        assert_eq!(left.count(), 1);
+    }
+
+    #[test]
+    fn a_system_without_a_daemon_to_give_is_named() {
+        assert_eq!(platform("Darwin", "arm64"), Some("macos-aarch64"));
+        assert_eq!(platform("Darwin", "x86_64"), Some("macos-x86_64"));
+        assert_eq!(platform("Linux", "aarch64"), Some("linux-aarch64"));
+        assert_eq!(platform("Linux", "armv7l"), None);
+        assert_eq!(platform("FreeBSD", "amd64"), None);
+    }
+
+    #[test]
+    fn uninstalling_removes_everything_pulso_put_there() {
+        let dir = ssh_dir("uninstall");
+        let ssh = machine(&dir, "");
+        put(&ssh, daemon(&build())).expect("install");
+        write(&dir, "home/keep", "mine");
+
+        uninstall(&Running::default(), &ssh, &target("box", None)).expect("uninstall");
+
+        assert!(!dir.join("home/.pulso").exists());
+        assert!(dir.join("home/keep").exists());
     }
 
     #[test]

@@ -46,8 +46,20 @@ export interface AppConfig {
 
 export const sshAliases = (): Promise<SshAlias[]> => invoke("ssh_aliases");
 
+export interface MachineProbe {
+  daemon: "missing" | "outdated" | "ready";
+}
+
 /** Rejects with what ssh said when the machine cannot be reached without prompts. */
-export const machineCheck = (destination: string, port: number | null): Promise<void> => invoke("machine_check", { destination, port });
+export const machineCheck = (destination: string, port: number | null): Promise<MachineProbe> => invoke("machine_check", { destination, port });
+
+/** Puts this app's daemon on the machine, or replaces the one there. */
+export const machineInstall = (destination: string, port: number | null): Promise<void> => invoke("machine_install", { destination, port });
+
+export const machineUninstall = (destination: string, port: number | null): Promise<void> => invoke("machine_uninstall", { destination, port });
+
+export const confirmUninstall = (name: string): Promise<boolean> =>
+  confirm(`Uninstall Pulso from ${name}? Terminals running there will be ended.`, { title: "Uninstall daemon", kind: "warning" });
 
 /** The macOS input source of the keyboard; `null` elsewhere or if unknown. */
 export const keyboardLayout = (): Promise<string | null> => invoke("keyboard_layout");

@@ -35,6 +35,8 @@ pub fn run() {
             watch::watch_workspace,
             machines::ssh_aliases,
             machines::machine_check,
+            machines::machine_install,
+            machines::machine_uninstall,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_ack,

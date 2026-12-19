@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { SettingsDialog } from "./SettingsDialog";
 
-const ipc = vi.hoisted(() => ({ sshAliases: vi.fn(), machineCheck: vi.fn(), systemFonts: vi.fn(async () => ({ all: [], mono: [] })) }));
+const ipc = vi.hoisted(() => ({ sshAliases: vi.fn(), machineCheck: vi.fn(), machineInstall: vi.fn(), machineUninstall: vi.fn(), confirmUninstall: vi.fn(), systemFonts: vi.fn(async () => ({ all: [], mono: [] })) }));
 vi.mock("../../lib/tauri", () => ipc);
 
 const onClose = vi.fn();
@@ -34,7 +34,7 @@ describe("Machines settings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ipc.sshAliases.mockResolvedValue([]);
-    ipc.machineCheck.mockResolvedValue(undefined);
+    ipc.machineCheck.mockResolvedValue({ daemon: "ready" });
     useAppStore.setState(useAppStore.getInitialState());
   });
 
@@ -126,5 +126,47 @@ describe("Machines settings", () => {
 
     expect(screen.queryByRole("dialog", { name: "Add a machine" })).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missing", "Install"],
+    ["outdated", "Update"],
+  ])("offers to put the daemon on a machine where it is %s", async (daemon, action) => {
+    useAppStore.setState({ machines: [nas] });
+    ipc.machineCheck.mockResolvedValueOnce({ daemon });
+    ipc.machineInstall.mockResolvedValue(undefined);
+    await openMachines();
+
+    await userEvent.click(await screen.findByRole("button", { name: `${action} on nas` }));
+
+    expect(ipc.machineInstall).toHaveBeenCalledWith("nas", null);
+    expect(await within(card("nas")).findByText("Connected")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: `${action} on nas` })).not.toBeInTheDocument();
+  });
+
+  it("says why an installation failed", async () => {
+    useAppStore.setState({ machines: [nas] });
+    ipc.machineCheck.mockResolvedValue({ daemon: "missing" });
+    ipc.machineInstall.mockRejectedValue("No space left on device");
+    await openMachines();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Install on nas" }));
+
+    expect(await within(card("nas")).findByRole("alert")).toHaveTextContent("No space left");
+  });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])("uninstalls only when confirmed (%s)", async (confirmed, times) => {
+    useAppStore.setState({ machines: [nas] });
+    ipc.confirmUninstall.mockResolvedValue(confirmed);
+    ipc.machineUninstall.mockResolvedValue(undefined);
+    await openMachines();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Uninstall from nas" }));
+
+    expect(ipc.confirmUninstall).toHaveBeenCalledWith("nas");
+    expect(ipc.machineUninstall).toHaveBeenCalledTimes(times);
   });
 });
