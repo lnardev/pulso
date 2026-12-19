@@ -1,0 +1,68 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  daemon:
+    uses: ./.github/workflows/daemon.yml
+
+  app:
+    needs: daemon
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: aarch64, target: aarch64-apple-darwin }
+          - { arch: x64, target: x86_64-apple-darwin }
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag is the version of the app
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the target
+        run: rustup target add ${{ matrix.target }}
+      # One folder per system, as the app bundles them.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{linux,macos}-*"
+          path: src-tauri/daemon-bin
+      - name: Check that every daemon is there
+        run: ls -l src-tauri/daemon-bin/{linux,macos}-{x86_64,aarch64}/pulso-daemon
+      - run: npm ci
+      - run: npm run test
+      - name: Build the installer
+        run: npm run tauri build -- --target ${{ matrix.target }} --bundles dmg
+        env:
+          # An ad-hoc signature: without one macOS calls a downloaded app damaged.
+          APPLE_SIGNING_IDENTITY: "-"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg-${{ matrix.arch }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  release:
+    needs: app
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dmg-*
+          path: installers
+          merge-multiple: true
+      - name: Draft the release
+        run: gh release create "$GITHUB_REF_NAME" installers/*.dmg --draft --verify-tag --generate-notes --title "Pulso $GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
