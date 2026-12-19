@@ -5,6 +5,8 @@ import { useAppStore } from "../../store/useAppStore";
 import { SettingsDialog } from "./SettingsDialog";
 
 vi.mock("../../lib/tauri", () => ({ hooksInstalled: async () => false }));
+const sounds = vi.hoisted(() => ({ playSound: vi.fn() }));
+vi.mock("../../lib/sounds", () => sounds);
 
 const onClose = vi.fn();
 const appearance = () => useAppStore.getState().appearance;
@@ -109,6 +111,19 @@ describe("SettingsDialog", () => {
   });
 
   const section = (name: string) => userEvent.click(screen.getByRole("tab", { name }));
+
+  it("turns sounds off, and plays each one on request", async () => {
+    await section("Alerts");
+    const toggle = screen.getByRole("switch", { name: "Play sounds" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    await userEvent.click(toggle);
+    await click("Play the needs-you sound");
+    await click("Play the finished sound");
+
+    expect(useAppStore.getState().preferences.playSounds).toBe(false);
+    expect(sounds.playSound.mock.calls).toEqual([["needs"], ["done"]]);
+  });
 
   it("offers no keyboard section where there is no Option key", () => {
     expect(screen.queryByRole("tab", { name: "Keyboard" })).not.toBeInTheDocument();

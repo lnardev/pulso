@@ -17,7 +17,7 @@ export function Section({ title, children }: { title: string; children: ReactNod
 export function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <div role="group" aria-label={label} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-      <div className="min-w-0">
+      <div className="min-w-0 max-w-md">
         <p className="text-sm text-fg">{label}</p>
         {hint && <p className="text-xs text-muted">{hint}</p>}
       </div>

@@ -1,5 +1,6 @@
 import { type RefObject, useEffect } from "react";
 import { Group, Panel, type PanelImperativeHandle, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
+import { AlertNotes } from "./components/AlertNotes";
 import { SidebarLeft } from "./components/SidebarLeft/SidebarLeft";
 import { SidebarRight } from "./components/SidebarRight/SidebarRight";
 import { TerminalPane } from "./components/TerminalPane/TerminalPane";
@@ -41,18 +42,21 @@ export function App() {
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "pulso-layout", storage: window.localStorage });
 
   return (
-    <Group orientation="horizontal" className="h-screen" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
-      <Panel id="left" panelRef={leftRef} collapsible defaultSize="14%" minSize="180px" onResize={left.onResize}>
-        {!left.collapsed && <SidebarLeft />}
-      </Panel>
-      <Separator className="separator" />
-      <Panel id="center" minSize="320px">
-        <TerminalPane />
-      </Panel>
-      <Separator className="separator" />
-      <Panel id="right" panelRef={rightRef} collapsible defaultSize="33%" minSize="220px" onResize={right.onResize}>
-        {!right.collapsed && <SidebarRight />}
-      </Panel>
-    </Group>
+    <>
+      <Group orientation="horizontal" className="h-screen" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
+        <Panel id="left" panelRef={leftRef} collapsible defaultSize="14%" minSize="180px" onResize={left.onResize}>
+          {!left.collapsed && <SidebarLeft />}
+        </Panel>
+        <Separator className="separator" />
+        <Panel id="center" minSize="320px">
+          <TerminalPane />
+        </Panel>
+        <Separator className="separator" />
+        <Panel id="right" panelRef={rightRef} collapsible defaultSize="33%" minSize="220px" onResize={right.onResize}>
+          {!right.collapsed && <SidebarRight />}
+        </Panel>
+      </Group>
+      <AlertNotes />
+    </>
   );
 }

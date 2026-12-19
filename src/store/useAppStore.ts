@@ -5,6 +5,15 @@ import type { Agent, AppConfig, Workspace } from "../lib/tauri";
 
 export type PanelSide = "left" | "right";
 
+const MAX_ALERTS = 3;
+
+export interface AgentAlert {
+  id: string;
+  /** The terminal of the agent it is about. */
+  tabId: string;
+  text: string;
+}
+
 export interface TerminalTab {
   id: string;
   number: number;
@@ -30,6 +39,9 @@ interface AppState extends AppConfig {
   /** Whether the keyboard in use is a US one, on a Mac. */
   usLayout: boolean;
   setUsLayout: (usLayout: boolean) => void;
+  alerts: AgentAlert[];
+  pushAlert: (tabId: string, text: string) => void;
+  dismissAlert: (id: string) => void;
   /** Whether the file tree lists names that start with a dot. */
   showHidden: boolean;
   toggleHidden: () => void;
@@ -88,9 +100,12 @@ export const useAppStore = create<AppState>()((set) => ({
   appearance: DEFAULT_APPEARANCE,
   preferences: DEFAULT_PREFERENCES,
   usLayout: false,
+  alerts: [],
   applyConfig: (config) => set({ ...config, appearance: parseAppearance(config.appearance), preferences: parsePreferences(config.preferences) }),
   setPreferences: (change) => set((state) => ({ preferences: parsePreferences({ ...state.preferences, ...change }) })),
   setUsLayout: (usLayout) => set({ usLayout }),
+  pushAlert: (tabId, text) => set((state) => ({ alerts: [...state.alerts, { id: crypto.randomUUID(), tabId, text }].slice(-MAX_ALERTS) })),
+  dismissAlert: (id) => set((state) => ({ alerts: state.alerts.filter((alert) => alert.id !== id) })),
   setAppearance: (change) => set((state) => ({ appearance: parseAppearance({ ...state.appearance, ...change }) })),
   setNotice: (notice) => set({ notice }),
   showHidden: true,

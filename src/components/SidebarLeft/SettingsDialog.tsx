@@ -1,8 +1,9 @@
-import { Keyboard, Palette, SlidersHorizontal, X } from "lucide-react";
+import { Bell, Keyboard, Palette, SlidersHorizontal, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { isMac } from "../../lib/optionKey";
 import { useEscape } from "../../lib/useEscape";
+import { AlertSettings } from "./Settings/AlertSettings";
 import { FontSection } from "./Settings/FontSection";
 import { GeneralSettings } from "./Settings/GeneralSettings";
 import { KeyboardSettings } from "./Settings/KeyboardSettings";
@@ -12,6 +13,7 @@ import { ThemeSection } from "./Settings/ThemeSection";
 const TABS = [
   { id: "look", label: "Look", icon: Palette },
   { id: "keyboard", label: "Keyboard", icon: Keyboard },
+  { id: "alerts", label: "Alerts", icon: Bell },
   { id: "general", label: "General", icon: SlidersHorizontal },
 ] as const;
 
@@ -26,6 +28,7 @@ const PANELS: Record<TabId, () => ReactNode> = {
     </>
   ),
   keyboard: () => <KeyboardSettings />,
+  alerts: () => <AlertSettings />,
   general: () => <GeneralSettings />,
 };
 
