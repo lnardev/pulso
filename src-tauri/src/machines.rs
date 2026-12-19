@@ -15,11 +15,13 @@ use tauri::{AppHandle, Manager, State};
 use crate::process::Running;
 
 /// How `ssh` must run: never asking anything, and noticing a dead link.
-const OPTIONS: [&str; 4] = [
+const OPTIONS: [&str; 5] = [
     "BatchMode=yes",
     "ConnectTimeout=10",
     "ServerAliveInterval=15",
     "ServerAliveCountMax=3",
+    // A configured one would replace the command sent here.
+    "RemoteCommand=none",
 ];
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -60,7 +62,7 @@ pub fn ssh_command(ssh: &Path, target: &Target, remote_command: &str) -> Result<
 fn explain(said: String) -> String {
     let advice = if said.contains("Host key verification failed") {
         "Connect to it once from a terminal to check and accept its key."
-    } else if said.contains("Permission denied") {
+    } else if said.contains("Permission denied (") {
         "Pulso never asks for passwords: use a key, loaded in ssh-agent if it has a passphrase."
     } else {
         return said;
@@ -91,7 +93,7 @@ const PROBE: &str = r#"sh -c 'echo "pulso-os $(uname -s) $(uname -m)"; if [ -x .
 
 /// The binary is replaced only once the whole of it has arrived and runs, and
 /// replacing it leaves a running daemon as it is.
-const INSTALL: &str = r#"sh -c 'set -e; umask 077; mkdir -p .pulso/bin; chmod 700 .pulso; new=.pulso/bin/pulso-daemon.new.$$; trap "rm -f $new" EXIT; cat > $new; sum=$( { sha256sum $new || shasum -a 256 $new; } 2>/dev/null ); case "$sum" in CHECKSUM*) ;; *) echo "checksum mismatch: the upload was damaged" >&2; exit 1;; esac; chmod 700 $new; $new version >/dev/null; mv $new .pulso/bin/pulso-daemon'"#;
+const INSTALL: &str = r#"sh -c 'set -e; umask 077; mkdir -p .pulso/bin; chmod 700 .pulso; new=.pulso/bin/pulso-daemon.new.$$; trap "rm -f $new" EXIT; cat > $new; sum=$( { sha256sum $new || shasum -a 256 $new; } 2>/dev/null ); case "$sum" in CHECKSUM*) ;; *) echo "checksum mismatch: the upload was damaged" >&2; exit 1;; esac; chmod 700 $new; [ "$($new version)" = "BUILD" ] || { echo "the daemon in this build of Pulso is another version, or cannot run there" >&2; exit 1; }; mv $new .pulso/bin/pulso-daemon'"#;
 
 const UNINSTALL: &str = r#"sh -c 'if [ -x .pulso/bin/pulso-daemon ]; then .pulso/bin/pulso-daemon stop || exit 1; fi; rm -rf -- .pulso'"#;
 
@@ -154,7 +156,9 @@ pub fn install(
     target: &Target,
     binary: Vec<u8>,
 ) -> Result<(), String> {
-    let script = INSTALL.replace("CHECKSUM", &sha256(running, binary.clone())?);
+    let script = INSTALL
+        .replace("CHECKSUM", &sha256(running, binary.clone())?)
+        .replace("BUILD", &build());
     run(running, ssh, target, &script, Some(binary), INSTALL_TIMEOUT).map(drop)
 }
 
@@ -228,21 +232,31 @@ fn collect(base: &Path, file: &Path, seen: &mut HashSet<PathBuf>, names: &mut Ve
     };
     for (keyword, values) in text.lines().filter_map(directive) {
         for value in values {
-            match keyword.as_str() {
-                "include" => {
-                    for path in included(base, value) {
-                        collect(base, &path, seen, names);
-                    }
-                }
-                // Patterns stand for many machines, not for one to add.
-                "host" if !value.contains(['*', '?', '!']) && !value.starts_with('-') => {
-                    if !names.iter().any(|name| name == value) {
-                        names.push(value.to_string());
-                    }
-                }
-                _ => {}
+            apply(base, &keyword, value, seen, names);
+        }
+    }
+}
+
+fn apply(
+    base: &Path,
+    keyword: &str,
+    value: &str,
+    seen: &mut HashSet<PathBuf>,
+    names: &mut Vec<String>,
+) {
+    match keyword {
+        "include" => {
+            for path in included(base, value) {
+                collect(base, &path, seen, names);
             }
         }
+        // Patterns stand for many machines, not for one to add.
+        "host" if !value.contains(['*', '?', '!']) && !value.starts_with('-') => {
+            if !names.iter().any(|name| name == value) {
+                names.push(value.to_string());
+            }
+        }
+        _ => {}
     }
 }
 
@@ -457,7 +471,7 @@ mod tests {
         assert!(
             said.starts_with(
                 "-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 \
-                 -o ServerAliveCountMax=3 -p 2222 -- leo@box "
+                 -o ServerAliveCountMax=3 -o RemoteCommand=none -p 2222 -- leo@box "
             ),
             "{said}"
         );
@@ -472,8 +486,33 @@ mod tests {
         put(&ssh, daemon(&build())).expect("install");
         assert_eq!(state(&ssh), DaemonState::Ready);
 
-        put(&ssh, daemon("0.0.1 1")).expect("install");
+        write(
+            &dir,
+            "home/.pulso/bin/pulso-daemon",
+            "#!/bin/sh\necho 0.0.1 1\n",
+        );
         assert_eq!(state(&ssh), DaemonState::Outdated);
+    }
+
+    #[test]
+    fn a_daemon_of_another_version_is_not_installed() {
+        let dir = ssh_dir("stale");
+        let ssh = machine(&dir, "");
+
+        let refused = put(&ssh, daemon("0.0.1 1"));
+
+        assert!(refused.expect_err("stale").contains("another version"));
+        assert_eq!(state(&ssh), DaemonState::Missing);
+    }
+
+    #[test]
+    fn a_denied_folder_gets_no_advice_about_keys() {
+        let dir = ssh_dir("denied");
+        let ssh = fake_ssh(&dir, "echo 'mkdir: .pulso: Permission denied' >&2; exit 1");
+
+        let said = put(&ssh, daemon(&build())).expect_err("denied");
+
+        assert!(!said.contains("ssh-agent"), "{said}");
     }
 
     #[test]

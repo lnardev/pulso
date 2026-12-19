@@ -1,5 +1,5 @@
 import { Plus, RotateCw, Trash2 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { confirmUninstall, type Machine, machineCheck, machineInstall, type MachineProbe, machineUninstall } from "../../../lib/tauri";
 import { useAppStore } from "../../../store/useAppStore";
 import { AddMachineDialog } from "./AddMachineDialog";
@@ -33,7 +33,8 @@ function useReach({ destination, port }: Machine) {
     };
   }, [destination, port, attempt]);
 
-  return { reach, recheck: () => setAttempt((previous) => previous + 1) };
+  const recheck = useCallback(() => setAttempt((previous) => previous + 1), []);
+  return { reach, recheck };
 }
 
 function Card({ name, detail, reach, children }: { name: string; detail?: string; reach: Reach; children?: ReactNode }) {
@@ -56,26 +57,31 @@ function Card({ name, detail, reach, children }: { name: string; detail?: string
 const INSTALL_LABELS = { missing: "Install", outdated: "Update" } as const;
 
 /** Installs and uninstalls, one at a time, then asks the machine again. */
-function useDaemonActions({ name, destination, port }: Machine, onDone: () => void) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+function useDaemonActions({ id, name, destination, port }: Machine, onDone: () => void) {
+  const task = useAppStore((state) => state.machineTasks[id]);
+  const { setMachineTask } = useAppStore.getState();
 
   const act = async (doing: string, action: () => Promise<void>): Promise<void> => {
-    setBusy(doing);
-    setFailed(null);
+    setMachineTask(id, { doing, failed: null });
     try {
       await action();
-      onDone();
+      setMachineTask(id, { doing: null, failed: null });
     } catch (error) {
-      setFailed(String(error));
-    } finally {
-      setBusy(null);
+      setMachineTask(id, { doing: null, failed: String(error) });
     }
   };
+  const busy = task?.doing ?? null;
+
+  // Also asks again when the work was started by a card since closed.
+  const worked = useRef(busy);
+  useEffect(() => {
+    if (worked.current !== null && busy === null) onDone();
+    worked.current = busy;
+  }, [busy, onDone]);
 
   return {
     busy,
-    failed,
+    failed: task?.failed ?? null,
     install: () => act("Installing…", () => machineInstall(destination, port)),
     uninstall: async () => {
       if (await confirmUninstall(name)) await act("Uninstalling…", () => machineUninstall(destination, port));
@@ -120,7 +126,7 @@ function RemoteCard({ machine }: { machine: Machine }) {
       <button type="button" className="icon-button" aria-label={`Check ${machine.name} again`} disabled={reach.state === "checking"} onClick={recheck}>
         <RotateCw size={14} aria-hidden />
       </button>
-      <button type="button" className="icon-button" aria-label={`Remove ${machine.name}`} onClick={() => removeMachine(machine.id)}>
+      <button type="button" className="icon-button" aria-label={`Remove ${machine.name}`} disabled={actions.busy !== null} onClick={() => removeMachine(machine.id)}>
         <Trash2 size={14} aria-hidden />
       </button>
       <div className="basis-full">

@@ -83,6 +83,8 @@ mod tests {
                 "ServerAliveInterval=15",
                 "-o",
                 "ServerAliveCountMax=3",
+                "-o",
+                "RemoteCommand=none",
                 "--",
                 "leo@box",
                 ".pulso/bin/pulso-daemon connect",

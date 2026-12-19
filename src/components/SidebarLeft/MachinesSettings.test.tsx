@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, type RenderResult, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
@@ -14,9 +14,10 @@ const nas = { id: "m1", name: "nas", destination: "nas", port: null };
 const card = (name: string) => screen.getByRole("group", { name });
 const dialog = () => screen.getByRole("dialog", { name: "Add a machine" });
 
-async function openMachines(): Promise<void> {
-  render(<SettingsDialog onClose={onClose} />);
+async function openMachines(): Promise<RenderResult> {
+  const view = render(<SettingsDialog onClose={onClose} />);
   await userEvent.click(screen.getByRole("tab", { name: "Machines" }));
+  return view;
 }
 
 async function openAdd(): Promise<void> {
@@ -168,5 +169,20 @@ describe("Machines settings", () => {
 
     expect(ipc.confirmUninstall).toHaveBeenCalledWith("nas");
     expect(ipc.machineUninstall).toHaveBeenCalledTimes(times);
+  });
+
+  it("keeps an installation in progress when Settings is opened again", async () => {
+    useAppStore.setState({ machines: [nas] });
+    ipc.machineCheck.mockResolvedValue({ daemon: "missing" });
+    ipc.machineInstall.mockReturnValue(new Promise(() => {}));
+    const first = await openMachines();
+    await userEvent.click(await screen.findByRole("button", { name: "Install on nas" }));
+    first.unmount();
+
+    await openMachines();
+
+    expect(await within(card("nas")).findByText("Installing…")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Install on nas" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove nas" })).toBeDisabled();
   });
 });

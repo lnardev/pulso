@@ -16,6 +16,12 @@ export interface AgentAlert {
   text: string;
 }
 
+/** What is being done to a machine, or why it failed. */
+export interface MachineTask {
+  doing: string | null;
+  failed: string | null;
+}
+
 export interface TerminalTab {
   id: string;
   number: number;
@@ -46,6 +52,9 @@ interface AppState extends AppConfig {
   machines: Machine[];
   addMachine: (name: string, destination: string, port: number | null) => void;
   removeMachine: (id: string) => void;
+  /** By machine. Kept here so that closing Settings does not forget it. */
+  machineTasks: Readonly<Record<string, MachineTask>>;
+  setMachineTask: (id: string, task: MachineTask) => void;
   activeWorkspaceId: string | null;
   notice: string | null;
   applyConfig: (config: AppConfig) => void;
@@ -191,6 +200,8 @@ export const useAppStore = create<AppState>()((set) => {
   machines: [],
   addMachine: (name, destination, port) => set((state) => ({ machines: [...state.machines, { id: crypto.randomUUID(), name, destination, port }] })),
   removeMachine: (id) => set((state) => ({ machines: state.machines.filter((machine) => machine.id !== id) })),
+  machineTasks: {},
+  setMachineTask: (id, task) => set((state) => ({ machineTasks: { ...state.machineTasks, [id]: task } })),
   ide: null,
   shell: null,
   activeWorkspaceId: null,
