@@ -5,11 +5,15 @@ mod common;
 
 use std::fs;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use common::{wait_until, Home, BINARY, TIMEOUT};
-use pulso_daemon::{send, Link, Message, Notice, PtySink, RemoteSession, RemoteSink, Timing};
+use pulso_daemon::{
+    receive, send, Answer, Call, Link, Message, Notice, PtySink, RemoteSession, RemoteSink,
+    Request, Timing,
+};
 
 #[derive(Debug, PartialEq)]
 enum Event {
@@ -225,7 +229,9 @@ fn detaching_leaves_no_child_and_keeps_the_session() {
     let home = Home::new();
     let (session, events) = open(dial(&home), QUICK);
     connected(&events);
-    session.write("kept=yes\n").expect("write");
+    session.write("kept=yes; echo set_$((1))\n").expect("write");
+    // Input still on its way when the transport stops would be lost.
+    read_until(&events, "set_1");
     let pid = transport(&home);
 
     session.detach();
@@ -287,4 +293,123 @@ fn a_daemon_of_another_version_is_not_retried() {
     until(&events, |event| {
         *event == Event::Link(Link::Failed(reason.clone()))
     });
+}
+
+/// A pretend daemon: each run of the command runs the next script, in the home
+/// directory, and the last one repeats.
+fn scripted(home: &Home, scripts: &[&str]) -> impl Fn() -> Command + Send + 'static {
+    let directory = home.0.clone();
+    let scripts: Vec<String> = scripts.iter().map(|script| script.to_string()).collect();
+    let runs = AtomicUsize::new(0);
+    move || {
+        let run = runs.fetch_add(1, Ordering::Relaxed).min(scripts.len() - 1);
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", &scripts[run]]).current_dir(&directory);
+        command
+    }
+}
+
+fn frames(home: &Home, name: &str, messages: &[Message<Notice>]) {
+    let mut wire = Vec::new();
+    for message in messages {
+        send(&mut wire, message).expect("frame");
+    }
+    fs::write(home.0.join(name), wire).expect("frames");
+}
+
+fn answer(seq: u64, result: Result<Answer, String>) -> Message<Notice> {
+    Message::Control(Notice::Reply { seq, result })
+}
+
+fn exists(seq: u64) -> Message<Notice> {
+    answer(seq, Err("session already exists".into()))
+}
+
+fn attached(history: usize) -> Message<Notice> {
+    let id = "a".to_string();
+    Message::Control(Notice::Attached { id, history })
+}
+
+/// Whether a script's record of its input holds a kill.
+fn asked_to_kill(home: &Home, record: &str) -> bool {
+    let wire = fs::read(home.0.join(record)).unwrap_or_default();
+    let mut reader = wire.as_slice();
+    while let Ok(Some(message)) = receive::<Call>(&mut reader) {
+        let kill = Request::Kill { id: "a".into() };
+        if matches!(message, Message::Control(Call { request, .. }) if request == kill) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn closing_it_while_it_attaches_still_kills_it() {
+    let home = Home::new();
+    let done = answer(1, Ok(Answer::Done));
+    frames(&home, "greeting", &[done, exists(2), attached(0)]);
+    frames(&home, "reply", &[answer(3, Ok(Answer::Done))]);
+    let script = "cat greeting; while [ ! -e go ]; do sleep 0.02; done; cat reply; cat > record";
+    let (session, events) = open(scripted(&home, &[script]), QUICK);
+    until(&events, |event| *event == Event::History(Vec::new()));
+
+    session.kill();
+    fs::write(home.0.join("go"), "").expect("go");
+
+    wait_until("a kill is sent", || asked_to_kill(&home, "record"));
+    session.detach();
+}
+
+#[test]
+fn a_kill_is_retried_until_the_daemon_answers_it() {
+    let home = Home::new();
+    let done = |seq| answer(seq, Ok(Answer::Done));
+    // The reply to `create` is lost, and then so is the reply to `kill`.
+    frames(&home, "first", &[done(1)]);
+    frames(&home, "second", &[done(3), exists(4)]);
+    frames(&home, "third", &[done(6)]);
+    frames(&home, "last", &[done(7)]);
+    // Unlike the others, it takes in the request before answering it.
+    let third = "exec 3<&0; cat <&3 > record & cat third; sleep 0.3; cat last; wait";
+    let dial = scripted(&home, &["cat first", "cat second", third]);
+    let timing = Timing {
+        first_retry: Duration::from_millis(300),
+        ..QUICK
+    };
+    let (session, events) = open(dial, timing);
+    reconnecting(&events);
+
+    session.kill();
+    reconnecting(&events);
+    until(&events, |event| *event == Event::Exit);
+
+    wait_until("a kill is sent", || asked_to_kill(&home, "record"));
+}
+
+#[test]
+fn history_that_is_still_arriving_is_not_given_up_on() {
+    let home = Home::new();
+    let done = answer(1, Ok(Answer::Done));
+    let data = || Message::Data {
+        id: "a".to_string(),
+        bytes: b"x".to_vec(),
+    };
+    frames(&home, "start", &[done, exists(2), attached(3)]);
+    frames(&home, "one", &[data()]);
+    frames(&home, "end", &[answer(3, Ok(Answer::Done))]);
+    let script = "cat start; for i in 1 2 3; do sleep 0.2; cat one; done; cat end; cat >/dev/null";
+    let timing = Timing {
+        handshake: Duration::from_millis(400),
+        ..QUICK
+    };
+    let (session, events) = open(scripted(&home, &[script]), timing);
+
+    until(&events, |event| {
+        assert!(
+            !matches!(event, Event::Link(Link::Reconnecting(_))),
+            "{event:?}"
+        );
+        *event == Event::Link(Link::Connected)
+    });
+    session.detach();
 }

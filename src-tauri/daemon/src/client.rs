@@ -2,7 +2,7 @@
 //! running `pulso-daemon connect`. It reconnects by itself.
 
 use std::io::Read;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -19,7 +19,7 @@ const LAST_WORDS: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
-    /// To go from starting the command to being attached.
+    /// Longest silence tolerated while getting attached.
     pub handshake: Duration,
     pub first_retry: Duration,
     pub longest_retry: Duration,
@@ -71,6 +71,8 @@ struct State {
     transport: Option<Child>,
     size: (u16, u16),
     seq: u64,
+    /// A `create` has been sent, so the session may exist there.
+    may_exist: bool,
     killed: bool,
     detached: bool,
 }
@@ -86,11 +88,11 @@ impl State {
 
     /// Sends if attached; otherwise the next attach settles it.
     fn tell(&mut self, request: Request) {
-        let call = self.call(request);
-        if let Some(outbox) = &self.outbox {
-            // A lost connection is noticed by its reader.
-            let _ = outbox.send(call);
-        }
+        let Some(outbox) = self.outbox.clone() else {
+            return;
+        };
+        // A lost connection is noticed by its reader.
+        let _ = outbox.send(self.call(request));
     }
 
     /// Kills the command and waits for it, so none is ever left behind.
@@ -112,6 +114,11 @@ struct Shared {
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn closed_unborn(&self) -> bool {
+        let state = self.state();
+        state.killed && !state.may_exist
     }
 
     /// Returns false once detached, else after the delay.
@@ -204,29 +211,16 @@ fn keep_attached(
     let mut created = false;
     let mut delay = timing.first_retry;
     loop {
-        // Closed before it ever got there: there is nothing to kill.
-        if shared.state().killed && !created {
+        // Closed before it could exist there: there is nothing to kill.
+        if shared.closed_unborn() {
             return sink.exit();
         }
         let Some((mut connection, errors)) = Connection::open(shared, dial, sink) else {
             return;
         };
-        let watchdog = give_up_after(shared, timing.handshake);
-        let attached = connection.attach(&mut created);
-        drop(watchdog);
-        let ended = attached.and_then(|()| {
-            if connection.exited {
-                return Ok(());
-            }
+        let ended = connection.run(&mut created, timing.handshake, || {
             delay = timing.first_retry;
-            connection.stay()
         });
-        if connection.exited || ended.is_ok() {
-            // It has been received, so the daemon may forget it.
-            let _ = connection.ask(Request::Kill {
-                id: shared.id.clone(),
-            });
-        }
         shared.state().end_transport();
         if shared.state().detached {
             return;
@@ -234,11 +228,7 @@ fn keep_attached(
         match ended {
             Ok(()) => return sink.exit(),
             Err(Stop::Failed(reason)) => return sink.link(Link::Failed(reason)),
-            Err(Stop::Lost(reason)) => {
-                let said = errors.recv_timeout(LAST_WORDS).unwrap_or_default();
-                let reason = if said.is_empty() { reason } else { said };
-                sink.link(Link::Reconnecting(reason));
-            }
+            Err(Stop::Lost(reason)) => sink.link(Link::Reconnecting(explain(&errors, reason))),
         }
         if !shared.wait(delay) {
             return;
@@ -247,16 +237,72 @@ fn keep_attached(
     }
 }
 
-/// Cuts the transport unless the returned guard is dropped in time.
+/// What the command said about the loss, when it said anything.
+fn explain(errors: &Receiver<String>, reason: String) -> String {
+    let said = errors.recv_timeout(LAST_WORDS).unwrap_or_default();
+    if said.is_empty() {
+        reason
+    } else {
+        said
+    }
+}
+
+/// Cuts the transport after `limit` without a word through the returned sender;
+/// dropping it calls the watch off.
 fn give_up_after(shared: &Arc<Shared>, limit: Duration) -> Sender<()> {
-    let (guard, dropped) = channel::<()>();
+    let (heard, silence) = channel::<()>();
     let shared = Arc::clone(shared);
-    thread::spawn(move || {
-        if dropped.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
-            shared.state().end_transport();
+    thread::spawn(move || loop {
+        match silence.recv_timeout(limit) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                shared.state().end_transport();
+                break;
+            }
         }
     });
-    guard
+    heard
+}
+
+/// Starts the command, unless detached, and keeps it where `detach` finds it.
+fn start_transport(
+    shared: &Shared,
+    dial: &dyn Fn() -> Command,
+) -> Option<std::io::Result<(ChildStdin, ChildStdout, ChildStderr)>> {
+    let mut state = shared.state();
+    if state.detached {
+        return None;
+    }
+    let spawned = dial()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(error) => return Some(Err(error)),
+    };
+    let pipes = (
+        child.stdin.take()?,
+        child.stdout.take()?,
+        child.stderr.take()?,
+    );
+    state.transport = Some(child);
+    Some(Ok(pipes))
+}
+
+/// Writes on its own thread, so a stuck link never holds up the caller.
+fn start_writer(mut input: ChildStdin) -> Sender<Message<Call>> {
+    let (outbox, pending) = channel::<Message<Call>>();
+    thread::spawn(move || {
+        for message in pending {
+            if send(&mut input, &message).is_err() {
+                break;
+            }
+        }
+    });
+    outbox
 }
 
 /// The last line the command complained with, once it ends.
@@ -274,7 +320,7 @@ fn last_words(mut pipe: impl Read + Send + 'static) -> Receiver<String> {
 
 /// One run of the command, from greeting to loss.
 struct Connection<'a> {
-    shared: &'a Shared,
+    shared: &'a Arc<Shared>,
     sink: &'a dyn RemoteSink,
     reader: ChildStdout,
     outbox: Sender<Message<Call>>,
@@ -284,86 +330,107 @@ struct Connection<'a> {
     history: Option<(usize, Vec<u8>)>,
     exited: bool,
     taken_over: bool,
+    /// Told of each message while the silence watch is on.
+    heard: Option<Sender<()>>,
 }
 
 impl<'a> Connection<'a> {
-    /// `None` once detached. A command that cannot start counts as lost.
+    /// `None` once detached. A command that cannot start is not retried.
     fn open(
-        shared: &'a Shared,
+        shared: &'a Arc<Shared>,
         dial: &dyn Fn() -> Command,
         sink: &'a dyn RemoteSink,
     ) -> Option<(Self, Receiver<String>)> {
-        let mut state = shared.state();
-        if state.detached {
-            return None;
-        }
-        let spawned = dial()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
-        let mut child = match spawned {
-            Ok(child) => child,
+        let (input, reader, errors) = match start_transport(shared, dial)? {
+            Ok(pipes) => pipes,
             Err(error) => {
-                drop(state);
                 sink.link(Link::Failed(error.to_string()));
                 return None;
             }
         };
-        let (mut input, reader, errors) = (
-            child.stdin.take()?,
-            child.stdout.take()?,
-            child.stderr.take()?,
-        );
-        state.transport = Some(child);
-        drop(state);
-
-        let (outbox, pending) = channel::<Message<Call>>();
-        thread::spawn(move || {
-            for message in pending {
-                if send(&mut input, &message).is_err() {
-                    break;
-                }
-            }
-        });
         let connection = Self {
             shared,
             sink,
             reader,
-            outbox,
+            outbox: start_writer(input),
             fresh: false,
             history: None,
             exited: false,
             taken_over: false,
+            heard: None,
         };
         Some((connection, last_words(errors)))
     }
 
-    /// Greets, creates the session the first time, and attaches to it.
-    fn attach(&mut self, created: &mut bool) -> Result<(), Stop> {
-        self.ask(Request::Hello { version: VERSION })?
-            .map_err(Stop::Failed)?;
-        let id = self.shared.id.clone();
-        if !*created {
-            let (cols, rows) = self.shared.state().size;
-            let create = Request::Create {
-                id: id.clone(),
-                cwd: None,
-                cols,
-                rows,
-            };
-            match self.ask(create)? {
-                Ok(_) => self.fresh = true,
-                // Made by an attempt whose reply never arrived.
-                Err(reason) if reason == "session already exists" => {}
-                Err(reason) => return Err(Stop::Failed(reason)),
-            }
-            *created = true;
-        }
+    /// Gets attached, stays until the session ends and has the daemon forget
+    /// it. Returns once the session is over or has been killed there.
+    fn run(
+        &mut self,
+        created: &mut bool,
+        patience: Duration,
+        attached: impl FnOnce(),
+    ) -> Result<(), Stop> {
+        self.heard = Some(give_up_after(self.shared, patience));
+        self.greet()?;
+        self.create_once(created)?;
         if self.shared.state().killed {
-            self.exited = true;
+            return self.kill_there();
+        }
+        self.attach()?;
+        self.heard = None;
+        attached();
+        while !self.exited {
+            self.next()?;
+        }
+        self.heard = Some(give_up_after(self.shared, patience));
+        // The end has been received, so the daemon may forget the session. If
+        // the user closed it, that must be confirmed, else it is tried again.
+        let forgotten = self.kill_there();
+        if self.shared.state().killed {
+            forgotten
+        } else {
+            Ok(())
+        }
+    }
+
+    fn greet(&mut self) -> Result<(), Stop> {
+        self.ask(Request::Hello { version: VERSION })?
+            .map(drop)
+            .map_err(Stop::Failed)
+    }
+
+    fn create_once(&mut self, created: &mut bool) -> Result<(), Stop> {
+        if *created {
             return Ok(());
         }
+        let mut state = self.shared.state();
+        state.may_exist = true;
+        let (cols, rows) = state.size;
+        drop(state);
+        let create = Request::Create {
+            id: self.shared.id.clone(),
+            cwd: None,
+            cols,
+            rows,
+        };
+        match self.ask(create)? {
+            Ok(_) => self.fresh = true,
+            // Made by an attempt whose reply never arrived.
+            Err(reason) if reason == "session already exists" => {}
+            Err(reason) => return Err(Stop::Failed(reason)),
+        }
+        *created = true;
+        Ok(())
+    }
+
+    /// Any reply will do: an unknown session is one already gone.
+    fn kill_there(&mut self) -> Result<(), Stop> {
+        let id = self.shared.id.clone();
+        self.ask(Request::Kill { id }).map(drop)
+    }
+
+    fn attach(&mut self) -> Result<(), Stop> {
+        let id = self.shared.id.clone();
         if self.ask(Request::Attach { id: id.clone() })?.is_err() {
             // The machine restarted: the session is over.
             self.exited = true;
@@ -372,17 +439,17 @@ impl<'a> Connection<'a> {
         let mut state = self.shared.state();
         let (cols, rows) = state.size;
         state.outbox = Some(self.outbox.clone());
-        state.tell(Request::Resize { id, cols, rows });
+        state.tell(Request::Resize {
+            id: id.clone(),
+            cols,
+            rows,
+        });
+        // Closed while attaching, when there was nowhere to send it.
+        if state.killed {
+            state.tell(Request::Kill { id });
+        }
         drop(state);
         self.sink.link(Link::Connected);
-        Ok(())
-    }
-
-    /// Passes output on until the session ends.
-    fn stay(&mut self) -> Result<(), Stop> {
-        while !self.exited {
-            self.next()?;
-        }
         Ok(())
     }
 
@@ -409,6 +476,10 @@ impl<'a> Connection<'a> {
             .ok()
             .flatten()
             .ok_or_else(|| Stop::Lost("connection lost".to_string()))?;
+        if let Some(heard) = &self.heard {
+            // The watch has already fired if this fails.
+            let _ = heard.send(());
+        }
         match message {
             Message::Control(Notice::Reply { seq, result }) => return Ok(Some((seq, result))),
             Message::Control(Notice::Attached { history, .. }) => self.expect(history),
