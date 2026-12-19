@@ -2,7 +2,6 @@
 //! them when the app closes.
 use std::collections::HashSet;
 use std::io::{self, PipeReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -13,9 +12,18 @@ const LAST_WORDS: Duration = Duration::from_secs(2);
 /// Only the end of a very long output is kept.
 const KEPT_OUTPUT: usize = 64 * 1024;
 
+#[cfg(unix)]
 fn signal_group(group: u32, signal: &str) {
     let group = format!("-{group}");
     let _ = Command::new("kill").args([signal, "--", &group]).status();
+}
+
+/// Console programs cannot be asked to end on Windows, so the whole tree is
+/// ended whichever signal is meant.
+#[cfg(windows)]
+fn signal_group(group: u32, _signal: &str) {
+    let group = group.to_string();
+    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &group]).status();
 }
 
 /// Stops the command and whatever it started.
@@ -76,8 +84,9 @@ fn start(mut command: Command, input: Option<Vec<u8>>) -> io::Result<(Child, Pip
     command
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(writer.try_clone()?)
-        .stderr(writer)
-        .process_group(0);
+        .stderr(writer);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command.spawn()?;
     if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
         // On its own thread: the command may print before it has read it all.

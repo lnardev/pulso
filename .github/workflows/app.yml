@@ -31,4 +31,10 @@ jobs:
       - run: npm run test
       # The app embeds the built interface, so it comes before the Rust tests.
       - run: npm run build
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace --no-fail-fast
+      - if: runner.os != 'Windows'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace --no-fail-fast
+      # The app's own tests drive a POSIX shell, so Windows only builds the app.
+      - if: runner.os == 'Windows'
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --workspace
+      - if: runner.os == 'Windows'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p pulso-daemon --no-fail-fast

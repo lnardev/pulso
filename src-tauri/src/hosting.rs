@@ -2,7 +2,6 @@
 //! tools: GitHub's `gh` and GitLab's `glab`.
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -105,12 +104,21 @@ fn prefill(cwd: &Path, running: Running) -> Result<PrPrefill, String> {
 fn find_program(program: &str, search_path: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(search_path)
         .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join(program))
-        .find(|found| {
-            found
-                .metadata()
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        })
+        .map(|folder| folder.join(format!("{program}{}", std::env::consts::EXE_SUFFIX)))
+        .find(|found| is_runnable(found))
+}
+
+#[cfg(unix)]
+fn is_runnable(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    file.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+/// Windows has no execute bit: the extension is what makes a file runnable.
+#[cfg(windows)]
+fn is_runnable(file: &Path) -> bool {
+    file.is_file()
 }
 
 /// The provider's tool, found on the PATH and kept from asking anything.
