@@ -56,6 +56,9 @@ interface AppState extends AppConfig {
   dismissAlert: (id: string) => void;
   /** Whether the file tree lists names that start with a dot. */
   showHidden: boolean;
+  /** Raised when the watched folder changes, so that what shows it is read again. */
+  diskVersion: number;
+  diskChanged: () => void;
   toggleHidden: () => void;
   appearance: Appearance;
   setAppearance: (change: Partial<Appearance>) => void;
@@ -162,6 +165,8 @@ export const useAppStore = create<AppState>()((set) => ({
   setAppearance: (change) => set((state) => ({ appearance: parseAppearance({ ...state.appearance, ...change }) })),
   setNotice: (notice) => set({ notice }),
   showHidden: true,
+  diskVersion: 0,
+  diskChanged: () => set((state) => ({ diskVersion: state.diskVersion + 1 })),
   toggleHidden: () => set((state) => ({ showHidden: !state.showHidden })),
   addingProject: false,
   setAddingProject: (addingProject) => set({ addingProject }),

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
@@ -44,6 +44,18 @@ describe("FileTree", () => {
 
     expect(await button("main.rs")).toBeInTheDocument();
     expect(ipc.fsReadDir).toHaveBeenLastCalledWith("/code/api/src");
+  });
+
+  it("reads the open folders again when the disk changes", async () => {
+    render(<FileTree root="/code/api" />);
+    await userEvent.click(await button("src"));
+    await button("main.rs");
+    ipc.fsReadDir.mockClear();
+
+    act(() => useAppStore.getState().diskChanged());
+
+    await waitFor(() => expect(ipc.fsReadDir).toHaveBeenCalledWith("/code/api/src"));
+    expect(ipc.fsReadDir).toHaveBeenCalledWith("/code/api");
   });
 
   it("reloads the open folders on refresh and closes them all on collapse", async () => {

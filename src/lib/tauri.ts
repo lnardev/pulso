@@ -58,6 +58,13 @@ export interface Agent {
 export const onAgentsChanged = (handler: (agents: Agent[]) => void): Promise<UnlistenFn> =>
   listen<Agent[]>("agents-changed", (event) => handler(event.payload));
 
+/** Watches one workspace folder at a time; `null` watches none. */
+export const watchWorkspace = (path: string | null): Promise<void> => invoke("watch_workspace", { path });
+
+/** Called with the watched folder when something in it changes. */
+export const onFsChanged = (handler: (root: string) => void): Promise<UnlistenFn> =>
+  listen<string>("fs-changed", (event) => handler(event.payload));
+
 export const hooksInstalled = (): Promise<boolean> => invoke("hooks_installed");
 
 export const hooksInstall = (): Promise<void> => invoke("hooks_install");

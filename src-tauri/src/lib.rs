@@ -11,6 +11,7 @@ mod ide;
 mod process;
 mod project;
 mod pty;
+mod watch;
 
 use tauri::Manager;
 
@@ -19,6 +20,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::PtyManager::default())
         .manage(process::Running::default())
+        .manage(watch::Watch::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 app.state::<pty::PtyManager>()
@@ -28,6 +30,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            watch::watch_workspace,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_ack,
@@ -69,6 +72,7 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 app.state::<process::Running>().stop_all();
+                app.state::<watch::Watch>().stop();
             }
         });
 }
