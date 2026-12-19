@@ -1,5 +1,7 @@
 # Pulso
 
+![Pulso: a terminal built in Rust](docs/banner.jpg)
+
 A desktop app for working with terminals by project, including terminals on other machines that keep running when you close the app or lose the connection.
 
 Built with Tauri 2, Rust, React and xterm.js.
