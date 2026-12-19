@@ -21,12 +21,21 @@ Built with Tauri 2, Rust, React and xterm.js.
 | System | As the app | As a remote machine |
 | :--- | :--- | :--- |
 | macOS | Yes | The daemon builds; installing it on a remote Mac has not been tested |
-| Linux (x86_64, aarch64) | Untested | Yes |
-| Windows | No | No |
+| Linux | Builds and passes its tests; not tried on a desktop | Yes |
+| Windows | Builds; not tried on a desktop | No |
 
 ## Download
 
-macOS installers are on the [releases page](https://github.com/lnardev/pulso/releases): `aarch64` for Apple Silicon, `x64` for Intel.
+Installers are on the [releases page](https://github.com/lnardev/pulso/releases):
+
+| System | File |
+| :--- | :--- |
+| macOS, Apple Silicon | `aarch64.dmg` |
+| macOS, Intel | `x64.dmg` |
+| Windows (x86_64) | `.exe` |
+| Linux (x86_64) | `.tar.gz`: extract it and run `bin/pulso`. It needs WebKitGTK 4.1 |
+
+The Windows and Linux builds start with version 0.2.0 and have not been tried on a real desktop.
 
 The app is not signed with an Apple developer certificate, so macOS blocks it the first time. Open it once, then go to `System Settings → Privacy & Security` and press `Open Anyway`.
 
