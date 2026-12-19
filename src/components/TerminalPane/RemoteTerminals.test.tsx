@@ -6,6 +6,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { fit, ipc, resetTerminalMocks } from "../../test/terminalMocks";
 import { WorkspaceList } from "../SidebarLeft/WorkspaceList";
 import { PaneArea } from "./PaneArea";
+import { TerminalPane } from "./TerminalPane";
 
 vi.mock("../../lib/tauri", async () => (await import("../../test/terminalMocks")).ipc);
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("../../test/terminalMocks")).FakeTerminal }));
@@ -94,6 +95,19 @@ describe("terminals on another machine", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     act(() => ipc.linkHandlers[0]({ state: "failed", reason: "opened somewhere else" }));
     expect(screen.getByRole("alert")).toHaveTextContent("opened somewhere else");
+  });
+});
+
+describe("the header over a remote terminal", () => {
+  it("drops the buttons of the project seen before", async () => {
+    ipc.gitStatus.mockResolvedValue({ branch: "main", upstream: null, ahead: 0, behind: 0, files: [] } as never);
+    render(<TerminalPane />);
+    act(() => state().addWorkspace("/code/api"));
+    expect(await screen.findByRole("button", { name: /git/i })).toBeInTheDocument();
+
+    act(() => state().selectWorkspace("m1"));
+
+    expect(screen.queryByRole("button", { name: /git/i })).not.toBeInTheDocument();
   });
 });
 

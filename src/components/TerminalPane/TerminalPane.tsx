@@ -27,8 +27,8 @@ export function TerminalPane() {
         <h1 className="truncate text-sm">{activeTab ? tabLabel(activeTab) : "Pulso"}</h1>
         {(workspace ?? machine) && <span className="truncate text-sm text-muted">{(workspace ?? machine)?.name}</span>}
         <div className="ml-auto flex min-w-0 items-center gap-2">
-          {workspace && <GitButton key={workspace.id} workspace={workspace} />}
-          {workspace && <IdeButton key={workspace.id} folder={workspace.path} />}
+          {workspace && <GitButton key={`git:${workspace.id}`} workspace={workspace} />}
+          {workspace && <IdeButton key={`ide:${workspace.id}`} folder={workspace.path} />}
           {rightCollapsed && <PanelToggle side="right" />}
         </div>
       </header>
