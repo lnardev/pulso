@@ -56,8 +56,12 @@ describe("useArchiveShortcut", () => {
     expect(archived()).toEqual([false]);
   });
 
-  it("does nothing while a window is open", async () => {
-    document.body.innerHTML = '<div role="dialog"></div>';
+  it.each([
+    ["a window is open", () => void (document.body.innerHTML = '<div role="dialog"></div>')],
+    ["a menu is open", () => void (document.body.innerHTML = '<div role="menu"></div>')],
+    ["projects are being selected", () => useAppStore.getState().toggleSelected("any")],
+  ])("does nothing while %s", async (_when, arrange) => {
+    arrange();
     renderHook(useArchiveShortcut);
     press(document.body);
     await Promise.resolve();

@@ -36,18 +36,22 @@ export function WorkspaceList() {
   const now = useNow(30_000);
   const pinned = visible.filter((workspace) => workspace.pinned);
   const group = ({ id, name, path }: Workspace) => <WorkspaceGroup key={id} id={id} name={name} path={path} now={now} />;
+  // One list, so a project that is pinned moves without losing whether it was folded.
+  const rows = [
+    pinned.length > 0 && (
+      <h2 key="pinned" className="py-1 pl-1 text-xs text-muted">
+        Pinned
+      </h2>
+    ),
+    ...pinned.map(group),
+    <Heading key="heading" />,
+    ...visible.filter((workspace) => !workspace.pinned).map(group),
+  ];
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-2">
       {selection && <SelectionBar picked={visible.filter((workspace) => selection.includes(workspace.id))} />}
-      {pinned.length > 0 && (
-        <>
-          <h2 className="py-1 pl-1 text-xs text-muted">Pinned</h2>
-          {pinned.map(group)}
-        </>
-      )}
-      <Heading />
-      {visible.filter((workspace) => !workspace.pinned).map(group)}
+      {rows}
       {showHome && <WorkspaceGroup id={null} name="Home" now={now} />}
     </div>
   );

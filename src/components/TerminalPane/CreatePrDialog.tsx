@@ -1,9 +1,15 @@
 import { useEffect, useState } from "react";
-import { ghPrCreate, ghPrPrefill, gitPush, type GitStatus, type PrPrefill } from "../../lib/tauri";
+import { gitPush, type GitStatus, prCreate, type PrPrefill, prPrefill, type Provider } from "../../lib/tauri";
 import { isBusy, useGitStore } from "../../store/useGitStore";
 import { BUTTON, Modal } from "./Modal";
 
 const FIELD = "shrink-0 rounded-md border border-border bg-surface p-2 text-sm";
+
+/** GitHub and GitLab name the same thing differently. */
+const WORDS: Record<Provider, { title: string; action: string; request: string }> = {
+  github: { title: "Create pull request", action: "Create PR", request: "a pull request" },
+  gitlab: { title: "Create merge request", action: "Create MR", request: "a merge request" },
+};
 
 interface Props {
   folder: string;
@@ -24,7 +30,7 @@ function usePrefill(folder: string): { prefill: PrPrefill | null; error: string 
 
   useEffect(() => {
     let current = true;
-    ghPrPrefill(folder)
+    prPrefill(folder)
       .then((found) => {
         if (current) setPrefill(found);
       })
@@ -39,13 +45,13 @@ function usePrefill(folder: string): { prefill: PrPrefill | null; error: string 
   return { prefill, error };
 }
 
-/** Publishes what the remote does not have yet, then asks GitHub, as one action. */
+/** Publishes what the remote does not have yet, then asks for the request, as one action. */
 function useCreatePr({ folder, status, onClose }: Props) {
   const run = useGitStore((state) => state.run);
   return ({ title, body, draft }: PullRequest): Promise<boolean> =>
     run(folder, async () => {
       if (status.upstream === null || status.ahead > 0) await gitPush(folder);
-      const address = await ghPrCreate(folder, title, body, draft);
+      const address = await prCreate(folder, title, body, draft);
       onClose();
       return address;
     });
@@ -62,17 +68,18 @@ export function CreatePrDialog(props: Props) {
   const pullRequest = { ...form, title: form.title ?? prefill?.title ?? "" };
   const onBase = prefill?.base === status.branch;
   const error = failed ?? unread;
+  const words = WORDS[prefill?.provider ?? "github"];
 
   return (
-    <Modal title="Create pull request" onClose={onClose} locked={busy}>
+    <Modal title={words.title} onClose={onClose} locked={busy}>
       <Fields {...pullRequest} onChange={(change) => setForm((current) => ({ ...current, ...change }))} />
-      {onBase && <p className="text-xs text-muted">You are on {status.branch}, the base branch. Switch to another branch to open a pull request.</p>}
+      {onBase && <p className="text-xs text-muted">You are on {status.branch}, the base branch. Switch to another branch to open {words.request}.</p>}
       {error && (
         <pre role="alert" className="max-h-40 shrink-0 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-red-400">
           {error}
         </pre>
       )}
-      <Actions ready={!busy && !onBase && pullRequest.title.trim() !== ""} busy={busy} onCancel={onClose} onCreate={() => void createPr(pullRequest)} />
+      <Actions action={words.action} ready={!busy && !onBase && pullRequest.title.trim() !== ""} busy={busy} onCancel={onClose} onCreate={() => void createPr(pullRequest)} />
     </Modal>
   );
 }
@@ -91,21 +98,22 @@ function Fields({ title, body, draft, onChange }: PullRequest & { onChange: (cha
 }
 
 interface ActionsProps {
+  action: string;
   ready: boolean;
-  /** A pull request being created cannot be taken back, so there is nothing to cancel. */
+  /** A request being created cannot be taken back, so there is nothing to cancel. */
   busy: boolean;
   onCancel: () => void;
   onCreate: () => void;
 }
 
-function Actions({ ready, busy, onCancel, onCreate }: ActionsProps) {
+function Actions({ action, ready, busy, onCancel, onCreate }: ActionsProps) {
   return (
     <div className="flex justify-end gap-2">
       <button type="button" className={BUTTON} disabled={busy} onClick={onCancel}>
         Cancel
       </button>
       <button type="button" className={BUTTON} disabled={!ready} onClick={onCreate}>
-        {busy ? "Creating…" : "Create PR"}
+        {busy ? "Creating…" : action}
       </button>
     </div>
   );

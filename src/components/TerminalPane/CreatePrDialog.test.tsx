@@ -5,7 +5,7 @@ import type { GitStatus, Workspace } from "../../lib/tauri";
 import { useGitStore } from "../../store/useGitStore";
 import { GitButton } from "./GitButton";
 
-const ipc = vi.hoisted(() => ({ ghPrCreate: vi.fn(), ghPrPrefill: vi.fn(), gitPull: vi.fn(), gitPullAndPush: vi.fn(), gitPush: vi.fn(), gitStatus: vi.fn(), gitUpdateFromMain: vi.fn() }));
+const ipc = vi.hoisted(() => ({ prCreate: vi.fn(), prPrefill: vi.fn(), gitPull: vi.fn(), gitPullAndPush: vi.fn(), gitPush: vi.fn(), gitStatus: vi.fn(), gitUpdateFromMain: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 
 const ADDRESS = "https://github.com/me/api/pull/7";
@@ -31,15 +31,15 @@ describe("CreatePrDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useGitStore.setState(useGitStore.getInitialState());
-    ipc.ghPrPrefill.mockResolvedValue({ title: "feat: the last one", base: "main" });
-    ipc.ghPrCreate.mockResolvedValue(ADDRESS);
+    ipc.prPrefill.mockResolvedValue({ title: "feat: the last one", base: "main" });
+    ipc.prCreate.mockResolvedValue(ADDRESS);
     ipc.gitPush.mockResolvedValue("pushed");
   });
 
   it("starts with the last commit's subject, no description and not as a draft", async () => {
     await open();
 
-    expect(ipc.ghPrPrefill).toHaveBeenCalledWith("/code/api");
+    expect(ipc.prPrefill).toHaveBeenCalledWith("/code/api");
     expect(title()).toHaveValue("feat: the last one");
     expect(description()).toHaveValue("");
     expect(inDialog().getByRole("checkbox", { name: "Draft" })).not.toBeChecked();
@@ -54,7 +54,7 @@ describe("CreatePrDialog", () => {
 
     await userEvent.click(create());
 
-    expect(ipc.ghPrCreate).toHaveBeenCalledWith("/code/api", "Better title", "first\n$(second)", true);
+    expect(ipc.prCreate).toHaveBeenCalledWith("/code/api", "Better title", "first\n$(second)", true);
     expect(ipc.gitPush).not.toHaveBeenCalled();
     expect(dialog()).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(ADDRESS);
@@ -70,12 +70,12 @@ describe("CreatePrDialog", () => {
     await userEvent.click(create());
 
     expect(ipc.gitPush).toHaveBeenCalledWith("/code/api");
-    expect(ipc.gitPush.mock.invocationCallOrder[0]).toBeLessThan(ipc.ghPrCreate.mock.invocationCallOrder[0]);
+    expect(ipc.gitPush.mock.invocationCallOrder[0]).toBeLessThan(ipc.prCreate.mock.invocationCallOrder[0]);
   });
 
   it.each([
     ["the push", () => ipc.gitPush.mockRejectedValue("! [rejected] non-fast-forward"), "non-fast-forward", 0],
-    ["gh", () => ipc.ghPrCreate.mockRejectedValue(`a pull request already exists: ${ADDRESS}`), "already exists", 1],
+    ["gh", () => ipc.prCreate.mockRejectedValue(`a pull request already exists: ${ADDRESS}`), "already exists", 1],
   ])("stays open with the message when %s fails", async (_what, fail, message, creations) => {
     fail();
     await open({ ...published, ahead: 1 });
@@ -85,7 +85,7 @@ describe("CreatePrDialog", () => {
 
     expect(inDialog().getByRole("alert")).toHaveTextContent(message);
     expect(description()).toHaveValue("kept");
-    expect(ipc.ghPrCreate).toHaveBeenCalledTimes(creations);
+    expect(ipc.prCreate).toHaveBeenCalledTimes(creations);
   });
 
   it("asks for a title", async () => {
@@ -102,9 +102,24 @@ describe("CreatePrDialog", () => {
     expect(dialog()).toHaveTextContent("You are on main, the base branch.");
   });
 
+  it("speaks of a merge request when the repository is on GitLab", async () => {
+    ipc.prPrefill.mockResolvedValue({ title: "feat: x", base: "main", provider: "gitlab" });
+    ipc.gitStatus.mockResolvedValue(published);
+    await act(async () => {
+      render(<GitButton workspace={workspace} />);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Git actions" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Create PR…" }));
+
+    const request = within(screen.getByRole("dialog", { name: "Create merge request" }));
+    await userEvent.click(request.getByRole("button", { name: "Create MR" }));
+
+    expect(ipc.prCreate).toHaveBeenCalledWith("/code/api", "feat: x", "", false);
+  });
+
   it("keeps what was typed when the suggestion arrives late", async () => {
     let answer: (prefill: { title: string; base: string }) => void = () => {};
-    ipc.ghPrPrefill.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    ipc.prPrefill.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     await open();
     await userEvent.type(title(), "mine");
 
@@ -114,13 +129,13 @@ describe("CreatePrDialog", () => {
   });
 
   it("says so when the branch cannot be read", async () => {
-    ipc.ghPrPrefill.mockRejectedValue("not a git repository");
+    ipc.prPrefill.mockRejectedValue("not a git repository");
     await open();
     expect(inDialog().getByRole("alert")).toHaveTextContent("not a git repository");
   });
 
   it("cannot be left while the pull request is being created", async () => {
-    ipc.ghPrCreate.mockReturnValue(new Promise(() => {}));
+    ipc.prCreate.mockReturnValue(new Promise(() => {}));
     await open();
 
     await userEvent.click(create());

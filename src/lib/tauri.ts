@@ -148,17 +148,27 @@ export const gitPull = (cwd: string): Promise<string> => invoke("git_pull", { cw
 
 export const gitPullAndPush = (cwd: string): Promise<string> => invoke("git_pull_and_push", { cwd });
 
-/** What the form of a new pull request starts with. */
+/** The services that host code, each reached through its own command line tool. */
+export type Provider = "github" | "gitlab";
+
+export type Connection = { state: "connected" } | { state: "notConnected"; reason: string } | { state: "notInstalled" };
+
+export const integrationStatus = (provider: Provider): Promise<Connection> => invoke("integration_status", { provider });
+
+export const openInstallPage = (provider: Provider): Promise<void> => invoke("open_install_page", { provider });
+
+/** What the form of a new pull or merge request starts with. */
 export interface PrPrefill {
   title: string;
   base: string | null;
+  provider: Provider;
 }
 
-export const ghPrPrefill = (cwd: string): Promise<PrPrefill> => invoke("gh_pr_prefill", { cwd });
+export const prPrefill = (cwd: string): Promise<PrPrefill> => invoke("pr_prefill", { cwd });
 
-/** Resolves with what `gh` says, the new pull request's address included. */
-export const ghPrCreate = (cwd: string, title: string, body: string, draft: boolean): Promise<string> =>
-  invoke("gh_pr_create", { cwd, title, body, draft });
+/** Resolves with what the tool says, the new request's address included. */
+export const prCreate = (cwd: string, title: string, body: string, draft: boolean): Promise<string> =>
+  invoke("pr_create", { cwd, title, body, draft });
 
 export const gitUpdateFromMain = (cwd: string): Promise<string> => invoke("git_update_from_main", { cwd });
 

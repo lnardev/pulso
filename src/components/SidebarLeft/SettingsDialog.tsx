@@ -1,4 +1,4 @@
-import { Bell, Keyboard, Palette, SlidersHorizontal, X } from "lucide-react";
+import { Bell, Keyboard, Palette, Plug, SlidersHorizontal, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { isMac } from "../../lib/optionKey";
@@ -6,6 +6,7 @@ import { useEscape } from "../../lib/useEscape";
 import { AlertSettings } from "./Settings/AlertSettings";
 import { FontSection } from "./Settings/FontSection";
 import { GeneralSettings } from "./Settings/GeneralSettings";
+import { IntegrationSettings } from "./Settings/IntegrationSettings";
 import { KeyboardSettings } from "./Settings/KeyboardSettings";
 import { SyntaxSection } from "./Settings/SyntaxSection";
 import { ThemeSection } from "./Settings/ThemeSection";
@@ -15,6 +16,7 @@ const TABS = [
   { id: "keyboard", label: "Keyboard", icon: Keyboard },
   { id: "alerts", label: "Alerts", icon: Bell },
   { id: "general", label: "General", icon: SlidersHorizontal },
+  { id: "integrations", label: "Integrations", icon: Plug },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -30,6 +32,7 @@ const PANELS: Record<TabId, () => ReactNode> = {
   keyboard: () => <KeyboardSettings />,
   alerts: () => <AlertSettings />,
   general: () => <GeneralSettings />,
+  integrations: () => <IntegrationSettings />,
 };
 
 function Sidebar({ active, onSelect }: { active: TabId; onSelect: (tab: TabId) => void }) {

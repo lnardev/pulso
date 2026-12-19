@@ -4,10 +4,11 @@ import type { ReactNode } from "react";
 export const BUTTON = "rounded-md border border-border px-3 py-1.5 text-sm text-fg hover:bg-hover disabled:opacity-50";
 export const FIELD = "w-56 max-w-full rounded-md border border-border bg-bg px-2 py-1.5 text-sm text-fg";
 
-export function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="mb-6">
       <h3 className="mb-2 text-sm font-medium text-fg">{title}</h3>
+      {hint && <p className="-mt-1 mb-2 text-xs text-muted">{hint}</p>}
       <div className="divide-y divide-border rounded-xl border border-border bg-surface">{children}</div>
     </section>
   );

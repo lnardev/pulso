@@ -246,6 +246,40 @@ describe("workspace menu", () => {
     });
   });
 
+  const archiveKeys = "{Meta>}{Shift>}{Backspace}{/Shift}{/Meta}";
+
+  it("archives the project in front with the keys its menu prints, and closes it", async () => {
+    const user = open();
+    await show(user, "web");
+
+    await user.keyboard(archiveKeys);
+
+    expect(workspace("web")?.archived).toBe(true);
+    expect(menu()).not.toBeInTheDocument();
+  });
+
+  it("archives nothing with those keys on the menu of another project", async () => {
+    const user = open();
+    await show(user, "api");
+
+    await user.keyboard(archiveKeys);
+
+    expect([workspace("api")?.archived, workspace("web")?.archived]).toEqual([false, false]);
+    expect(menu()).toBeInTheDocument();
+  });
+
+  it("leaves a folded project folded when it is pinned or unpinned", async () => {
+    const user = open();
+    const fold = () => within(group("api")).getByRole("button", { name: "Terminals of api" });
+    await user.click(fold());
+
+    await choose(user, "api", /^Pin$/);
+    expect(fold()).toHaveAttribute("aria-expanded", "false");
+
+    await choose(user, "api", /Unpin/);
+    expect(fold()).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("has nothing to offer for Home", async () => {
     useAppStore.getState().addTab();
     const user = open();

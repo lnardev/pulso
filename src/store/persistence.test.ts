@@ -32,6 +32,18 @@ describe("config sync", () => {
     stop();
   });
 
+  it("keeps the unread mark of the project it opens a terminal in at start", async () => {
+    configLoad.mockResolvedValue({ ...saved, workspaces: [{ ...saved.workspaces[0], unread: true }] });
+    const stop = await startConfigSync();
+
+    openFirstSession();
+
+    expect(useAppStore.getState().tabs).toEqual([expect.objectContaining({ workspaceId: "w1" })]);
+    expect(useAppStore.getState().workspaces[0].unread).toBe(true);
+    expect(configSave).not.toHaveBeenCalled();
+    stop();
+  });
+
   it("reads the saved appearance and writes its changes", async () => {
     configLoad.mockResolvedValue({ ...saved, appearance: { mode: "light", fontSize: 99 } });
     const stop = await startConfigSync();

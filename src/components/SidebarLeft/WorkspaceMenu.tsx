@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { confirmAndArchive } from "../../lib/confirmAndArchive";
 import { copy } from "../../lib/copy";
 import { gitBranches, openInFileManager, type Workspace } from "../../lib/tauri";
-import { ARCHIVE_KEYS } from "../../lib/useArchiveShortcut";
+import { ARCHIVE_KEYS, useArchiveKeys } from "../../lib/useArchiveShortcut";
 import { useAppStore } from "../../store/useAppStore";
 import { ContextMenu, MenuItem } from "../ContextMenu";
 import { LabelMenu } from "./LabelMenu";
@@ -52,6 +52,9 @@ export function WorkspaceMenu({ workspace, at, onRename, onClose }: Props) {
     action();
   };
   const { markUnread, togglePinned, toggleSelected } = useAppStore.getState();
+  const archive = then(() => void confirmAndArchive(id, name));
+  // The keys are only printed, and only listened for, on the project in front.
+  useArchiveKeys(inFront ? archive : null);
 
   return (
     <ContextMenu label="Workspace actions" at={at} onClose={onClose}>
@@ -63,7 +66,7 @@ export function WorkspaceMenu({ workspace, at, onRename, onClose }: Props) {
       <LabelMenu workspace={workspace} />
       <MenuItem icon={FolderOpen} label="Open in file manager" onPick={then(() => reveal(path))} />
       <MenuItem icon={SquareCheck} label="Select" onPick={then(() => toggleSelected(id))} />
-      <MenuItem icon={Archive} label="Archive" hint={inFront ? ARCHIVE_KEYS : undefined} onPick={then(() => void confirmAndArchive(id, name))} />
+      <MenuItem icon={Archive} label="Archive" hint={inFront ? ARCHIVE_KEYS : undefined} onPick={archive} />
     </ContextMenu>
   );
 }

@@ -25,7 +25,8 @@ export async function startConfigSync(): Promise<() => void> {
 
 /** Opens a terminal in the first workspace, or in the Home group without one. */
 export function openFirstSession(): void {
-  const { workspaces, selectWorkspace } = useAppStore.getState();
-  selectWorkspace(workspaces.find((workspace) => !workspace.archived)?.id ?? null);
+  const { workspaces } = useAppStore.getState();
+  // Not `selectWorkspace`: nobody chose it, so it stays marked as unread.
+  useAppStore.setState({ activeWorkspaceId: workspaces.find((workspace) => !workspace.archived)?.id ?? null });
   useAppStore.getState().addTab();
 }

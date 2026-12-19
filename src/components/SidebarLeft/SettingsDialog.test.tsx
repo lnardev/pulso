@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { SettingsDialog } from "./SettingsDialog";
 
-const ipc = vi.hoisted(() => ({ hooksInstalled: async () => false, systemFonts: vi.fn() }));
+const ipc = vi.hoisted(() => ({ hooksInstalled: async () => false, systemFonts: vi.fn(), integrationStatus: async () => ({ state: "connected" }), openInstallPage: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 const sounds = vi.hoisted(() => ({ playSound: vi.fn() }));
 vi.mock("../../lib/sounds", () => sounds);
@@ -30,6 +30,11 @@ describe("SettingsDialog", () => {
 
     expect(screen.getByRole("combobox", { name: "Editor" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Shell" })).toBeInTheDocument();
+  });
+
+  it("has a section for the connected services", async () => {
+    await userEvent.click(screen.getByRole("tab", { name: "Integrations" }));
+    expect(screen.getByRole("region", { name: "Review providers" })).toHaveTextContent("GitHub");
   });
 
   const options = (select: HTMLElement) => within(select).getAllByRole("option").map((option) => option.textContent);

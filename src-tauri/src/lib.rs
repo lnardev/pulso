@@ -2,11 +2,11 @@ mod agents;
 mod config;
 mod files;
 mod fonts;
-mod gh;
 mod keyboard;
 mod git;
 mod git_actions;
 mod hooks;
+mod hosting;
 mod ide;
 mod process;
 mod project;
@@ -56,8 +56,10 @@ pub fn run() {
             git_actions::git_pull_and_push,
             git_actions::git_update_from_main,
             git_actions::git_merge_locally,
-            gh::gh_pr_prefill,
-            gh::gh_pr_create,
+            hosting::pr_prefill,
+            hosting::pr_create,
+            hosting::integration_status,
+            hosting::open_install_page,
             hooks::hooks_installed,
             hooks::hooks_install,
             hooks::hooks_uninstall
