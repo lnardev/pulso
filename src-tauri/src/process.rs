@@ -254,3 +254,57 @@ mod tests {
         assert!(running.is_empty());
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    const PLENTY: Duration = Duration::from_secs(30);
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pulso-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        dir
+    }
+
+    fn script(dir: &std::path::Path, name: &str, lines: &str) -> Command {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("@echo off\r\n{lines}\r\n")).expect("script");
+        let mut command = Command::new("cmd");
+        command.arg("/c").arg(path);
+        command
+    }
+
+    #[test]
+    fn windows_a_failed_command_ends_what_it_left_behind() {
+        let dir = folder("left");
+        // The helper would write its file a few seconds after its parent failed.
+        script(&dir, "helper.cmd", "ping -n 4 127.0.0.1 >nul\r\necho late> \"%~dp0late.txt\"");
+        let parent = script(&dir, "parent.cmd", "start /b cmd /c \"%~dp0helper.cmd\"\r\necho boom\r\nexit /b 1");
+
+        let error = Running::default().run(parent, None, PLENTY).expect_err("failed");
+        thread::sleep(Duration::from_secs(6));
+
+        assert!(error.contains("boom"), "{error}");
+        assert!(!dir.join("late.txt").exists(), "the helper outlived the command");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn windows_closing_lets_a_short_command_finish() {
+        let dir = folder("closing");
+        let command = script(&dir, "short.cmd", "ping -n 2 127.0.0.1 >nul\r\necho done");
+        let running = Running::default();
+        let other = running.clone();
+        let under_way = thread::spawn(move || other.run(command, None, PLENTY));
+        while running.is_empty() {
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        running.stop_all();
+
+        assert_eq!(under_way.join().expect("thread"), Ok("done".to_string()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

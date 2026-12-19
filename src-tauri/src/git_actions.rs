@@ -489,7 +489,8 @@ pub async fn git_merge_locally(
     act(running, manager, cwd, move |repo| repo.merge_locally(&source_branch)).await
 }
 
-#[cfg(test)]
+// These rely on Unix programs and permissions.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::git::tests::{commit_all, committed, empty_dir, init, read_status, run, write};

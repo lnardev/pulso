@@ -216,7 +216,8 @@ pub fn watch(app: AppHandle) {
     });
 }
 
-#[cfg(test)]
+// These rely on Unix programs and permissions.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::pty::PtySink;

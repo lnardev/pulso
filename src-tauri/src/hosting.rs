@@ -245,7 +245,8 @@ pub fn open_install_page(provider: Provider) -> Result<(), String> {
     show_install_page(Path::new(SYSTEM_OPENER), provider)
 }
 
-#[cfg(test)]
+// These rely on Unix programs and permissions.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::git::tests::{commit_all, committed, empty_dir, init, run, write};

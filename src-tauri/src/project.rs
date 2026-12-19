@@ -341,3 +341,25 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn windows_paths_typed_in_full_or_from_home_are_completed() {
+        let home = std::env::temp_dir().join(format!("pulso-home-{}", std::process::id()));
+        let wanted = home.join("alpha");
+        fs::create_dir_all(&wanted).expect("folder");
+        let wanted = wanted.to_string_lossy().into_owned();
+        let typed = format!(r"{}\al", home.display());
+
+        let found: Vec<Vec<String>> = [typed.as_str(), r"~\al"]
+            .iter()
+            .map(|query| suggest(query, &[], &home).into_iter().map(|folder| folder.path).collect())
+            .collect();
+        let _ = fs::remove_dir_all(&home);
+
+        assert_eq!(found, [vec![wanted.clone()], vec![wanted]]);
+    }
+}
