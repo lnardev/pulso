@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -149,11 +149,22 @@ fn command_lines(ps: &str, groups: &[i32]) -> Option<HashMap<i32, Vec<String>>> 
     output.status.success().then(|| parse_processes(&listing))
 }
 
+/// When each of the report files that exist was last written.
+fn reports_as_they_are(files: impl IntoIterator<Item = PathBuf>) -> HashMap<PathBuf, SystemTime> {
+    files
+        .into_iter()
+        .filter_map(|file| Some((fs::metadata(&file).ok()?.modified().ok()?, file)))
+        .map(|(written, file)| (file, written))
+        .collect()
+}
+
 /// Also forgets the reports of agents that are gone, so the next one starts clean.
+/// One written since `before` belongs to an agent the process list missed.
 fn collect(
     sessions: Vec<Foreground>,
     commands: &HashMap<i32, Vec<String>>,
     report_file: impl Fn(&str) -> Option<PathBuf>,
+    before: &HashMap<PathBuf, SystemTime>,
 ) -> Vec<Agent> {
     let mut agents: Vec<Agent> = sessions
         .into_iter()
@@ -162,8 +173,8 @@ fn collect(
             let in_front = commands.get(&session.pid);
             let Some(agent) = in_front.and_then(|lines| lines.iter().find_map(|l| identify(l)))
             else {
-                if let Some(file) = file {
-                    // Usually there is no report to remove.
+                if let Some(file) = file.filter(|file| is_unchanged(file, before)) {
+                    // It may have gone with its session meanwhile.
                     let _ = fs::remove_file(file);
                 }
                 return None;
@@ -183,12 +194,20 @@ fn collect(
     agents
 }
 
+fn is_unchanged(file: &Path, before: &HashMap<PathBuf, SystemTime>) -> bool {
+    let written = fs::metadata(file).and_then(|metadata| metadata.modified()).ok();
+    written.is_some() && written.as_ref() == before.get(file)
+}
+
 /// The agents in the foreground of the open terminals.
 fn scan(manager: &PtyManager) -> Option<Vec<Agent>> {
+    // Read before the processes: an agent may start while they are being listed.
+    let open = manager.foreground();
+    let before = reports_as_they_are(open.iter().filter_map(|session| manager.agent_file(&session.session_id)));
     let sessions = manager.foreground();
     let pids: Vec<i32> = sessions.iter().map(|session| session.pid).collect();
     let commands = command_lines("ps", &pids)?;
-    Some(collect(sessions, &commands, |id| manager.agent_file(id)))
+    Some(collect(sessions, &commands, |id| manager.agent_file(id), &before))
 }
 
 fn changed(last: &mut Vec<Agent>, next: Vec<Agent>) -> bool {
@@ -334,7 +353,7 @@ mod tests {
             quiet: None,
         };
         let groups = parse_processes("12 10 codex\n11 10 claude\n9 10 tee log\n");
-        let found = collect(vec![session], &groups, |_| None);
+        let found = collect(vec![session], &groups, |_| None, &HashMap::new());
         assert_eq!(found.first().map(|entry| entry.agent), Some("claude"));
     }
 
@@ -414,6 +433,25 @@ mod tests {
             );
         }
         let _ = fs::remove_file(&file);
+    }
+
+    #[test]
+    fn only_a_report_that_was_there_before_the_scan_is_forgotten() {
+        let dir = std::env::temp_dir().join(format!("pulso-reports-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("folder");
+        let [old, new] = ["old", "new"].map(|name| dir.join(name));
+        let report = |id: &str| Some(dir.join(id));
+        let session = |id: &str| Foreground { session_id: id.into(), pid: 1, quiet: None };
+        fs::write(&old, "idle").expect("report");
+        let before = reports_as_they_are([old.clone(), new.clone()]);
+        // Written by an agent that started after the processes were listed.
+        fs::write(&new, "blocked").expect("report");
+
+        let found = collect(vec![session("old"), session("new")], &HashMap::new(), report, &before);
+
+        assert_eq!(found, []);
+        assert_eq!([old.exists(), new.exists()], [false, true]);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
