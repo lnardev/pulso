@@ -14,7 +14,8 @@ vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import(".
 vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("../../test/terminalMocks")).FakeAddon }));
 
 const nas = { id: "m1", name: "nas", destination: "leo@nas", port: 2222 };
-const target = { destination: "leo@nas", port: 2222 };
+const target = { destination: "leo@nas", port: 2222, resume: false };
+const taken = { ...target, resume: true };
 
 const state = () => useAppStore.getState();
 const group = () => screen.getByRole("group", { name: "nas" });
@@ -105,10 +106,21 @@ describe("the sessions left on a machine", () => {
 
     await act(() => restoreSessions(nas));
 
-    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalledWith("s2", "", 80, 24, target));
-    expect(ipc.ptySpawn).toHaveBeenCalledWith("s1", "", 80, 24, target);
+    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalledWith("s2", "", 80, 24, taken));
+    expect(ipc.ptySpawn).toHaveBeenCalledWith("s1", "", 80, 24, taken);
     expect(state().activeTabId).toBe(local);
     expect(within(group()).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("keep their size while they are not on screen", async () => {
+    ipc.machineSessions.mockResolvedValue(["s1"]);
+    fit.dimensions = { cols: 0, rows: 0 };
+    open();
+
+    await act(() => restoreSessions(nas));
+
+    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalledWith("s1", "", 0, 0, taken));
+    expect(ipc.ptyResize).not.toHaveBeenCalled();
   });
 
   it("are not taken up twice, nor once closed", async () => {

@@ -30,6 +30,9 @@ export interface Machine {
 /** How `ssh` gets to a machine. */
 export type Target = Pick<Machine, "destination" | "port">;
 
+/** Where a remote terminal runs; `resume` for a session left running there. */
+export type Place = Target & { resume: boolean };
+
 /** The connection of a remote terminal to its machine. */
 export type PtyLink = { state: "connected" } | { state: "reconnecting" | "failed"; reason: string };
 
@@ -239,7 +242,7 @@ export const projectCreate = (parent: string, name: string): Promise<string> => 
 export const projectClone = (url: string, parent: string): Promise<string> => invoke("project_clone", { url, parent });
 
 /** On a `machine` the shell starts in the home directory there, and `cwd` is not used. */
-export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number, machine: Target | null): Promise<void> =>
+export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number, machine: Place | null): Promise<void> =>
   invoke("pty_spawn", { sessionId, cwd, cols, rows, machine });
 
 export const ptyWrite = (sessionId: string, data: string): Promise<void> => invoke("pty_write", { sessionId, data });

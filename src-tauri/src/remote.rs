@@ -6,6 +6,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use pulso_daemon::RemoteSession;
+use serde::Deserialize;
 
 use crate::machines::{ssh_command, Target};
 
@@ -15,6 +16,15 @@ const BRIDGE: &str = ".pulso/bin/pulso-daemon connect";
 const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long quitting waits for closed sessions to be ended on their machines.
 const LEAVING: Duration = Duration::from_secs(2);
+
+/// Where a terminal of the front end runs.
+#[derive(Deserialize)]
+pub struct Place {
+    #[serde(flatten)]
+    pub target: Target,
+    /// The session was left running there, rather than being new.
+    pub resume: bool,
+}
 
 /// The command that reaches the daemon at `target`.
 pub fn ssh(target: Target) -> Result<impl Fn() -> Command + Send + 'static, String> {

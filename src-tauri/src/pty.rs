@@ -8,8 +8,7 @@ use pulso_daemon::{
 pub use pulso_daemon::{Foreground, PtySink};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::machines::Target;
-use crate::remote::{self, Remotes};
+use crate::remote::{self, Place, Remotes};
 use crate::{agents, config, hooks};
 
 pub struct PtyManager {
@@ -113,24 +112,29 @@ impl PtyManager {
         self.remotes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Opens a session through `dial`; the other calls then work on it by id.
+    /// Opens a session through `dial`, or takes up one left there; the other
+    /// calls then work on it by id.
     pub fn spawn_remote(
         &self,
         id: &str,
         dial: impl Fn() -> Command + Send + 'static,
         cols: u16,
         rows: u16,
+        resume: bool,
         sink: impl RemoteSink,
     ) -> Result<(), String> {
         if !is_valid_id(id) {
             return Err("invalid session id".into());
         }
         let mut remotes = self.remotes();
-        if remotes.get(id).is_some() {
-            return Err("session already exists".into());
-        }
-        let session = RemoteSession::open(dial, id, cols, rows, Timing::default(), sink);
-        remotes.insert(id, session);
+        // Asked for again by a reloaded window: the old handle is let go.
+        remotes.detach(id);
+        let open = if resume {
+            RemoteSession::resume
+        } else {
+            RemoteSession::open
+        };
+        remotes.insert(id, open(dial, id, cols, rows, Timing::default(), sink));
         Ok(())
     }
 
@@ -224,16 +228,16 @@ pub fn pty_spawn(
     cwd: String,
     cols: u16,
     rows: u16,
-    machine: Option<Target>,
+    machine: Option<Place>,
 ) -> Result<(), String> {
     // On another machine the shell starts in the home directory there.
-    if let Some(target) = machine {
+    if let Some(Place { target, resume }) = machine {
         let dial = remote::ssh(target)?;
         let sink = EventSink {
             app,
             id: session_id.clone(),
         };
-        return manager.spawn_remote(&session_id, dial, cols, rows, sink);
+        return manager.spawn_remote(&session_id, dial, cols, rows, resume, sink);
     }
     // An unreadable configuration must not stop terminals from opening.
     let preferred = config::path(&app)
@@ -404,10 +408,10 @@ mod tests {
     fn a_remote_session_takes_the_same_calls_as_a_local_one() {
         let note = std::env::temp_dir().join(format!("pulso-remote-{}", std::process::id()));
         let manager = manager();
-        let open = |id: &str| manager.spawn_remote(id, silent(&note), 80, 24, channel().0);
+        let open = |id: &str| manager.spawn_remote(id, silent(&note), 80, 24, false, channel().0);
         open("r").expect("spawn");
 
-        assert_eq!(open("r"), Err("session already exists".into()));
+        assert_eq!(open("r"), Ok(()), "a reloaded window asks again");
         assert_eq!(open("a b"), Err("invalid session id".into()));
         assert_eq!(manager.write("r", "x"), Err("not connected".into()));
         assert_eq!(manager.ack("r", 1), Ok(()));
@@ -426,7 +430,7 @@ mod tests {
         let manager = manager();
         for (id, note) in [("open", &open_note), ("closed", &closed_note)] {
             manager
-                .spawn_remote(id, silent(note), 80, 24, channel().0)
+                .spawn_remote(id, silent(note), 80, 24, false, channel().0)
                 .expect("spawn");
         }
         let pids = [pid_in(&open_note), pid_in(&closed_note)];

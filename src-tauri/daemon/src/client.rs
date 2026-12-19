@@ -153,17 +153,48 @@ impl RemoteSession {
         timing: Timing,
         sink: impl RemoteSink,
     ) -> Self {
+        let state = State {
+            size: (cols, rows),
+            ..State::default()
+        };
+        Self::start(dial, id, state, timing, sink)
+    }
+
+    /// Like `open` for a session left running there: one that is gone is not
+    /// started again. A size of `(0, 0)` leaves it the size it has.
+    pub fn resume(
+        dial: impl Fn() -> Command + Send + 'static,
+        id: &str,
+        cols: u16,
+        rows: u16,
+        timing: Timing,
+        sink: impl RemoteSink,
+    ) -> Self {
+        let state = State {
+            size: (cols, rows),
+            may_exist: true,
+            ..State::default()
+        };
+        Self::start(dial, id, state, timing, sink)
+    }
+
+    fn start(
+        dial: impl Fn() -> Command + Send + 'static,
+        id: &str,
+        state: State,
+        timing: Timing,
+        sink: impl RemoteSink,
+    ) -> Self {
+        // Already there, so never to be created.
+        let created = state.may_exist;
         let shared = Arc::new(Shared {
             id: id.to_string(),
-            state: Mutex::new(State {
-                size: (cols, rows),
-                ..State::default()
-            }),
+            state: Mutex::new(state),
             changed: Condvar::new(),
         });
         let worker = Arc::clone(&shared);
         thread::spawn(move || {
-            keep_attached(&worker, &dial, timing, &sink);
+            keep_attached(&worker, &dial, created, timing, &sink);
             worker.state().over = true;
             worker.changed.notify_all();
         });
@@ -286,10 +317,10 @@ fn ask_for_list(
 fn keep_attached(
     shared: &Arc<Shared>,
     dial: &dyn Fn() -> Command,
+    mut created: bool,
     timing: Timing,
     sink: &dyn RemoteSink,
 ) {
-    let mut created = false;
     let mut delay = timing.first_retry;
     loop {
         // Closed before it could exist there: there is nothing to kill.
@@ -520,11 +551,13 @@ impl<'a> Connection<'a> {
         let mut state = self.shared.state();
         let (cols, rows) = state.size;
         state.outbox = Some(self.outbox.clone());
-        state.tell(Request::Resize {
-            id: id.clone(),
-            cols,
-            rows,
-        });
+        if (cols, rows) != (0, 0) {
+            state.tell(Request::Resize {
+                id: id.clone(),
+                cols,
+                rows,
+            });
+        }
         // Closed while attaching, when there was nowhere to send it.
         if state.killed {
             state.tell(Request::Kill { id });

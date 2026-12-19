@@ -36,6 +36,8 @@ export interface TerminalTab {
   openedAt: number;
   /** The pane that holds it; unset is the first one. */
   paneId?: string;
+  /** Its session was found running on its machine. */
+  resumed?: boolean;
 }
 
 export const tabLabel = (tab: TerminalTab): string => tab.name || `Terminal ${tab.number}`;
@@ -191,7 +193,7 @@ const resumedTabs = (state: AppState, machineId: string, sessionIds: string[]) =
   const fresh = sessionIds.filter((sessionId) => !state.seenSessions.has(sessionId));
   if (fresh.length === 0) return {};
   const paneId = panesOf(state, machineId).focused;
-  const added = fresh.map((sessionId, index) => ({ ...newTab(state, paneId), workspaceId: machineId, number: state.nextTabNumber + index, sessionId }));
+  const added = fresh.map((sessionId, index) => ({ ...newTab(state, paneId), workspaceId: machineId, number: state.nextTabNumber + index, sessionId, resumed: true }));
   return { tabs: [...state.tabs, ...added], nextTabNumber: state.nextTabNumber + added.length, seenSessions: new Set([...state.seenSessions, ...fresh]) };
 };
 

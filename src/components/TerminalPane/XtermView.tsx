@@ -27,12 +27,12 @@ function loadWebgl(terminal: Terminal): void {
 const RESET_TERMINAL = "\x1bc";
 
 /** The session a tab shows and where it runs. A tab taken up from a machine comes with its session. */
-function sessionOf(tabId: string): { sessionId: string; machine: Machine | null } {
+function sessionOf(tabId: string): { sessionId: string; machine: Machine | null; resume: boolean } {
   const { tabs, machines, setSession } = useAppStore.getState();
   const tab = tabs.find((entry) => entry.id === tabId);
   const sessionId = tab?.sessionId ?? crypto.randomUUID();
   setSession(tabId, sessionId);
-  return { sessionId, machine: machines.find((entry) => entry.id === tab?.workspaceId) ?? null };
+  return { sessionId, machine: machines.find((entry) => entry.id === tab?.workspaceId) ?? null, resume: tab?.resumed ?? false };
 }
 
 /** Closing a tab ends its session; removing its machine only lets go of it. */
@@ -43,7 +43,7 @@ function release(sessionId: string, machine: Machine | null): Promise<void> {
 
 /** Binds one xterm instance to one PTY session inside `container`. */
 function startSession(container: HTMLElement, tabId: string, folder: string | null, onError: (message: string) => void) {
-  const { sessionId, machine } = sessionOf(tabId);
+  const { sessionId, machine, resume: resumed } = sessionOf(tabId);
   const terminal = new Terminal({ cursorBlink: true });
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
@@ -54,6 +54,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
 
   let disposed = false;
   let spawned = false;
+  let fitted = false;
   const unlisteners: Array<() => void> = [];
 
   const resize = (): void => {
@@ -61,6 +62,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
     // A hidden or collapsed container proposes no usable size.
     if (!next || !(next.cols > 0) || !(next.rows > 0)) return;
     fitAddon.fit();
+    fitted = true;
     if (spawned) ptyResize(sessionId, next.cols, next.rows).catch(ignoreClosedSession);
   };
 
@@ -86,8 +88,10 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
     const cwd = machine ? "" : (folder ?? (await homeDir()));
     if (disposed) return;
     resize();
-    const { cols, rows } = terminal;
-    const target = machine && { destination: machine.destination, port: machine.port };
+    // One taken up off screen keeps its size there until it is shown.
+    const unsized = resumed && !fitted;
+    const { cols, rows } = unsized ? { cols: 0, rows: 0 } : terminal;
+    const target = machine && { destination: machine.destination, port: machine.port, resume: resumed };
     await ptySpawn(sessionId, cwd, cols, rows, target).catch((error: unknown) => {
       // The tab of a disposed view may already be showing another session.
       if (!disposed) useAppStore.getState().markExited(tabId);
@@ -95,7 +99,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
     });
     spawned = true;
     if (disposed) await release(sessionId, machine);
-    else if (terminal.cols !== cols || terminal.rows !== rows) await ptyResize(sessionId, terminal.cols, terminal.rows);
+    else if ((!unsized || fitted) && (terminal.cols !== cols || terminal.rows !== rows)) await ptyResize(sessionId, terminal.cols, terminal.rows);
   };
   connect()
     .catch((error: unknown) => {

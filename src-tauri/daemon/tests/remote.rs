@@ -457,3 +457,62 @@ fn listing_gives_up_on_a_machine_that_does_not_answer() {
 
     assert!(listed.is_err());
 }
+
+fn resume(
+    dial: impl Fn() -> Command + Send + 'static,
+    size: (u16, u16),
+) -> (RemoteSession, Receiver<Event>) {
+    let (sender, events) = channel();
+    let session = RemoteSession::resume(dial, "a", size.0, size.1, QUICK, Events(sender));
+    (session, events)
+}
+
+/// Leaves session `a` running, with nobody attached.
+fn left_behind(home: &Home) {
+    let (session, events) = open(dial(home), QUICK);
+    connected(&events);
+    session.detach();
+}
+
+fn listed(home: &Home) -> usize {
+    pulso_daemon::list(dial(home)(), TIMEOUT)
+        .expect("list")
+        .len()
+}
+
+#[test]
+fn taking_up_a_session_that_is_gone_ends_instead_of_starting_another() {
+    let home = Home::new();
+
+    let (_session, events) = resume(dial(&home), (80, 24));
+
+    until(&events, |event| *event == Event::Exit);
+    assert_eq!(listed(&home), 0);
+}
+
+#[test]
+fn closing_a_session_taken_up_while_unreachable_still_ends_it() {
+    let home = Home::new();
+    left_behind(&home);
+    fs::write(home.0.join("down"), "").expect("cut");
+    let (session, events) = resume(dial(&home), (80, 24));
+    reconnecting(&events);
+
+    fs::remove_file(home.0.join("down")).expect("mend");
+    session.kill();
+
+    assert!(session.wait_finished(TIMEOUT));
+    assert_eq!(listed(&home), 0);
+}
+
+#[test]
+fn a_session_taken_up_without_a_size_keeps_the_one_it_has() {
+    let home = Home::new();
+    left_behind(&home);
+
+    let (session, events) = resume(dial(&home), (0, 0));
+    connected(&events);
+    session.write("stty size\n").expect("write");
+
+    read_until(&events, "24 80");
+}
