@@ -2,7 +2,7 @@ import { type Appearance, DEFAULT_APPEARANCE, parseAppearance } from "../lib/app
 import { create } from "zustand";
 import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from "../lib/preferences";
 import { type Direction, paneIds, resizeSplit, splitPane } from "../lib/panes";
-import type { Agent, AppConfig, Machine, Workspace } from "../lib/tauri";
+import type { Agent, AppConfig, Machine, PtyLink, Workspace } from "../lib/tauri";
 import { arrange, type Panes, paneOf, panesOf, withPanes } from "./arrange";
 
 export type PanelSide = "left" | "right";
@@ -51,7 +51,15 @@ export interface FileTab {
 interface AppState extends AppConfig {
   machines: Machine[];
   addMachine: (name: string, destination: string, port: number | null) => void;
+  /** Lets go of its terminals, which keep running there. */
   removeMachine: (id: string) => void;
+  /** By tab: how the remote ones are connected. */
+  links: Readonly<Record<string, PtyLink>>;
+  setLink: (tabId: string, link: PtyLink) => void;
+  /** The sessions this run has shown, so that none is taken up twice or after being closed. */
+  seenSessions: ReadonlySet<string>;
+  /** Gives a tab to each session kept on a machine, without moving the focus. */
+  resumeSessions: (machineId: string, sessionIds: string[]) => void;
   /** By machine. Kept here so that closing Settings does not forget it. */
   machineTasks: Readonly<Record<string, MachineTask>>;
   setMachineTask: (id: string, task: MachineTask) => void;
@@ -178,6 +186,25 @@ const addedTab = (state: AppState, paneId: string) => {
   return { tabs: [...state.tabs, tab], activeTabId: tab.id, shownFile: null, nextTabNumber: state.nextTabNumber + 1 };
 };
 
+const resumedTabs = (state: AppState, machineId: string, sessionIds: string[]) => {
+  if (!state.machines.some((machine) => machine.id === machineId)) return {};
+  const fresh = sessionIds.filter((sessionId) => !state.seenSessions.has(sessionId));
+  if (fresh.length === 0) return {};
+  const paneId = panesOf(state, machineId).focused;
+  const added = fresh.map((sessionId, index) => ({ ...newTab(state, paneId), workspaceId: machineId, number: state.nextTabNumber + index, sessionId }));
+  return { tabs: [...state.tabs, ...added], nextTabNumber: state.nextTabNumber + added.length, seenSessions: new Set([...state.seenSessions, ...fresh]) };
+};
+
+const withoutMachine = (state: AppState, id: string) => {
+  const machines = state.machines.filter((machine) => machine.id !== id);
+  const tabs = state.tabs.filter((tab) => tab.workspaceId !== id);
+  const left = new Set(state.tabs.filter((tab) => tab.workspaceId === id).map((tab) => tab.sessionId));
+  const seenSessions = new Set([...state.seenSessions].filter((sessionId) => !left.has(sessionId)));
+  if (state.activeWorkspaceId !== id) return { machines, tabs, seenSessions };
+  const next = state.workspaces.find((workspace) => !workspace.archived)?.id ?? null;
+  return { machines, tabs, seenSessions, ...activate(state, tabs, next) };
+};
+
 const isFile =
   (path: string, workspaceId: string | null) =>
   (file: FileTab): boolean =>
@@ -199,7 +226,11 @@ export const useAppStore = create<AppState>()((set) => {
   workspaces: [],
   machines: [],
   addMachine: (name, destination, port) => set((state) => ({ machines: [...state.machines, { id: crypto.randomUUID(), name, destination, port }] })),
-  removeMachine: (id) => set((state) => ({ machines: state.machines.filter((machine) => machine.id !== id) })),
+  removeMachine: (id) => move((state) => withoutMachine(state, id)),
+  links: {},
+  setLink: (tabId, link) => set((state) => ({ links: { ...state.links, [tabId]: link } })),
+  seenSessions: new Set(),
+  resumeSessions: (machineId, sessionIds) => move((state) => resumedTabs(state, machineId, sessionIds)),
   machineTasks: {},
   setMachineTask: (id, task) => set((state) => ({ machineTasks: { ...state.machineTasks, [id]: task } })),
   ide: null,
@@ -302,7 +333,8 @@ export const useAppStore = create<AppState>()((set) => {
       return { tabs, panes: withPanes(state, { front: { ...front, [pane]: { tab: next, file: front[pane].file } } }) };
     }),
   renameTab: (id, name) => set((state) => ({ tabs: updateTab(state.tabs, id, { name }) })),
-  setSession: (id, sessionId) => set((state) => ({ tabs: updateTab(state.tabs, id, { sessionId }) })),
+  setSession: (id, sessionId) =>
+    set((state) => ({ tabs: updateTab(state.tabs, id, { sessionId }), seenSessions: new Set([...state.seenSessions, sessionId]) })),
   agents: [],
   setAgents: (agents) => set({ agents }),
   markExited: (id) => set((state) => ({ tabs: updateTab(state.tabs, id, { exited: true }) })),

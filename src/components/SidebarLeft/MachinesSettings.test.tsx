@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { SettingsDialog } from "./SettingsDialog";
 
-const ipc = vi.hoisted(() => ({ sshAliases: vi.fn(), machineCheck: vi.fn(), machineInstall: vi.fn(), machineUninstall: vi.fn(), confirmUninstall: vi.fn(), systemFonts: vi.fn(async () => ({ all: [], mono: [] })) }));
+const ipc = vi.hoisted(() => ({ sshAliases: vi.fn(), machineCheck: vi.fn(), machineInstall: vi.fn(), machineUninstall: vi.fn(), confirmUninstall: vi.fn(), confirmDisconnect: vi.fn(), systemFonts: vi.fn(async () => ({ all: [], mono: [] })) }));
 vi.mock("../../lib/tauri", () => ipc);
 
 const onClose = vi.fn();
@@ -184,5 +184,30 @@ describe("Machines settings", () => {
     expect(await within(card("nas")).findByText("Installing…")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Install on nas" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove nas" })).toBeDisabled();
+  });
+
+  it.each([
+    [true, 0],
+    [false, 1],
+  ])("asks before removing a machine with open terminals (%s)", async (confirmed, left) => {
+    useAppStore.setState({ machines: [nas], activeWorkspaceId: nas.id });
+    useAppStore.getState().addTab();
+    ipc.confirmDisconnect.mockResolvedValue(confirmed);
+    await openMachines();
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove nas" }));
+
+    expect(ipc.confirmDisconnect).toHaveBeenCalledWith("nas");
+    expect(useAppStore.getState().machines).toHaveLength(left);
+  });
+
+  it("shows a machine whose terminals are reconnecting", async () => {
+    useAppStore.setState({ machines: [nas], activeWorkspaceId: nas.id });
+    useAppStore.getState().addTab();
+    useAppStore.getState().setLink(useAppStore.getState().tabs[0].id, { state: "reconnecting", reason: "lost" });
+
+    await openMachines();
+
+    expect(await within(card("nas")).findByText("Reconnecting")).toBeInTheDocument();
   });
 });

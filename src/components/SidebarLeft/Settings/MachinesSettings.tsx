@@ -1,13 +1,14 @@
 import { Plus, RotateCw, Trash2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { confirmUninstall, type Machine, machineCheck, machineInstall, type MachineProbe, machineUninstall } from "../../../lib/tauri";
+import { confirmDisconnect, confirmUninstall, type Machine, machineCheck, machineInstall, type MachineProbe, machineUninstall } from "../../../lib/tauri";
 import { useAppStore } from "../../../store/useAppStore";
 import { AddMachineDialog } from "./AddMachineDialog";
 import { BUTTON, Section } from "./controls";
 
 type Reach = { state: "checking" } | { state: "connected"; daemon?: MachineProbe["daemon"] } | { state: "disconnected"; reason: string };
 
-const BADGES: Record<Reach["state"], { text: string; tone: string }> = {
+const BADGES: Record<Reach["state"] | "reconnecting", { text: string; tone: string }> = {
+  reconnecting: { text: "Reconnecting", tone: "border-amber-600/40 bg-amber-500/10 text-amber-600" },
   checking: { text: "Checking…", tone: "border-border text-muted" },
   connected: { text: "Connected", tone: "border-green-600/40 bg-green-500/10 text-green-600" },
   disconnected: { text: "Disconnected", tone: "border-amber-600/40 bg-amber-500/10 text-amber-600" },
@@ -37,8 +38,17 @@ function useReach({ destination, port }: Machine) {
   return { reach, recheck };
 }
 
-function Card({ name, detail, reach, children }: { name: string; detail?: string; reach: Reach; children?: ReactNode }) {
-  const badge = BADGES[reach.state];
+interface CardProps {
+  name: string;
+  detail?: string;
+  reach: Reach;
+  /** One of its terminals has lost the connection and is getting it back. */
+  reconnecting?: boolean;
+  children?: ReactNode;
+}
+
+function Card({ name, detail, reach, reconnecting, children }: CardProps) {
+  const badge = BADGES[reconnecting ? "reconnecting" : reach.state];
   return (
     <div role="group" aria-label={name} className="px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3">
@@ -115,18 +125,25 @@ function DaemonSetup({ name, daemon, actions }: { name: string; daemon: MachineP
   );
 }
 
+/** Asks first when it has terminals open. */
+async function remove({ id, name }: Machine): Promise<void> {
+  const { tabs, removeMachine } = useAppStore.getState();
+  const inUse = tabs.some((tab) => tab.workspaceId === id && !tab.exited);
+  if (!inUse || (await confirmDisconnect(name))) removeMachine(id);
+}
+
 function RemoteCard({ machine }: { machine: Machine }) {
-  const removeMachine = useAppStore((state) => state.removeMachine);
+  const reconnecting = useAppStore((state) => state.tabs.some((tab) => tab.workspaceId === machine.id && state.links[tab.id]?.state === "reconnecting"));
   const { reach, recheck } = useReach(machine);
   const actions = useDaemonActions(machine, recheck);
   const detail = machine.port === null ? undefined : `port ${machine.port}`;
 
   return (
-    <Card name={machine.name} detail={detail} reach={reach}>
+    <Card name={machine.name} detail={detail} reach={reach} reconnecting={reconnecting}>
       <button type="button" className="icon-button" aria-label={`Check ${machine.name} again`} disabled={reach.state === "checking"} onClick={recheck}>
         <RotateCw size={14} aria-hidden />
       </button>
-      <button type="button" className="icon-button" aria-label={`Remove ${machine.name}`} disabled={actions.busy !== null} onClick={() => removeMachine(machine.id)}>
+      <button type="button" className="icon-button" aria-label={`Remove ${machine.name}`} disabled={actions.busy !== null} onClick={() => void remove(machine)}>
         <Trash2 size={14} aria-hidden />
       </button>
       <div className="basis-full">

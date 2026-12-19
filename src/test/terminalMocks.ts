@@ -13,6 +13,14 @@ export const ipc = {
   ptyResize: vi.fn(async () => {}),
   ptyKill: vi.fn(async () => {}),
   ptyAck: vi.fn(async () => {}),
+  ptyDetach: vi.fn(async () => {}),
+  machineSessions: vi.fn(async (): Promise<string[]> => []),
+  confirmDisconnect: vi.fn(async () => true),
+  linkHandlers: [] as Array<(link: { state: string; reason?: string }) => void>,
+  onPtyLink: vi.fn(async (_sessionId: string, handler: (link: { state: string; reason?: string }) => void) => {
+    ipc.linkHandlers.push(handler);
+    return ipc.unlisten;
+  }),
   unlisten: vi.fn(),
   exitHandlers: [] as Array<() => void>,
   historyHandlers: [] as Array<(bytes: Uint8Array) => void>,
@@ -91,6 +99,7 @@ export function resetTerminalMocks(): void {
   ipc.exitHandlers.length = 0;
   ipc.outputHandlers.length = 0;
   ipc.historyHandlers.length = 0;
+  ipc.linkHandlers.length = 0;
   FakeTerminal.instances.length = 0;
   fit.dimensions = { cols: 80, rows: 24 };
   fit.observers.length = 0;

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitCheckoutBranch, gitDiff, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyHistory, onPtyOutput, projectClone, projectCreate, projectFolders, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
+import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitCheckoutBranch, gitDiff, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyHistory, onPtyOutput, projectClone, projectCreate, projectFolders, machineSessions, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
 
 const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -9,7 +9,9 @@ describe("PTY IPC contract", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it.each([
-    [() => ptySpawn("s1", "/work", 80, 24), "pty_spawn", { sessionId: "s1", cwd: "/work", cols: 80, rows: 24 }],
+    [() => ptySpawn("s1", "/work", 80, 24, null), "pty_spawn", { sessionId: "s1", cwd: "/work", cols: 80, rows: 24, machine: null }],
+    [() => ptyDetach("s1"), "pty_detach", { sessionId: "s1" }],
+    [() => machineSessions("leo@nas", null), "machine_sessions", { destination: "leo@nas", port: null }],
     [() => ptyWrite("s1", "ls\n"), "pty_write", { sessionId: "s1", data: "ls\n" }],
     [() => ptyResize("s1", 100, 30), "pty_resize", { sessionId: "s1", cols: 100, rows: 30 }],
     [() => ptyKill("s1"), "pty_kill", { sessionId: "s1" }],

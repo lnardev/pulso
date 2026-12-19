@@ -27,6 +27,12 @@ export interface Machine {
   port: number | null;
 }
 
+/** How `ssh` gets to a machine. */
+export type Target = Pick<Machine, "destination" | "port">;
+
+/** The connection of a remote terminal to its machine. */
+export type PtyLink = { state: "connected" } | { state: "reconnecting" | "failed"; reason: string };
+
 /** A host name of the ssh configuration, with `user@host` where ssh could say. */
 export interface SshAlias {
   name: string;
@@ -232,8 +238,9 @@ export const projectCreate = (parent: string, name: string): Promise<string> => 
 /** Clones into a folder of `parent` and returns its path. */
 export const projectClone = (url: string, parent: string): Promise<string> => invoke("project_clone", { url, parent });
 
-export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number): Promise<void> =>
-  invoke("pty_spawn", { sessionId, cwd, cols, rows });
+/** On a `machine` the shell starts in the home directory there, and `cwd` is not used. */
+export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number, machine: Target | null): Promise<void> =>
+  invoke("pty_spawn", { sessionId, cwd, cols, rows, machine });
 
 export const ptyWrite = (sessionId: string, data: string): Promise<void> => invoke("pty_write", { sessionId, data });
 
@@ -251,6 +258,17 @@ export const onPtyOutput = (sessionId: string, handler: (bytes: Uint8Array) => v
 /** Old output of a remote session, to show in place of what is there. */
 export const onPtyHistory = (sessionId: string, handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> =>
   listen<number[]>(`pty-history:${sessionId}`, (event) => handler(new Uint8Array(event.payload)));
+
+export const onPtyLink = (sessionId: string, handler: (link: PtyLink) => void): Promise<UnlistenFn> =>
+  listen<PtyLink>(`pty-link:${sessionId}`, (event) => handler(event.payload));
+
+/** Lets go of a remote session, which keeps running on its machine. */
+export const ptyDetach = (sessionId: string): Promise<void> => invoke("pty_detach", { sessionId });
+
+export const machineSessions = (destination: string, port: number | null): Promise<string[]> => invoke("machine_sessions", { destination, port });
+
+export const confirmDisconnect = (name: string): Promise<boolean> =>
+  confirm(`Remove ${name}? Its terminals will be disconnected and keep running there.`, { title: "Remove machine", kind: "warning" });
 
 export const onPtyExit = (sessionId: string, handler: () => void): Promise<UnlistenFn> =>
   listen(`pty-exit:${sessionId}`, () => handler());

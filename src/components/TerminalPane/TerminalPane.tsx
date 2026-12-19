@@ -15,6 +15,7 @@ export function TerminalPane() {
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const workspace = workspaces.find((entry) => entry.id === activeWorkspaceId);
+  const machine = useAppStore((state) => state.machines.find((entry) => entry.id === state.activeWorkspaceId));
 
   return (
     <section aria-label="Terminal" className="flex h-full flex-col bg-bg">
@@ -24,7 +25,7 @@ export function TerminalPane() {
       >
         {leftCollapsed && <PanelToggle side="left" />}
         <h1 className="truncate text-sm">{activeTab ? tabLabel(activeTab) : "Pulso"}</h1>
-        {workspace && <span className="truncate text-sm text-muted">{workspace.name}</span>}
+        {(workspace ?? machine) && <span className="truncate text-sm text-muted">{(workspace ?? machine)?.name}</span>}
         <div className="ml-auto flex min-w-0 items-center gap-2">
           {workspace && <GitButton key={workspace.id} workspace={workspace} />}
           {workspace && <IdeButton key={workspace.id} folder={workspace.path} />}

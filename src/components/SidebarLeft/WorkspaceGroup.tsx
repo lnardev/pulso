@@ -1,8 +1,9 @@
-import { Archive, ChevronDown, ChevronRight } from "lucide-react";
+import { Archive, ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import { age } from "../../lib/age";
 import { confirmAndArchive } from "../../lib/confirmAndArchive";
 import { LABELS } from "../../lib/labels";
+import { restoreSessions } from "../../lib/remoteSessions";
 import { useContextMenu } from "../../lib/useContextMenu";
 import { tabLabel, type TerminalTab, useAppStore } from "../../store/useAppStore";
 import { NameField } from "../NameField";
@@ -43,6 +44,8 @@ interface ProjectProps {
   id: string | null;
   name: string;
   path?: string;
+  /** A machine rather than a folder of this computer. */
+  remote?: boolean;
 }
 
 interface RowProps extends ProjectProps {
@@ -57,8 +60,15 @@ function Labels({ ids }: { ids: string[] }) {
   ));
 }
 
+/** Choosing a machine also asks it for terminals it kept, saying why when it cannot. */
+function takeUp(id: string): void {
+  const { machines, setNotice } = useAppStore.getState();
+  const machine = machines.find((entry) => entry.id === id);
+  if (machine) restoreSessions(machine).catch((error: unknown) => setNotice(`${machine.name} could not be reached. ${String(error)}`));
+}
+
 /** The project's initial and name, which select it. */
-function ProjectName({ id, name, path, unread, labels }: ProjectProps & { unread: boolean; labels: string[] }) {
+function ProjectName({ id, name, path, remote, unread, labels }: ProjectProps & { unread: boolean; labels: string[] }) {
   const active = useAppStore((state) => state.activeWorkspaceId === id);
   const selectWorkspace = useAppStore((state) => state.selectWorkspace);
 
@@ -67,7 +77,10 @@ function ProjectName({ id, name, path, unread, labels }: ProjectProps & { unread
       type="button"
       title={path ?? name}
       className={`flex h-9 min-w-0 flex-1 items-center gap-2 px-1 text-left text-sm ${active || unread ? "font-medium text-fg" : "text-muted"}`}
-      onClick={() => selectWorkspace(id)}
+      onClick={() => {
+        selectWorkspace(id);
+        if (remote && id !== null) takeUp(id);
+      }}
     >
       <span aria-hidden="true" className={`flex size-4 shrink-0 items-center justify-center rounded text-[10px] uppercase leading-none text-white ${colorOf(path)}`}>
         {Array.from(name)[0]}
@@ -114,25 +127,41 @@ function useProjectMenu(id: string | null) {
   return { workspace, row, named, ...context };
 }
 
-function ProjectRow({ id, name, path, open, onFold }: RowProps) {
+/** The button at the end of a row: a new terminal on a machine, or archiving a project. */
+function RowAction({ id, name, remote }: { id: string; name: string; remote?: boolean }) {
+  if (remote) {
+    const openTerminal = (): void => {
+      useAppStore.getState().selectWorkspace(id);
+      useAppStore.getState().addTab();
+    };
+    return (
+      <button type="button" className="icon-button" aria-label={`New terminal on ${name}`} title="New terminal" onClick={openTerminal}>
+        <Plus size={14} aria-hidden />
+      </button>
+    );
+  }
+  return (
+    <button type="button" className="icon-button opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Archive ${name}`} title="Archive workspace" onClick={() => void confirmAndArchive(id, name)}>
+      <Archive size={14} aria-hidden />
+    </button>
+  );
+}
+
+function ProjectRow({ id, name, path, remote, open, onFold }: RowProps) {
   const { workspace, row, named, menu, renaming, close, rename } = useProjectMenu(id);
   const selecting = useAppStore((state) => state.selection !== null);
   const Chevron = open ? ChevronDown : ChevronRight;
   const title = (): ReactNode => {
-    if (selecting && id !== null) return <PickName id={id} name={name} />;
+    if (selecting && id !== null && !remote) return <PickName id={id} name={name} />;
     if (renaming) return <NameField initial={name} label="Workspace name" onDone={named} />;
-    return <ProjectName id={id} name={name} path={path} unread={workspace?.unread ?? false} labels={workspace?.labels ?? []} />;
+    return <ProjectName id={id} name={name} path={path} remote={remote} unread={workspace?.unread ?? false} labels={workspace?.labels ?? []} />;
   };
 
   return (
     <>
       <div className="group flex items-center rounded-lg hover:bg-hover" {...(selecting ? {} : row)}>
         {title()}
-        {id !== null && !selecting && (
-          <button type="button" className="icon-button opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Archive ${name}`} title="Archive workspace" onClick={() => void confirmAndArchive(id, name)}>
-            <Archive size={14} aria-hidden />
-          </button>
-        )}
+        {id !== null && !selecting && <RowAction id={id} name={name} remote={remote} />}
         <button type="button" className="icon-button" aria-label={`Terminals of ${name}`} aria-expanded={open} onClick={onFold}>
           <Chevron size={14} aria-hidden />
         </button>
@@ -144,13 +173,13 @@ function ProjectRow({ id, name, path, open, onFold }: RowProps) {
 }
 
 /** A project and, unless folded, its terminals. `id` is `null` for Home. */
-export function WorkspaceGroup({ id, name, path, now }: ProjectProps & { now: number }) {
+export function WorkspaceGroup({ id, name, path, remote, now }: ProjectProps & { now: number }) {
   const tabs = useAppStore((state) => state.tabs);
   const [open, setOpen] = useState(true);
 
   return (
     <div role="group" aria-label={name} className="mb-1">
-      <ProjectRow id={id} name={name} path={path} open={open} onFold={() => setOpen(!open)} />
+      <ProjectRow id={id} name={name} path={path} remote={remote} open={open} onFold={() => setOpen(!open)} />
       {open && (
         <ul>
           {tabs

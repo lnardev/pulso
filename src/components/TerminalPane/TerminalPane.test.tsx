@@ -23,7 +23,7 @@ describe("TerminalPane", () => {
   it("starts a shell in the home directory", async () => {
     render(<TerminalPane />);
     await spawned();
-    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/home/user", 80, 24);
+    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/home/user", 80, 24, null);
     const [sessionId] = ipc.onPtyOutput.mock.calls[0];
     expect(useAppStore.getState().tabs[0].sessionId).toBe(sessionId);
   });
@@ -36,7 +36,7 @@ describe("TerminalPane", () => {
     await user.click(screen.getByRole("button", { name: "Close Terminal 1" }));
 
     expect(ipc.ptyKill).toHaveBeenCalledWith(ipc.onPtyOutput.mock.calls[0].at(0));
-    expect(ipc.unlisten).toHaveBeenCalledTimes(3);
+    expect(ipc.unlisten).toHaveBeenCalledTimes(4);
     expect(useAppStore.getState().activeTabId).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "New terminal" }));
@@ -78,7 +78,7 @@ describe("TerminalPane with workspaces", () => {
   it("starts the shell in the workspace folder and names it in the header", async () => {
     render(<TerminalPane />);
     await spawned();
-    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/code/api", 80, 24);
+    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/code/api", 80, 24, null);
     expect(screen.getByRole("banner")).toHaveTextContent("api");
     expect(screen.getByRole("button", { name: "Open in VS Code" })).toBeInTheDocument();
   });

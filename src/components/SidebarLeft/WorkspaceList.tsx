@@ -30,6 +30,7 @@ export function WorkspaceList() {
   const workspaces = useAppStore((state) => state.workspaces);
   const tabs = useAppStore((state) => state.tabs);
   const selection = useAppStore((state) => state.selection);
+  const machines = useAppStore((state) => state.machines);
   const visible = workspaces.filter((workspace) => !workspace.archived);
   const showHome = visible.length === 0 || tabs.some((tab) => tab.workspaceId === null);
   // One clock for every terminal's age.
@@ -53,6 +54,10 @@ export function WorkspaceList() {
       {selection && <SelectionBar picked={visible.filter((workspace) => selection.includes(workspace.id))} />}
       {rows}
       {showHome && <WorkspaceGroup id={null} name="Home" now={now} />}
+      {machines.length > 0 && <h2 className="py-1 pl-1 text-xs text-muted">Machines</h2>}
+      {machines.map(({ id, name }) => (
+        <WorkspaceGroup key={id} id={id} name={name} now={now} remote />
+      ))}
     </div>
   );
 }
