@@ -28,7 +28,19 @@ describe("config sync", () => {
       shell: null,
       appearance: DEFAULT_APPEARANCE,
       preferences: DEFAULT_PREFERENCES,
+      machines: [],
     });
+    stop();
+  });
+
+  it("writes the machines it is told about", async () => {
+    configLoad.mockResolvedValue(saved);
+    const stop = await startConfigSync();
+    expect(useAppStore.getState().machines).toEqual([]);
+
+    useAppStore.getState().addMachine("leo@nas", "leo@nas", null);
+
+    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ machines: [{ id: expect.any(String), name: "leo@nas", destination: "leo@nas", port: null }] }));
     stop();
   });
 

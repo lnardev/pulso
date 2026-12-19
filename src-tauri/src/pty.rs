@@ -1,277 +1,42 @@
-use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Write};
-use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use pulso_daemon::{
+    is_valid_id, resolve_shell, Launch, Link, RemoteSession, RemoteSink, Sessions, Timing,
+};
+pub use pulso_daemon::{Foreground, PtySink};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::remote::{self, Place, Remotes};
 use crate::{agents, config, hooks};
-
-const FALLBACK_SHELL: &str = "/bin/sh";
-const CHILD_POLL: Duration = Duration::from_millis(50);
-const OUTPUT_DRAIN: Duration = Duration::from_millis(500);
-const READ_SIZE: usize = 8 * 1024;
-const QUEUED_READS: usize = 64;
-const MAX_BATCH: usize = 64 * 1024;
-/// Unacknowledged output above this pauses the session, until it falls below the low mark.
-const HIGH_WATERMARK: usize = 512 * 1024;
-const LOW_WATERMARK: usize = 128 * 1024;
-
-pub trait PtySink: Send + Sync + 'static {
-    fn output(&self, bytes: Vec<u8>);
-    fn exit(&self);
-}
-
-#[derive(Default, PartialEq)]
-enum Mode {
-    #[default]
-    Throttled,
-    Draining,
-    Closed,
-}
-
-#[derive(Default)]
-struct FlowState {
-    unacked: usize,
-    paused: bool,
-    mode: Mode,
-    last_output: Option<Instant>,
-}
-
-/// Holds output back while the frontend is behind, so it cannot pile up in memory.
-#[derive(Default)]
-struct Flow {
-    state: Mutex<FlowState>,
-    changed: Condvar,
-}
-
-impl Flow {
-    fn state(&self) -> MutexGuard<'_, FlowState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Blocks while paused. Returns false once nothing more should be sent.
-    fn wait_for_room(&self) -> bool {
-        let state = self
-            .changed
-            .wait_while(self.state(), |s| s.mode == Mode::Throttled && s.paused)
-            .unwrap_or_else(PoisonError::into_inner);
-        state.mode != Mode::Closed
-    }
-
-    fn sent(&self, bytes: usize) {
-        let mut state = self.state();
-        state.unacked += bytes;
-        state.paused |= state.unacked >= HIGH_WATERMARK;
-        state.last_output = Some(Instant::now());
-    }
-
-    fn ack(&self, bytes: usize) {
-        let mut state = self.state();
-        state.unacked = state.unacked.saturating_sub(bytes);
-        state.paused &= state.unacked > LOW_WATERMARK;
-        self.changed.notify_all();
-    }
-
-    fn quiet_for(&self) -> Option<Duration> {
-        self.state().last_output.map(|at| at.elapsed())
-    }
-
-    /// Lets the remaining output through once the shell has ended.
-    fn release(&self) {
-        let mut state = self.state();
-        if state.mode == Mode::Throttled {
-            state.mode = Mode::Draining;
-        }
-        self.changed.notify_all();
-    }
-
-    fn close(&self) {
-        self.state().mode = Mode::Closed;
-        self.changed.notify_all();
-    }
-}
-
-struct Session {
-    generation: u64,
-    master: Box<dyn MasterPty + Send>,
-    input: Sender<Vec<u8>>,
-    /// Dropping it tells the supervisor thread to kill the shell.
-    _alive: Sender<()>,
-    flow: Arc<Flow>,
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.flow.close();
-    }
-}
-
-type Sessions = Arc<Mutex<HashMap<String, Session>>>;
 
 pub struct PtyManager {
     shell: String,
     sessions: Sessions,
-    next_generation: AtomicU64,
+    remotes: Mutex<Remotes>,
     /// Where each session's agent hooks report, one file per session.
     agent_dir: OnceLock<PathBuf>,
 }
 
-/// What is running in front of one terminal.
-pub struct Foreground {
-    pub session_id: String,
-    /// Leader of the terminal's foreground process group.
-    pub pid: i32,
-    /// Time since the last output; `None` before any.
-    pub quiet: Option<Duration>,
+/// Removes the session's agent report before telling that it ended.
+struct Reporting<S> {
+    sink: S,
+    agent_file: Option<PathBuf>,
 }
 
-pub fn resolve_shell(configured: Option<&str>) -> String {
-    configured
-        .filter(|path| Path::new(path).is_file())
-        .unwrap_or(FALLBACK_SHELL)
-        .to_string()
-}
-
-fn lock(sessions: &Sessions) -> MutexGuard<'_, HashMap<String, Session>> {
-    sessions.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Ids become part of event names, which Tauri restricts to these characters.
-fn is_valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-fn size(cols: u16, rows: u16) -> PtySize {
-    PtySize {
-        rows,
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
+impl<S: PtySink> PtySink for Reporting<S> {
+    fn output(&self, bytes: Vec<u8>) {
+        self.sink.output(bytes);
     }
-}
 
-fn shell_command(shell: &str, cwd: &Path, agent_file: Option<&Path>) -> CommandBuilder {
-    let mut command = CommandBuilder::new(shell);
-    // Login shell: apps launched from the desktop do not inherit the user's PATH.
-    command.arg("-l");
-    command.cwd(cwd);
-    command.env("TERM", "xterm-256color");
-    command.env("COLORTERM", "truecolor");
-    // Never inherit the file of a terminal that Pulso itself was started from.
-    match agent_file {
-        Some(file) => command.env(hooks::MARKER, file),
-        None => command.env_remove(hooks::MARKER),
+    fn exit(&self) {
+        if let Some(file) = &self.agent_file {
+            // Usually there is no report to remove.
+            let _ = std::fs::remove_file(file);
+        }
+        self.sink.exit();
     }
-    let has_locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
-        .any(|key| std::env::var_os(key).is_some());
-    if !has_locale {
-        command.env("LANG", "en_US.UTF-8");
-    }
-    command
-}
-
-/// A plain handle on the master side. portable-pty's own writer types Enter and
-/// Ctrl-D into the terminal when dropped, which a running program would read.
-fn input_handle(master: &dyn MasterPty) -> Result<File, String> {
-    let raw = master
-        .as_raw_fd()
-        .ok_or("terminal has no file descriptor")?;
-    // SAFETY: `master` owns `raw` and stays borrowed while it is duplicated.
-    let borrowed = unsafe { BorrowedFd::borrow_raw(raw) };
-    borrowed
-        .try_clone_to_owned()
-        .map(File::from)
-        .map_err(|error| error.to_string())
-}
-
-fn spawn_writer(mut writer: File) -> Sender<Vec<u8>> {
-    let (input, pending) = channel::<Vec<u8>>();
-    thread::spawn(move || {
-        for data in pending {
-            if writer.write_all(&data).is_err() {
-                break;
-            }
-        }
-    });
-    input
-}
-
-fn emit_batches(pending: &Receiver<Vec<u8>>, sink: &dyn PtySink, flow: &Flow) {
-    while let Ok(mut batch) = pending.recv() {
-        if !flow.wait_for_room() {
-            break;
-        }
-        // Reads that queued up meanwhile leave as one event.
-        while batch.len() < MAX_BATCH {
-            let Ok(more) = pending.try_recv() else { break };
-            batch.extend(more);
-        }
-        flow.sent(batch.len());
-        sink.output(batch);
-    }
-}
-
-/// Reads on one thread and emits on another. The returned channel disconnects
-/// once the last batch is out.
-fn stream_output(
-    mut reader: Box<dyn Read + Send>,
-    sink: Arc<dyn PtySink>,
-    flow: Arc<Flow>,
-) -> Receiver<()> {
-    let (chunks, pending) = sync_channel::<Vec<u8>>(QUEUED_READS);
-    thread::spawn(move || {
-        let mut buffer = [0u8; READ_SIZE];
-        while let Ok(count @ 1..) = reader.read(&mut buffer) {
-            if chunks.send(buffer[..count].to_vec()).is_err() {
-                break;
-            }
-        }
-    });
-
-    let (drained, drain_signal) = channel::<()>();
-    thread::spawn(move || {
-        let _drained = drained;
-        emit_batches(&pending, sink.as_ref(), &flow);
-    });
-    drain_signal
-}
-
-fn supervise(
-    mut child: Box<dyn Child + Send + Sync>,
-    alive: Receiver<()>,
-    drained: Receiver<()>,
-    flow: Arc<Flow>,
-    on_exit: impl FnOnce() + Send + 'static,
-) {
-    thread::spawn(move || {
-        while let Err(RecvTimeoutError::Timeout) = alive.recv_timeout(CHILD_POLL) {
-            if !matches!(child.try_wait(), Ok(None)) {
-                break;
-            }
-        }
-        if matches!(child.try_wait(), Ok(None)) {
-            // Sends SIGHUP, then SIGKILL if the shell ignores it.
-            let _ = child.kill();
-        }
-        let _ = child.wait();
-        flow.release();
-        // Background jobs can keep the terminal open, so the drain is bounded.
-        let _ = drained.recv_timeout(OUTPUT_DRAIN);
-        flow.close();
-        on_exit();
-    });
 }
 
 impl PtyManager {
@@ -279,22 +44,13 @@ impl PtyManager {
         Self {
             shell: shell.into(),
             sessions: Sessions::default(),
-            next_generation: AtomicU64::new(0),
+            remotes: Mutex::default(),
             agent_dir: OnceLock::new(),
         }
     }
 
     pub fn foreground(&self) -> Vec<Foreground> {
-        lock(&self.sessions)
-            .iter()
-            .filter_map(|(id, session)| {
-                Some(Foreground {
-                    session_id: id.clone(),
-                    pid: session.master.process_group_leader()?,
-                    quiet: session.flow.quiet_for(),
-                })
-            })
-            .collect()
+        self.sessions.foreground()
     }
 
     pub fn report_agents_to(&self, dir: PathBuf) {
@@ -334,105 +90,101 @@ impl PtyManager {
         preferred_shell: Option<&str>,
         sink: impl PtySink,
     ) -> Result<(), String> {
+        let (shell, notice) = self.choose_shell(preferred_shell);
+        let agent_file = self.agent_file(id);
+        let launch = Launch {
+            shell,
+            cwd,
+            cols,
+            rows,
+            notice,
+            // Never inherit the file of a terminal that Pulso itself was started from.
+            env: vec![(
+                hooks::MARKER,
+                agent_file.clone().map(PathBuf::into_os_string),
+            )],
+        };
+        self.sessions
+            .spawn(id, launch, Reporting { sink, agent_file })
+    }
+
+    fn remotes(&self) -> MutexGuard<'_, Remotes> {
+        self.remotes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Opens a session through `dial`, or takes up one left there; the other
+    /// calls then work on it by id.
+    pub fn spawn_remote(
+        &self,
+        id: &str,
+        dial: impl Fn() -> Command + Send + 'static,
+        cols: u16,
+        rows: u16,
+        resume: bool,
+        sink: impl RemoteSink,
+    ) -> Result<(), String> {
         if !is_valid_id(id) {
             return Err("invalid session id".into());
         }
-        if !cwd.is_dir() {
-            return Err(format!("directory does not exist: {}", cwd.display()));
-        }
-
-        let mut sessions = lock(&self.sessions);
-        if sessions.contains_key(id) {
-            return Err("session already exists".into());
-        }
-
-        let pty = native_pty_system()
-            .openpty(size(cols, rows))
-            .map_err(|error| error.to_string())?;
-        let reader = pty
-            .master
-            .try_clone_reader()
-            .map_err(|error| error.to_string())?;
-        let writer = input_handle(pty.master.as_ref())?;
-        let (shell, notice) = self.choose_shell(preferred_shell);
-        let agent_file = self.agent_file(id);
-        let child = pty
-            .slave
-            .spawn_command(shell_command(shell, cwd, agent_file.as_deref()))
-            .map_err(|error| error.to_string())?;
-
-        let input = spawn_writer(writer);
-        let flow = Arc::new(Flow::default());
-        let sink: Arc<dyn PtySink> = Arc::new(sink);
-        // Sent before the reader starts, so it precedes the shell's own output.
-        if let Some(notice) = notice {
-            sink.output(notice.into_bytes());
-        }
-        let drained = stream_output(reader, Arc::clone(&sink), Arc::clone(&flow));
-
-        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
-        let (alive, alive_signal) = channel();
-        sessions.insert(
-            id.to_string(),
-            Session {
-                generation,
-                master: pty.master,
-                input,
-                _alive: alive,
-                flow: Arc::clone(&flow),
-            },
-        );
-
-        let registry = Arc::clone(&self.sessions);
-        let id = id.to_string();
-        supervise(child, alive_signal, drained, flow, move || {
-            let mut sessions = lock(&registry);
-            if sessions.get(&id).is_some_and(|s| s.generation == generation) {
-                sessions.remove(&id);
-            }
-            drop(sessions);
-            if let Some(file) = agent_file {
-                // Usually there is no report to remove.
-                let _ = std::fs::remove_file(file);
-            }
-            sink.exit();
-        });
+        let mut remotes = self.remotes();
+        // Asked for again by a reloaded window: the old handle is let go.
+        remotes.detach(id);
+        let open = if resume {
+            RemoteSession::resume
+        } else {
+            RemoteSession::open
+        };
+        remotes.insert(id, open(dial, id, cols, rows, Timing::default(), sink));
         Ok(())
     }
 
+    /// Lets go of a remote session without ending it.
+    pub fn detach(&self, id: &str) -> Result<(), String> {
+        if self.remotes().detach(id) {
+            Ok(())
+        } else {
+            Err("unknown session".into())
+        }
+    }
+
+    /// For when the app closes.
+    pub fn detach_remotes(&self) {
+        self.remotes().detach_all();
+    }
+
     pub fn write(&self, id: &str, data: &str) -> Result<(), String> {
-        lock(&self.sessions)
-            .get(id)
-            .ok_or("unknown session")?
-            .input
-            .send(data.as_bytes().to_vec())
-            .map_err(|_| "session is closed".to_string())
+        match self.remotes().get(id) {
+            Some(remote) => remote.write(data),
+            None => self.sessions.write(id, data),
+        }
     }
 
     /// Reports output the frontend has finished processing.
     pub fn ack(&self, id: &str, bytes: usize) -> Result<(), String> {
-        lock(&self.sessions)
-            .get(id)
-            .ok_or("unknown session")?
-            .flow
-            .ack(bytes);
-        Ok(())
+        match self.remotes().get(id) {
+            Some(remote) => {
+                remote.ack(bytes);
+                Ok(())
+            }
+            None => self.sessions.ack(id, bytes),
+        }
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
-        lock(&self.sessions)
-            .get(id)
-            .ok_or("unknown session")?
-            .master
-            .resize(size(cols, rows))
-            .map_err(|error| error.to_string())
+        match self.remotes().get(id) {
+            Some(remote) => {
+                remote.resize(cols, rows);
+                Ok(())
+            }
+            None => self.sessions.resize(id, cols, rows),
+        }
     }
 
     pub fn kill(&self, id: &str) -> Result<(), String> {
-        lock(&self.sessions)
-            .remove(id)
-            .map(drop)
-            .ok_or_else(|| "unknown session".to_string())
+        if self.remotes().kill(id) {
+            return Ok(());
+        }
+        self.sessions.kill(id)
     }
 }
 
@@ -458,6 +210,16 @@ impl PtySink for EventSink {
     }
 }
 
+impl RemoteSink for EventSink {
+    fn history(&self, bytes: Vec<u8>) {
+        let _ = self.app.emit(&format!("pty-history:{}", self.id), bytes);
+    }
+
+    fn link(&self, link: Link) {
+        let _ = self.app.emit(&format!("pty-link:{}", self.id), link);
+    }
+}
+
 #[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
@@ -466,7 +228,17 @@ pub fn pty_spawn(
     cwd: String,
     cols: u16,
     rows: u16,
+    machine: Option<Place>,
 ) -> Result<(), String> {
+    // On another machine the shell starts in the home directory there.
+    if let Some(Place { target, resume }) = machine {
+        let dial = remote::ssh(target)?;
+        let sink = EventSink {
+            app,
+            id: session_id.clone(),
+        };
+        return manager.spawn_remote(&session_id, dial, cols, rows, resume, sink);
+    }
     // An unreadable configuration must not stop terminals from opening.
     let preferred = config::path(&app)
         .and_then(|path| config::load(&path))
@@ -519,6 +291,11 @@ pub fn pty_resize(
 }
 
 #[tauri::command]
+pub fn pty_detach(manager: State<'_, PtyManager>, session_id: String) -> Result<(), String> {
+    manager.detach(&session_id)
+}
+
+#[tauri::command]
 pub fn pty_kill(manager: State<'_, PtyManager>, session_id: String) -> Result<(), String> {
     manager.kill(&session_id)
 }
@@ -526,7 +303,8 @@ pub fn pty_kill(manager: State<'_, PtyManager>, session_id: String) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::process::Stdio;
+    use std::sync::mpsc::{Receiver, Sender};
     use std::time::{Duration, Instant};
 
     const TIMEOUT: Duration = Duration::from_secs(5);
@@ -536,13 +314,20 @@ mod tests {
         Exit,
     }
 
-    impl PtySink for Sender<Event> {
+    struct Events(Sender<Event>);
+
+    impl PtySink for Events {
         fn output(&self, bytes: Vec<u8>) {
-            let _ = self.send(Event::Output(bytes));
+            let _ = self.0.send(Event::Output(bytes));
         }
         fn exit(&self) {
-            let _ = self.send(Event::Exit);
+            let _ = self.0.send(Event::Exit);
         }
+    }
+
+    fn channel() -> (Events, Receiver<Event>) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        (Events(sender), receiver)
     }
 
     fn start(manager: &PtyManager, id: &str) -> Receiver<Event> {
@@ -580,6 +365,85 @@ mod tests {
 
     fn manager() -> PtyManager {
         PtyManager::with_shell("/bin/sh")
+    }
+
+    impl RemoteSink for Events {
+        fn history(&self, _: Vec<u8>) {}
+        fn link(&self, _: Link) {}
+    }
+
+    /// A transport that notes its pid and never answers.
+    fn silent(note: &Path) -> impl Fn() -> Command + Send + 'static {
+        let note = note.to_path_buf();
+        move || {
+            let mut command = Command::new("/bin/sh");
+            command
+                .args(["-c", "echo $$ > \"$0\"; exec sleep 30"])
+                .arg(&note);
+            command
+        }
+    }
+
+    fn pid_in(note: &Path) -> String {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let said = std::fs::read_to_string(note).unwrap_or_default();
+            if said.ends_with('\n') {
+                return said.trim().to_string();
+            }
+            assert!(Instant::now() < deadline, "the transport never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn is_running(pid: &str) -> bool {
+        let status = Command::new("/bin/kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status();
+        status.expect("kill -0").success()
+    }
+
+    #[test]
+    fn a_remote_session_takes_the_same_calls_as_a_local_one() {
+        let note = std::env::temp_dir().join(format!("pulso-remote-{}", std::process::id()));
+        let manager = manager();
+        let open = |id: &str| manager.spawn_remote(id, silent(&note), 80, 24, false, channel().0);
+        open("r").expect("spawn");
+
+        assert_eq!(open("r"), Ok(()), "a reloaded window asks again");
+        assert_eq!(open("a b"), Err("invalid session id".into()));
+        assert_eq!(manager.write("r", "x"), Err("not connected".into()));
+        assert_eq!(manager.ack("r", 1), Ok(()));
+        assert_eq!(manager.resize("r", 100, 30), Ok(()));
+        assert_eq!(manager.kill("r"), Ok(()));
+        assert_eq!(manager.write("r", "x"), Err("unknown session".into()));
+        manager.detach_remotes();
+        let _ = std::fs::remove_file(&note);
+    }
+
+    #[test]
+    fn closing_the_app_leaves_no_transport_behind() {
+        let temp = std::env::temp_dir();
+        let open_note = temp.join(format!("pulso-open-{}", std::process::id()));
+        let closed_note = temp.join(format!("pulso-closed-{}", std::process::id()));
+        let manager = manager();
+        for (id, note) in [("open", &open_note), ("closed", &closed_note)] {
+            manager
+                .spawn_remote(id, silent(note), 80, 24, false, channel().0)
+                .expect("spawn");
+        }
+        let pids = [pid_in(&open_note), pid_in(&closed_note)];
+        // Still on its way to being killed when the app quits.
+        manager.kill("closed").expect("kill");
+
+        manager.detach_remotes();
+
+        for pid in &pids {
+            assert!(!is_running(pid), "{pid} is still running");
+        }
+        let _ = std::fs::remove_file(&open_note);
+        let _ = std::fs::remove_file(&closed_note);
     }
 
     #[test]
@@ -709,84 +573,6 @@ mod tests {
         let bytes = std::fs::read(&received).unwrap_or_default();
         let _ = std::fs::remove_file(&received);
         assert_eq!(bytes, b"", "the program received input on kill");
-    }
-
-    /// Reads output without acknowledging it until none arrives for a while.
-    fn read_until_quiet(events: &Receiver<Event>) -> usize {
-        let deadline = Instant::now() + TIMEOUT;
-        let mut total = 0;
-        while Instant::now() < deadline && total < 4 * 1024 * 1024 {
-            match events.recv_timeout(Duration::from_millis(500)) {
-                Ok(Event::Output(bytes)) => total += bytes.len(),
-                _ => return total,
-            }
-        }
-        panic!("output never paused, got {total} bytes");
-    }
-
-    /// The sink is dropped once the emitting thread and the supervisor both end.
-    fn wait_for_threads_to_end(events: &Receiver<Event>) {
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match events.recv_timeout(left) {
-                Ok(_) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
-                Err(error) => panic!("output thread still alive: {error}"),
-            }
-        }
-    }
-
-    #[test]
-    fn output_pauses_while_unacknowledged() {
-        let manager = manager();
-        let events = start(&manager, "a");
-        manager.write("a", "yes\n").expect("write");
-        let total = read_until_quiet(&events);
-        assert!(total >= HIGH_WATERMARK, "paused too early at {total} bytes");
-        assert!(total <= HIGH_WATERMARK + MAX_BATCH + READ_SIZE, "{total}");
-
-        manager.ack("a", total).expect("ack");
-        let resumed = events.recv_timeout(TIMEOUT);
-        assert!(matches!(resumed, Ok(Event::Output(_))), "no output after ack");
-    }
-
-    #[test]
-    fn kill_wakes_a_paused_session() {
-        let manager = manager();
-        let events = start(&manager, "a");
-        manager.write("a", "yes\n").expect("write");
-        read_until_quiet(&events);
-        manager.kill("a").expect("kill");
-        wait_for_exit(&events);
-        wait_for_threads_to_end(&events);
-    }
-
-    /// A shell cannot finish exiting while its output is unread (macOS holds the
-    /// session leader), so cleanup follows once the frontend catches up.
-    #[test]
-    fn shell_ending_while_paused_is_cleaned_up_after_acks() {
-        for ending in ["kill %1; exit", "kill -9 $$"] {
-            let manager = manager();
-            let events = start(&manager, "a");
-            manager
-                .write("a", &format!("yes & sleep 2; {ending}\n"))
-                .expect("write");
-            let mut pending = read_until_quiet(&events);
-            assert!(pending >= HIGH_WATERMARK, "{ending}: not paused");
-
-            loop {
-                // Fails once the session is gone, which is what this waits for.
-                let _ = manager.ack("a", pending);
-                match events.recv_timeout(TIMEOUT) {
-                    Ok(Event::Output(bytes)) => pending = bytes.len(),
-                    Ok(Event::Exit) => break,
-                    Err(error) => panic!("{ending}: no exit event: {error}"),
-                }
-            }
-            assert_eq!(manager.write("a", "x"), Err("unknown session".into()));
-            wait_for_threads_to_end(&events);
-        }
     }
 
     fn start_with_shell(manager: &PtyManager, shell: &str) -> Receiver<Event> {

@@ -2,15 +2,17 @@ mod agents;
 mod config;
 mod files;
 mod fonts;
-mod keyboard;
 mod git;
 mod git_actions;
 mod hooks;
 mod hosting;
 mod ide;
+mod keyboard;
+mod machines;
 mod process;
 mod project;
 mod pty;
+mod remote;
 mod watch;
 
 use tauri::Manager;
@@ -31,11 +33,17 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             watch::watch_workspace,
+            machines::ssh_aliases,
+            machines::machine_check,
+            machines::machine_install,
+            machines::machine_uninstall,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_ack,
             pty::pty_resize,
             pty::pty_kill,
+            pty::pty_detach,
+            remote::machine_sessions,
             config::config_load,
             config::config_save,
             ide::open_in_ide,
@@ -72,6 +80,7 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 app.state::<process::Running>().stop_all();
+                app.state::<pty::PtyManager>().detach_remotes();
                 app.state::<watch::Watch>().stop();
             }
         });

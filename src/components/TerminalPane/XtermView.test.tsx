@@ -52,6 +52,28 @@ describe("XtermView flow control", () => {
   });
 });
 
+describe("XtermView history of a remote session", () => {
+  beforeEach(resetTerminalMocks);
+
+  it("replaces the screen with it, without answering or acknowledging it", async () => {
+    render(<XtermView tabId="t1" cwd={null} active />);
+    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
+    const terminal = FakeTerminal.instances[0];
+    const history = new Uint8Array([27, 91, 54, 110]);
+
+    act(() => ipc.historyHandlers[0](history));
+    const [cleared, replayed] = terminal.pendingWrites;
+    act(() => cleared());
+    terminal.type("\x1b[1;1R");
+    act(() => replayed());
+    terminal.type("a");
+
+    expect(terminal.written).toEqual(["\x1bc", history]);
+    expect(ipc.ptyWrite.mock.calls).toEqual([[expect.any(String), "a"]]);
+    expect(ipc.ptyAck).not.toHaveBeenCalled();
+  });
+});
+
 describe("XtermView when the session fails", () => {
   beforeEach(() => {
     resetTerminalMocks();

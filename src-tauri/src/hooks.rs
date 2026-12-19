@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager};
 
 /// Names the file a session reports to; it also marks which hooks are Pulso's.
-pub const MARKER: &str = "PULSO_AGENT_FILE";
+pub const MARKER: &str = pulso_daemon::AGENT_FILE_VARIABLE;
 
 /// Claude Code event, tool matcher, and the state it means (empty: no longer known).
 const EVENTS: [(&str, Option<&str>, &str); 11] = [

@@ -2306,12 +2306,21 @@ name = "pulso"
 version = "0.1.0"
 dependencies = [
  "notify",
- "portable-pty",
+ "pulso-daemon",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+]
+
+[[package]]
+name = "pulso-daemon"
+version = "0.1.0"
+dependencies = [
+ "portable-pty",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

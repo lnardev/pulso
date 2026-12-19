@@ -29,6 +29,12 @@ describe("themes", () => {
     }
   });
 
+  // Pure black stays flat: its windows are told apart by their border.
+  it.each(Object.values(THEMES).filter(({ light, id }) => !light && id !== "black"))("$name shows its windows a little lighter than the background", ({ colors }) => {
+    expect(luminance(colors.surface)).toBeGreaterThan(luminance(colors.bg));
+    expect(contrast(colors.surface, colors.bg)).toBeLessThan(1.2);
+  });
+
   it.each([
     ["claude", false, "claude"],
     ["light", true, "light"],

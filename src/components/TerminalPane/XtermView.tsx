@@ -4,7 +4,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { homeDir, onPtyExit, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../../lib/tauri";
+import { homeDir, type Machine, onPtyExit, onPtyHistory, onPtyLink, onPtyOutput, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite, type PtyLink } from "../../lib/tauri";
 import { optionKeyHandler } from "../../lib/optionKey";
 import { terminalOptions } from "../../lib/themes";
 import { useTheme } from "../../lib/useAppearance";
@@ -23,10 +23,27 @@ function loadWebgl(terminal: Terminal): void {
   }
 }
 
+/** Clears the screen and its scrollback, in turn with what is being written. */
+const RESET_TERMINAL = "\x1bc";
+
+/** The session a tab shows and where it runs. A tab taken up from a machine comes with its session. */
+function sessionOf(tabId: string): { sessionId: string; machine: Machine | null; resume: boolean } {
+  const { tabs, machines, setSession } = useAppStore.getState();
+  const tab = tabs.find((entry) => entry.id === tabId);
+  const sessionId = tab?.sessionId ?? crypto.randomUUID();
+  setSession(tabId, sessionId);
+  return { sessionId, machine: machines.find((entry) => entry.id === tab?.workspaceId) ?? null, resume: tab?.resumed ?? false };
+}
+
+/** Closing a tab ends its session; removing its machine only lets go of it. */
+function release(sessionId: string, machine: Machine | null): Promise<void> {
+  const removed = machine !== null && !useAppStore.getState().machines.some((entry) => entry.id === machine.id);
+  return removed ? ptyDetach(sessionId) : ptyKill(sessionId);
+}
+
 /** Binds one xterm instance to one PTY session inside `container`. */
 function startSession(container: HTMLElement, tabId: string, folder: string | null, onError: (message: string) => void) {
-  const sessionId = crypto.randomUUID();
-  useAppStore.getState().setSession(tabId, sessionId);
+  const { sessionId, machine, resume: resumed } = sessionOf(tabId);
   const terminal = new Terminal({ cursorBlink: true });
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
@@ -37,6 +54,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
 
   let disposed = false;
   let spawned = false;
+  let fitted = false;
   const unlisteners: Array<() => void> = [];
 
   const resize = (): void => {
@@ -44,29 +62,44 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
     // A hidden or collapsed container proposes no usable size.
     if (!next || !(next.cols > 0) || !(next.rows > 0)) return;
     fitAddon.fit();
+    fitted = true;
     if (spawned) ptyResize(sessionId, next.cols, next.rows).catch(ignoreClosedSession);
   };
 
-  terminal.onData((data) => void ptyWrite(sessionId, data).catch(ignoreClosedSession));
+  // While history replays, what the terminal answers to it must not be typed.
+  let replaying = false;
+  terminal.onData((data) => {
+    if (!replaying) ptyWrite(sessionId, data).catch(ignoreClosedSession);
+  });
+
+  const replay = (bytes: Uint8Array): void => {
+    terminal.write(RESET_TERMINAL, () => (replaying = true));
+    terminal.write(bytes, () => (replaying = false));
+  };
 
   const write = (bytes: Uint8Array): void =>
     terminal.write(bytes, () => void ptyAck(sessionId, bytes.length).catch(ignoreClosedSession));
 
   const connect = async (): Promise<void> => {
     unlisteners.push(await onPtyOutput(sessionId, write));
+    unlisteners.push(await onPtyHistory(sessionId, replay));
     unlisteners.push(await onPtyExit(sessionId, () => useAppStore.getState().markExited(tabId)));
-    const cwd = folder ?? (await homeDir());
+    unlisteners.push(await onPtyLink(sessionId, (link) => useAppStore.getState().setLink(tabId, link)));
+    const cwd = machine ? "" : (folder ?? (await homeDir()));
     if (disposed) return;
     resize();
-    const { cols, rows } = terminal;
-    await ptySpawn(sessionId, cwd, cols, rows).catch((error: unknown) => {
+    // One taken up off screen keeps its size there until it is shown.
+    const unsized = resumed && !fitted;
+    const { cols, rows } = unsized ? { cols: 0, rows: 0 } : terminal;
+    const target = machine && { destination: machine.destination, port: machine.port, resume: resumed };
+    await ptySpawn(sessionId, cwd, cols, rows, target).catch((error: unknown) => {
       // The tab of a disposed view may already be showing another session.
       if (!disposed) useAppStore.getState().markExited(tabId);
       throw error;
     });
     spawned = true;
-    if (disposed) await ptyKill(sessionId);
-    else if (terminal.cols !== cols || terminal.rows !== rows) await ptyResize(sessionId, terminal.cols, terminal.rows);
+    if (disposed) await release(sessionId, machine);
+    else if ((!unsized || fitted) && (terminal.cols !== cols || terminal.rows !== rows)) await ptyResize(sessionId, terminal.cols, terminal.rows);
   };
   connect()
     .catch((error: unknown) => {
@@ -96,10 +129,21 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
       cancelAnimationFrame(frame);
       observer.disconnect();
       unlisteners.splice(0).forEach((unlisten) => unlisten());
-      if (spawned) ptyKill(sessionId).catch(ignoreClosedSession);
+      if (spawned) release(sessionId, machine).catch(ignoreClosedSession);
       terminal.dispose();
     },
   };
+}
+
+/** What is wrong with the connection of a remote terminal, if anything. */
+function LinkNotice({ link }: { link: PtyLink | undefined }) {
+  if (!link || link.state === "connected") return null;
+  const lost = link.state === "reconnecting";
+  return (
+    <p role={lost ? "status" : "alert"} className={`select-text px-3 py-1 text-xs ${lost ? "text-amber-600" : "text-red-400"}`}>
+      {lost ? "Reconnecting…" : "Disconnected."} {link.reason}
+    </p>
+  );
 }
 
 interface Props {
@@ -119,6 +163,7 @@ export function XtermView({ tabId, cwd, active, visible = active }: Props) {
   const [error, setError] = useState<string | null>(null);
   const appearance = useAppStore((state) => state.appearance);
   const theme = useTheme();
+  const link = useAppStore((state) => state.links[tabId]);
   const options = useMemo(() => terminalOptions(appearance, theme), [appearance, theme]);
 
   useEffect(() => {
@@ -144,6 +189,7 @@ export function XtermView({ tabId, cwd, active, visible = active }: Props) {
           Could not start the terminal: {error}
         </p>
       )}
+      <LinkNotice link={link} />
       <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden pl-2" />
     </div>
   );

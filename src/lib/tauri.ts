@@ -17,6 +17,31 @@ export interface Workspace {
   labels?: string[];
 }
 
+/** Another computer, reached over ssh. */
+export interface Machine {
+  id: string;
+  name: string;
+  /** A name from the ssh configuration, or `user@host`. */
+  destination: string;
+  /** `null` leaves it to the ssh configuration. */
+  port: number | null;
+}
+
+/** How `ssh` gets to a machine. */
+export type Target = Pick<Machine, "destination" | "port">;
+
+/** Where a remote terminal runs; `resume` for a session left running there. */
+export type Place = Target & { resume: boolean };
+
+/** The connection of a remote terminal to its machine. */
+export type PtyLink = { state: "connected" } | { state: "reconnecting" | "failed"; reason: string };
+
+/** A host name of the ssh configuration, with `user@host` where ssh could say. */
+export interface SshAlias {
+  name: string;
+  address: string | null;
+}
+
 export interface AppConfig {
   workspaces: Workspace[];
   ide: string | null;
@@ -25,7 +50,25 @@ export interface AppConfig {
   appearance?: unknown;
   /** As saved on disk; `parsePreferences` turns it into valid choices. */
   preferences?: unknown;
+  machines?: Machine[];
 }
+
+export const sshAliases = (): Promise<SshAlias[]> => invoke("ssh_aliases");
+
+export interface MachineProbe {
+  daemon: "missing" | "outdated" | "ready";
+}
+
+/** Rejects with what ssh said when the machine cannot be reached without prompts. */
+export const machineCheck = (destination: string, port: number | null): Promise<MachineProbe> => invoke("machine_check", { destination, port });
+
+/** Puts this app's daemon on the machine, or replaces the one there. */
+export const machineInstall = (destination: string, port: number | null): Promise<void> => invoke("machine_install", { destination, port });
+
+export const machineUninstall = (destination: string, port: number | null): Promise<void> => invoke("machine_uninstall", { destination, port });
+
+export const confirmUninstall = (name: string): Promise<boolean> =>
+  confirm(`Uninstall Pulso from ${name}? Terminals running there will be ended.`, { title: "Uninstall daemon", kind: "warning" });
 
 /** The macOS input source of the keyboard; `null` elsewhere or if unknown. */
 export const keyboardLayout = (): Promise<string | null> => invoke("keyboard_layout");
@@ -198,8 +241,9 @@ export const projectCreate = (parent: string, name: string): Promise<string> => 
 /** Clones into a folder of `parent` and returns its path. */
 export const projectClone = (url: string, parent: string): Promise<string> => invoke("project_clone", { url, parent });
 
-export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number): Promise<void> =>
-  invoke("pty_spawn", { sessionId, cwd, cols, rows });
+/** On a `machine` the shell starts in the home directory there, and `cwd` is not used. */
+export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number, machine: Place | null): Promise<void> =>
+  invoke("pty_spawn", { sessionId, cwd, cols, rows, machine });
 
 export const ptyWrite = (sessionId: string, data: string): Promise<void> => invoke("pty_write", { sessionId, data });
 
@@ -213,6 +257,21 @@ export const ptyKill = (sessionId: string): Promise<void> => invoke("pty_kill", 
 
 export const onPtyOutput = (sessionId: string, handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> =>
   listen<number[]>(`pty-output:${sessionId}`, (event) => handler(new Uint8Array(event.payload)));
+
+/** Old output of a remote session, to show in place of what is there. */
+export const onPtyHistory = (sessionId: string, handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> =>
+  listen<number[]>(`pty-history:${sessionId}`, (event) => handler(new Uint8Array(event.payload)));
+
+export const onPtyLink = (sessionId: string, handler: (link: PtyLink) => void): Promise<UnlistenFn> =>
+  listen<PtyLink>(`pty-link:${sessionId}`, (event) => handler(event.payload));
+
+/** Lets go of a remote session, which keeps running on its machine. */
+export const ptyDetach = (sessionId: string): Promise<void> => invoke("pty_detach", { sessionId });
+
+export const machineSessions = (destination: string, port: number | null): Promise<string[]> => invoke("machine_sessions", { destination, port });
+
+export const confirmDisconnect = (name: string): Promise<boolean> =>
+  confirm(`Remove ${name}? Its terminals will be disconnected and keep running there.`, { title: "Remove machine", kind: "warning" });
 
 export const onPtyExit = (sessionId: string, handler: () => void): Promise<UnlistenFn> =>
   listen(`pty-exit:${sessionId}`, () => handler());

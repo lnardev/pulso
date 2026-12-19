@@ -20,6 +20,16 @@ pub struct Workspace {
     pub labels: Vec<String>,
 }
 
+/// Another computer, reached over ssh.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+    pub destination: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -31,6 +41,7 @@ pub struct AppConfig {
     pub appearance: Option<serde_json::Value>,
     /// Keyboard and alert choices, kept as written like `appearance`.
     pub preferences: Option<serde_json::Value>,
+    pub machines: Vec<Machine>,
 }
 
 /// A missing file is a first run; a file that cannot be read is an error, so it
@@ -99,6 +110,12 @@ mod tests {
             shell: Some("/bin/zsh".into()),
             appearance: Some(serde_json::json!({ "mode": "light", "fontSize": 15 })),
             preferences: Some(serde_json::json!({ "optionKey": "alt" })),
+            machines: vec![Machine {
+                id: "m1".into(),
+                name: "nas".into(),
+                destination: "leo@nas".into(),
+                port: Some(2222),
+            }],
         }
     }
 
@@ -148,6 +165,7 @@ mod tests {
         assert!(!config.workspaces[0].archived);
         assert_eq!((config.ide, config.shell), (None, None));
         assert_eq!((config.appearance, config.preferences), (None, None));
+        assert!(config.machines.is_empty());
     }
 
     #[test]

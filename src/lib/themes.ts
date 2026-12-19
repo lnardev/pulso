@@ -50,12 +50,12 @@ export const THEMES: Record<ThemeId, Theme> = {
       brightBlack: "#57606a", brightRed: "#a40e26", brightGreen: "#1a7f37", brightYellow: "#633c01", brightBlue: "#0969da", brightMagenta: "#8250df", brightCyan: "#0f5e62", brightWhite: "#424a53",
     },
   },
-  dark: dark("dark", "Dark", { bg: "#181b1a", surface: "#141716", border: "#2a2f2d", hover: "#232826", fg: "#ebeeed", muted: "#9aa3a0", accent: "#10a56f" }),
-  zinc: dark("zinc", "Zinc", { bg: "#18181b", surface: "#131316", border: "#2c2c31", hover: "#27272a", fg: "#f4f4f5", muted: "#a1a1aa", accent: "#e4e4e7" }),
-  midnight: dark("midnight", "Midnight", { bg: "#161820", surface: "#111420", border: "#262a37", hover: "#222636", fg: "#e8eaf2", muted: "#969cb0", accent: "#4b8fe8" }),
-  claude: dark("claude", "Claude", { bg: "#1f1f1e", surface: "#1a1918", border: "#33312f", hover: "#2b2a28", fg: "#f0eee9", muted: "#a19e97", accent: "#e1775c" }),
-  ghostty: dark("ghostty", "Ghostty", { bg: "#282c34", surface: "#20252d", border: "#3a404b", hover: "#313743", fg: "#e6e9ef", muted: "#a0a8b7", accent: "#61afef" }, ONE_DARK),
-  nikus: dark("nikus", "Nikus", { bg: "#222222", surface: "#1c1c1c", border: "#36332d", hover: "#2f2d29", fg: "#dbd7cc", muted: "#a09b8f", accent: "#e4cd87" }),
+  dark: dark("dark", "Dark", { bg: "#181b1a", surface: "#1c1f1e", border: "#2a2f2d", hover: "#232826", fg: "#ebeeed", muted: "#9aa3a0", accent: "#10a56f" }),
+  zinc: dark("zinc", "Zinc", { bg: "#18181b", surface: "#1c1c1f", border: "#2c2c31", hover: "#27272a", fg: "#f4f4f5", muted: "#a1a1aa", accent: "#e4e4e7" }),
+  midnight: dark("midnight", "Midnight", { bg: "#161820", surface: "#1a1c24", border: "#262a37", hover: "#222636", fg: "#e8eaf2", muted: "#969cb0", accent: "#4b8fe8" }),
+  claude: dark("claude", "Claude", { bg: "#222222", surface: "#262626", border: "#2d2d2d", hover: "#2f2f2f", fg: "#dad7cb", muted: "#928e85", accent: "#e1775c" }),
+  ghostty: dark("ghostty", "Ghostty", { bg: "#282c34", surface: "#2c3038", border: "#3a404b", hover: "#313743", fg: "#e6e9ef", muted: "#a0a8b7", accent: "#61afef" }, ONE_DARK),
+  nikus: dark("nikus", "Nikus", { bg: "#222222", surface: "#262626", border: "#36332d", hover: "#2f2d29", fg: "#dbd7cc", muted: "#a09b8f", accent: "#e4cd87" }),
   black: dark("black", "Pure black", { bg: "#000000", surface: "#000000", border: "#222222", hover: "#171717", fg: "#ededed", muted: "#949494", accent: "#10a56f" }),
 };
 
