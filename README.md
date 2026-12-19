@@ -1,0 +1,111 @@
+# Pulso
+
+A desktop app for working with terminals by project, including terminals on other machines that keep running when you close the app or lose the connection.
+
+Built with Tauri 2, Rust, React and xterm.js.
+
+## Features
+
+- **Workspaces:** each folder groups its terminals. Pin, label, rename and archive them.
+- **Panes:** split the centre area to the right or downwards, and maximize a pane.
+- **Files and Git:** file tree and search, viewer with highlighting and Markdown, changes and diffs, branches, commit, push, pull, merge and pull request creation.
+- **External editor:** open the project in VS Code, Cursor or Zed.
+- **Agents:** detects Claude Code, Codex, Gemini and OpenCode in local terminals and reports their status.
+- **Remote machines:** persistent terminals on other computers over SSH.
+- **Appearance:** configurable themes, fonts and sizes.
+
+## Supported systems
+
+| System | As the app | As a remote machine |
+| :--- | :--- | :--- |
+| macOS | Yes | The daemon builds; installing it on a remote Mac has not been tested |
+| Linux (x86_64, aarch64) | Untested | Yes |
+| Windows | No | No |
+
+## Requirements
+
+- Node.js 24 and stable Rust (developed with Rust 1.100).
+- The [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
+- `git`. To create pull requests, also [`gh`](https://cli.github.com/).
+- For remote machines, the system's `ssh` client.
+
+## Getting started
+
+```sh
+npm ci
+npm run tauri dev
+```
+
+To build the installer:
+
+```sh
+npm run tauri build
+```
+
+Before installing the daemon on other machines, read the next section: its binaries are not in the repository.
+
+## Daemon binaries
+
+The `Install` button sends the other machine a binary bundled with the app. The [`daemon`](.github/workflows/daemon.yml) workflow builds them for Linux and macOS. Download them before building the app:
+
+```sh
+gh run list --workflow daemon --limit 5
+gh run download <run-id> -D src-tauri/daemon-bin
+```
+
+Each binary ends up in `src-tauri/daemon-bin/<system>/pulso-daemon`.
+
+## Remote machines
+
+1. In `Settings → Machines`, press `Add a machine`. Pick an alias from `~/.ssh/config`, or type `user@host` and the port.
+2. Press `Install` on the machine's card.
+3. In the sidebar, open a terminal with the machine's `+`.
+
+Closing the app or losing the network only disconnects: the session stays on the machine and comes back with its recent output (up to 1 MiB). Closing the tab ends the session.
+
+A right click on a machine offers:
+
+| Option | Effect |
+| :--- | :--- |
+| `Disconnect` | Takes its terminals off the screen; they keep running |
+| `Refresh terminals` | Brings them back |
+| `Details` | Destination, port, status, system and daemon |
+| `Stop…` | Ends all its terminals and the daemon |
+| `Remove…` | Removes the machine from Pulso |
+
+### SSH access
+
+Pulso never asks for or stores passwords. The connection has to work without prompts:
+
+- Use a key, loaded in `ssh-agent` if it has a passphrase.
+- Connect once from a terminal to accept the host key.
+
+On the remote machine, the daemon lives in `~/.pulso`. `Uninstall`, in `Settings → Machines`, stops it and deletes that folder.
+
+Known limitation: if you close a tab while the machine is unreachable and then quit the app, the session keeps running there.
+
+## Shortcuts
+
+| Action | macOS | Linux |
+| :--- | :--- | :--- |
+| Split to the right | `⌘\` | `Ctrl+⇧+\` |
+| Split downwards | `⇧⌘\` | `Ctrl+Alt+\` |
+| Archive the workspace | `⇧⌘⌫` | `Ctrl+⇧+⌫` |
+
+## Development
+
+```sh
+npm run test                                                  # interface
+npm run build                                                 # types and bundle
+cargo test --manifest-path src-tauri/Cargo.toml --workspace   # app and daemon
+```
+
+| Folder | Contents |
+| :--- | :--- |
+| `src/` | React interface |
+| `src-tauri/src/` | App backend |
+| `src-tauri/daemon/` | `pulso-daemon`: terminals, history, protocol and client |
+
+## License
+
+[GPL 3.0](LICENSE) (`GPL-3.0-only`).
