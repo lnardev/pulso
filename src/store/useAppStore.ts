@@ -4,6 +4,7 @@ import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from "../lib/
 import { type Direction, paneIds, resizeSplit, splitPane } from "../lib/panes";
 import type { Agent, AppConfig, Machine, PtyLink, Workspace } from "../lib/tauri";
 import { arrange, type Panes, paneOf, panesOf, withPanes } from "./arrange";
+import { baseName } from "../lib/paths";
 
 export type PanelSide = "left" | "right";
 
@@ -103,6 +104,8 @@ interface AppState extends AppConfig {
   selectWorkspace: (id: string | null) => void;
   /** Hides the workspace and closes its terminals. */
   archiveWorkspace: (id: string) => void;
+  /** Forgets the workspace and closes its terminals; its folder is not touched. */
+  removeWorkspace: (id: string) => void;
   restoreWorkspace: (id: string) => void;
   /** An empty name leaves the one it has. */
   renameWorkspace: (id: string, name: string) => void;
@@ -149,8 +152,6 @@ interface AppState extends AppConfig {
 
 const updateTab = (tabs: TerminalTab[], id: string, change: Partial<TerminalTab>): TerminalTab[] =>
   tabs.map((tab) => (tab.id === id ? { ...tab, ...change } : tab));
-
-const folderName = (path: string): string => path.split("/").filter(Boolean).pop() ?? path;
 
 const inWorkspace = (tabs: TerminalTab[], workspaceId: string | null): TerminalTab[] =>
   tabs.filter((tab) => tab.workspaceId === workspaceId);
@@ -232,6 +233,15 @@ const withoutMachine = (state: AppState, id: string) => {
   return { machines, ...gone, ...activate(state, gone.tabs, next) };
 };
 
+/** Closes what the workspace had open, leaving it for another when it was in front. */
+const withoutWorkspace = (state: AppState, id: string, workspaces: Workspace[]) => {
+  const tabs = state.tabs.filter((tab) => tab.workspaceId !== id);
+  const files = state.files.filter((file) => file.workspaceId !== id);
+  if (state.activeWorkspaceId !== id) return { workspaces, tabs, files };
+  const next = workspaces.find((workspace) => !workspace.archived)?.id ?? null;
+  return { workspaces, tabs, files, ...activate(state, tabs, next) };
+};
+
 const isFile =
   (path: string, workspaceId: string | null) =>
   (file: FileTab): boolean =>
@@ -299,19 +309,12 @@ export const useAppStore = create<AppState>()((set) => {
       const known = state.workspaces.find((workspace) => workspace.path === path);
       if (known?.archived) return { workspaces: updateWorkspace(state.workspaces, known.id, { archived: false }), ...activate(state, state.tabs, known.id) };
       if (known) return activate(state, state.tabs, known.id);
-      const workspace: Workspace = { id: crypto.randomUUID(), name: folderName(path), path, archived: false };
+      const workspace: Workspace = { id: crypto.randomUUID(), name: baseName(path), path, archived: false };
       return { workspaces: [...state.workspaces, workspace], ...activate(state, state.tabs, workspace.id) };
     }),
   selectWorkspace: (id) => move((state) => ({ workspaces: seen(state.workspaces, id), ...activate(state, state.tabs, id) })),
-  archiveWorkspace: (id) =>
-    move((state) => {
-      const workspaces = updateWorkspace(state.workspaces, id, { archived: true });
-      const tabs = state.tabs.filter((tab) => tab.workspaceId !== id);
-      const files = state.files.filter((file) => file.workspaceId !== id);
-      if (state.activeWorkspaceId !== id) return { workspaces, tabs, files };
-      const next = workspaces.find((workspace) => !workspace.archived)?.id ?? null;
-      return { workspaces, tabs, files, ...activate(state, tabs, next) };
-    }),
+  archiveWorkspace: (id) => move((state) => withoutWorkspace(state, id, updateWorkspace(state.workspaces, id, { archived: true }))),
+  removeWorkspace: (id) => move((state) => withoutWorkspace(state, id, state.workspaces.filter((workspace) => workspace.id !== id))),
   restoreWorkspace: (id) =>
     move((state) => ({ workspaces: updateWorkspace(state.workspaces, id, { archived: false }), ...activate(state, state.tabs, id) })),
   renameWorkspace: (id, name) =>

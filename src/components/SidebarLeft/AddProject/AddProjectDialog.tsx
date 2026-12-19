@@ -7,6 +7,7 @@ import { CloneTab } from "./CloneTab";
 import { ExistingTab } from "./ExistingTab";
 import { NewFolderTab } from "./NewFolderTab";
 import { type Opener, useOpen } from "./parts";
+import { parentPath } from "../../../lib/paths";
 
 /** In the order of their number shortcuts. */
 const TABS = [
@@ -16,8 +17,6 @@ const TABS = [
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
-
-const parentOf = (path: string): string => path.slice(0, path.lastIndexOf("/")) || "/";
 
 /** ⌘1–3, or Ctrl, choose a tab. */
 function useTabShortcuts(onTab: (tab: TabId) => void): void {
@@ -55,9 +54,9 @@ function TabList({ active, onSelect }: { active: TabId; onSelect: (tab: TabId) =
 
 function TabBody({ tab, opener }: { tab: TabId; opener: Opener }) {
   const workspaces = useAppStore((state) => state.workspaces);
-  const roots = useMemo(() => [...new Set(workspaces.map((workspace) => parentOf(workspace.path)))], [workspaces]);
+  const roots = useMemo(() => [...new Set(workspaces.map((workspace) => parentPath(workspace.path)))], [workspaces]);
   const last = workspaces.at(-1);
-  const defaultParent = last ? parentOf(last.path) : "~";
+  const defaultParent = last ? parentPath(last.path) : "~";
 
   if (tab === "existing") return <ExistingTab roots={roots} opener={opener} />;
   if (tab === "clone") return <CloneTab defaultParent={defaultParent} opener={opener} />;

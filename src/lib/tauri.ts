@@ -87,6 +87,9 @@ export const pickDirectory = (): Promise<string | null> => open({ directory: tru
 export const confirmArchive = (name: string): Promise<boolean> =>
   confirm(`Archive ${name}? Its running terminals will be closed.`, { title: "Archive workspace", kind: "warning" });
 
+export const confirmClose = (name: string): Promise<boolean> =>
+  confirm(`Close ${name}? Its running terminals will be closed. The folder stays on your computer.`, { title: "Close workspace", kind: "warning" });
+
 export const openInFileManager = (path: string): Promise<void> => invoke("open_in_file_manager", { path });
 
 export const openInIde = (path: string, ide: string): Promise<void> => invoke("open_in_ide", { path, ide });

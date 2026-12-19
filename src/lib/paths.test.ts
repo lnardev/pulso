@@ -1,0 +1,36 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { baseName, parentPath } from "./paths";
+
+const on = (system: string): void => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(system);
+};
+
+describe("paths", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ["/code/api", "api", "/code"],
+    ["/code/api/", "api", "/code"],
+    ["/code", "code", "/"],
+    ["/code/odd\\name", "odd\\name", "/code"],
+  ])("reads %s where only a slash separates", (path, name, parent) => {
+    on("Mac");
+    expect([baseName(path), parentPath(path)]).toEqual([name, parent]);
+  });
+
+  it.each([
+    ["C:\\code\\api", "api", "C:\\code"],
+    ["C:\\code\\api\\", "api", "C:\\code"],
+    ["C:\\code", "code", "C:\\"],
+    ["C:\\code/api", "api", "C:\\code"],
+  ])("reads %s on Windows", (path, name, parent) => {
+    on("Windows");
+    expect([baseName(path), parentPath(path)]).toEqual([name, parent]);
+  });
+
+  it("has no name for a root, so the path itself can be shown", () => {
+    on("Mac");
+    expect(baseName("/")).toBe("/");
+    expect(parentPath("notes.md")).toBe("");
+  });
+});
