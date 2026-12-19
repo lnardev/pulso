@@ -2,13 +2,13 @@ mod agents;
 mod config;
 mod files;
 mod fonts;
-mod keyboard;
-mod machines;
 mod git;
 mod git_actions;
 mod hooks;
 mod hosting;
 mod ide;
+mod keyboard;
+mod machines;
 mod process;
 mod project;
 mod pty;
@@ -42,6 +42,8 @@ pub fn run() {
             pty::pty_ack,
             pty::pty_resize,
             pty::pty_kill,
+            pty::pty_detach,
+            remote::machine_sessions,
             config::config_load,
             config::config_save,
             ide::open_in_ide,

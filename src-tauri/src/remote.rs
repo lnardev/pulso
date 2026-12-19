@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use pulso_daemon::RemoteSession;
 
@@ -11,11 +12,23 @@ use crate::machines::{ssh_command, Target};
 /// Relative to the home directory, where `ssh` runs commands.
 const BRIDGE: &str = ".pulso/bin/pulso-daemon connect";
 
+const LIST_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long quitting waits for closed sessions to be ended on their machines.
+const LEAVING: Duration = Duration::from_secs(2);
+
 /// The command that reaches the daemon at `target`.
 pub fn ssh(target: Target) -> Result<impl Fn() -> Command + Send + 'static, String> {
     // Checked once here, so that dialling again cannot fail.
     ssh_command(Path::new("ssh"), &target, BRIDGE)?;
     Ok(move || ssh_command(Path::new("ssh"), &target, BRIDGE).expect("the target was checked"))
+}
+
+/// The ids of the sessions kept at `machine`, for the app to take them up again.
+#[tauri::command(async)]
+pub fn machine_sessions(destination: String, port: Option<u16>) -> Result<Vec<String>, String> {
+    let dial = ssh(Target { destination, port })?;
+    let sessions = pulso_daemon::list(dial(), LIST_TIMEOUT)?;
+    Ok(sessions.into_iter().map(|session| session.id).collect())
 }
 
 /// The remote sessions of this run of the app.
@@ -41,12 +54,24 @@ impl Remotes {
             return false;
         };
         session.kill();
+        self.closed
+            .retain(|closed| !closed.wait_finished(Duration::ZERO));
         self.closed.push(session);
         true
     }
 
+    /// Lets go of one, leaving it running. Returns false when there is none.
+    pub fn detach(&mut self, id: &str) -> bool {
+        let session = self.open.remove(id);
+        session.inspect(RemoteSession::detach).is_some()
+    }
+
     /// Stops every transport, leaving the sessions running where they are.
     pub fn detach_all(&mut self) {
+        let deadline = Instant::now() + LEAVING;
+        for closed in &self.closed {
+            closed.wait_finished(deadline.saturating_duration_since(Instant::now()));
+        }
         let open = self.open.drain().map(|(_, session)| session);
         for session in open.chain(self.closed.drain(..)) {
             session.detach();

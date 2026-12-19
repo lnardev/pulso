@@ -6,7 +6,7 @@ mod ring;
 mod server;
 mod session;
 
-pub use client::{Link, RemoteSession, RemoteSink, Timing};
+pub use client::{list, Link, RemoteSession, RemoteSink, Timing};
 pub use protocol::{
     build, receive, send, Answer, Call, Message, Notice, Request, SessionInfo, MAX_FRAME, VERSION,
 };

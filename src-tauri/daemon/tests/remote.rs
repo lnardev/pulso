@@ -413,3 +413,47 @@ fn history_that_is_still_arriving_is_not_given_up_on() {
     });
     session.detach();
 }
+
+#[test]
+fn closing_while_waiting_to_retry_reconnects_at_once_to_end_the_session() {
+    let home = Home::new();
+    let patient = Timing {
+        first_retry: Duration::from_secs(60),
+        longest_retry: Duration::from_secs(60),
+        ..QUICK
+    };
+    let (session, events) = open(dial(&home), patient);
+    connected(&events);
+    fs::write(home.0.join("down"), "").expect("cut");
+    assert!(signal("-KILL", &transport(&home)));
+    reconnecting(&events);
+    fs::remove_file(home.0.join("down")).expect("mend");
+
+    session.kill();
+
+    until(&events, |event| *event == Event::Exit);
+    assert!(session.wait_finished(TIMEOUT), "the client is still at it");
+}
+
+#[test]
+fn the_sessions_left_on_a_machine_can_be_listed() {
+    let home = Home::new();
+    let (session, events) = open(dial(&home), QUICK);
+    connected(&events);
+    session.detach();
+
+    let found = pulso_daemon::list(dial(&home)(), TIMEOUT).expect("list");
+
+    let ids: Vec<_> = found.iter().map(|info| info.id.as_str()).collect();
+    assert_eq!(ids, ["a"]);
+}
+
+#[test]
+fn listing_gives_up_on_a_machine_that_does_not_answer() {
+    let mut silent = Command::new("/bin/sh");
+    silent.args(["-c", "exec sleep 30"]);
+
+    let listed = pulso_daemon::list(silent, Duration::from_millis(200));
+
+    assert!(listed.is_err());
+}

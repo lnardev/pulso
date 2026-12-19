@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::protocol::{receive, send, Answer, Call, Message, Notice, Request, VERSION};
+use crate::protocol::{
+    receive, send, Answer, Call, Message, Notice, Request, SessionInfo, VERSION,
+};
 use crate::session::PtySink;
 
 /// Input is cut to pieces well inside what a frame may carry.
@@ -75,6 +77,10 @@ struct State {
     may_exist: bool,
     killed: bool,
     detached: bool,
+    /// Cuts short the wait for the next attempt.
+    hurry: bool,
+    /// Nothing is left to do for the session.
+    over: bool,
 }
 
 impl State {
@@ -108,7 +114,7 @@ impl State {
 struct Shared {
     id: String,
     state: Mutex<State>,
-    detaching: Condvar,
+    changed: Condvar,
 }
 
 impl Shared {
@@ -121,12 +127,13 @@ impl Shared {
         state.killed && !state.may_exist
     }
 
-    /// Returns false once detached, else after the delay.
+    /// Returns false once detached, else after the delay or when hurried.
     fn wait(&self, delay: Duration) -> bool {
-        let (state, _) = self
-            .detaching
-            .wait_timeout_while(self.state(), delay, |state| !state.detached)
+        let (mut state, _) = self
+            .changed
+            .wait_timeout_while(self.state(), delay, |state| !state.detached && !state.hurry)
             .unwrap_or_else(PoisonError::into_inner);
+        state.hurry = false;
         !state.detached
     }
 }
@@ -152,10 +159,14 @@ impl RemoteSession {
                 size: (cols, rows),
                 ..State::default()
             }),
-            detaching: Condvar::new(),
+            changed: Condvar::new(),
         });
         let worker = Arc::clone(&shared);
-        thread::spawn(move || keep_attached(&worker, &dial, timing, &sink));
+        thread::spawn(move || {
+            keep_attached(&worker, &dial, timing, &sink);
+            worker.state().over = true;
+            worker.changed.notify_all();
+        });
         Self { shared }
     }
 
@@ -190,7 +201,20 @@ impl RemoteSession {
         let id = self.shared.id.clone();
         let mut state = self.shared.state();
         state.killed = true;
+        state.hurry = true;
         state.tell(Request::Kill { id });
+        self.shared.changed.notify_all();
+    }
+
+    /// Waits for the client to be done with the session, as it is once a kill
+    /// has been confirmed. Returns false if `limit` passes first.
+    pub fn wait_finished(&self, limit: Duration) -> bool {
+        let (state, _) = self
+            .shared
+            .changed
+            .wait_timeout_while(self.shared.state(), limit, |state| !state.over)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.over
     }
 
     /// Stops the command and leaves the session running, as when the app closes.
@@ -198,7 +222,64 @@ impl RemoteSession {
         let mut state = self.shared.state();
         state.detached = true;
         state.end_transport();
-        self.shared.detaching.notify_all();
+        self.shared.changed.notify_all();
+    }
+}
+
+/// The sessions the daemon reached by `command` holds. Gives up, and ends the
+/// command, after `patience`.
+pub fn list(mut command: Command, patience: Duration) -> Result<Vec<SessionInfo>, String> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let (Some(input), Some(output), Some(errors)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        return Err("the command has no pipes".to_string());
+    };
+    let errors = last_words(errors);
+    let (done, waiting) = channel::<()>();
+    let reaper = thread::spawn(move || {
+        // Either the answer is in or it took too long: the command ends.
+        let _ = waiting.recv_timeout(patience);
+        let _ = child.kill();
+        let _ = child.wait();
+    });
+    let found = ask_for_list(input, output);
+    drop(done);
+    // It only kills and waits, so it cannot have panicked.
+    let _ = reaper.join();
+    found.map_err(|reason| explain(&errors, reason))
+}
+
+fn ask_for_list(
+    mut input: ChildStdin,
+    mut output: ChildStdout,
+) -> Result<Vec<SessionInfo>, String> {
+    let requests = [Request::Hello { version: VERSION }, Request::List];
+    for (seq, request) in (1..).zip(requests) {
+        send(&mut input, &Message::Control(Call { seq, request }))
+            .map_err(|error| error.to_string())?;
+    }
+    loop {
+        let message = receive::<Notice>(&mut output)
+            .ok()
+            .flatten()
+            .ok_or("connection lost")?;
+        match message {
+            Message::Control(Notice::Reply {
+                result: Err(reason),
+                ..
+            }) => return Err(reason),
+            Message::Control(Notice::Reply {
+                result: Ok(Answer::Sessions(sessions)),
+                ..
+            }) => return Ok(sessions),
+            _ => {}
+        }
     }
 }
 

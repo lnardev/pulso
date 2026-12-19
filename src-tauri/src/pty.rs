@@ -134,6 +134,15 @@ impl PtyManager {
         Ok(())
     }
 
+    /// Lets go of a remote session without ending it.
+    pub fn detach(&self, id: &str) -> Result<(), String> {
+        if self.remotes().detach(id) {
+            Ok(())
+        } else {
+            Err("unknown session".into())
+        }
+    }
+
     /// For when the app closes.
     pub fn detach_remotes(&self) {
         self.remotes().detach_all();
@@ -275,6 +284,11 @@ pub fn pty_resize(
     rows: u16,
 ) -> Result<(), String> {
     manager.resize(&session_id, cols, rows)
+}
+
+#[tauri::command]
+pub fn pty_detach(manager: State<'_, PtyManager>, session_id: String) -> Result<(), String> {
+    manager.detach(&session_id)
 }
 
 #[tauri::command]
