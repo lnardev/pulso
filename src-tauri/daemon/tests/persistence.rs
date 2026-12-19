@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
@@ -205,10 +205,14 @@ fn a_directory_others_can_enter_is_refused() {
 #[test]
 fn a_socket_left_by_a_dead_daemon_is_replaced() {
     let home = Home::new();
-    let directory = home.0.join(".pulso");
-    fs::create_dir(&directory).expect("directory");
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).expect("chmod");
-    drop(UnixListener::bind(socket(&home)).expect("bind"));
+    // A real daemon, killed: a socket bound here could be inherited by a
+    // process another test starts meanwhile, and so go on answering.
+    let mut daemon = home.command("serve").spawn().expect("serve");
+    wait_until("the daemon to listen", || {
+        UnixStream::connect(socket(&home)).is_ok()
+    });
+    daemon.kill().expect("kill");
+    daemon.wait().expect("reaped");
     assert!(socket(&home).exists());
 
     let mut client = Client::connect(&home);
