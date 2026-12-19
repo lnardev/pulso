@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SYNTAX_THEMES } from "./appearance";
 import { parseDiff } from "./changes";
-import { colorDiff } from "./highlight";
+import { colorDiff, colorFile } from "./highlight";
 
 const diff = (...body: string[]) => parseDiff(["diff --git a/a.ts b/a.ts", ...body, ""].join("\n"));
 const SAMPLE = diff("@@ -1 +1 @@", "-const amount = 1;", "+const amount: number = 2;", " // done");
@@ -57,5 +57,24 @@ describe("colorDiff", () => {
   it.each(["a.rs", "a.py", "a.go", "a.php", "a.json", "a.md", "a.tsx", "a.css", "a.sh", "a.yml"])("knows %s", async (path) => {
     const { lines } = await colorDiff(diff("@@ -0,0 +1 @@", '+x = "a"'), path, "github", false);
     expect(lines.at(-1)).not.toBeNull();
+  });
+});
+
+describe("colorFile", () => {
+  it("colours every line of a file by its extension and keeps its text", async () => {
+    const { lines } = await colorFile("const a = 1;\r\n// done", "src/a.ts", "github", false);
+
+    expect(lines?.map(written)).toEqual(["const a = 1;", "// done"]);
+    expect(colorsOf(lines?.[0]).size).toBeGreaterThan(1);
+  });
+
+  it.each([
+    ["a file of an unknown kind", "notes.xyz", "a"],
+    ["a very long file", "long.ts", "x\n".repeat(2001)],
+  ])("leaves %s plain, on the theme's background", async (_case, path, text) => {
+    const coloring = await colorFile(text, path, "github", false);
+
+    expect(coloring.lines).toBeNull();
+    expect(coloring.background).toMatch(/^#[0-9a-f]{3,8}/i);
   });
 });

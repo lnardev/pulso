@@ -1,5 +1,5 @@
 //! Reads and changes a repository through the `git` command line, never through a shell.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -45,6 +45,11 @@ pub struct ChangedFile {
     pub unstaged: Option<LineStat>,
 }
 
+/// Taken as written, from the root: no globs and no options.
+pub(crate) fn spec(path: &str) -> String {
+    format!(":(top,literal){path}")
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct GitStatus {
     /// The branch name, or the short commit when the head is detached.
@@ -72,7 +77,9 @@ pub(crate) fn git_command(dir: &Path) -> Command {
     if cfg!(test) {
         command
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1");
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_SSH")
+            .env_remove("GIT_SSH_COMMAND");
     }
     command
 }
@@ -85,7 +92,7 @@ fn failure(stderr: &[u8]) -> String {
     String::from_utf8_lossy(stderr).trim().to_string()
 }
 
-fn text(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn text(dir: &Path, args: &[&str]) -> Result<String, String> {
     let output = git_command(dir).args(args).output().map_err(cannot_run)?;
     if !output.status.success() {
         return Err(failure(&output.stderr));
@@ -94,7 +101,7 @@ fn text(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// The repository's root, or `None` when `cwd` is not inside one.
-fn repository(cwd: &Path) -> Result<Option<PathBuf>, String> {
+pub(crate) fn repository(cwd: &Path) -> Result<Option<PathBuf>, String> {
     match text(cwd, &["rev-parse", "--show-toplevel"]) {
         Ok(root) => Ok(Some(PathBuf::from(root.trim_end_matches('\n')))),
         Err(error) if error.contains("not a git repository") => Ok(None),
@@ -197,6 +204,17 @@ fn unstaged_only(path: &str, kind: ChangeKind) -> ChangedFile {
     }
 }
 
+/// A file taken out of git and kept on disk is listed as removed and again as
+/// untracked: the removal says it all.
+fn drop_listed_twice(files: &mut Vec<ChangedFile>) {
+    let removed: HashSet<String> = files
+        .iter()
+        .filter(|file| file.kind == ChangeKind::Deleted && file.unstaged.is_none())
+        .map(|file| file.path.clone())
+        .collect();
+    files.retain(|file| file.kind != ChangeKind::Untracked || !removed.contains(&file.path));
+}
+
 fn parse_status(listing: &str) -> GitStatus {
     let mut status = GitStatus::default();
     let mut commit = String::new();
@@ -224,6 +242,7 @@ fn parse_status(listing: &str) -> GitStatus {
         };
         status.files.extend(file);
     }
+    drop_listed_twice(&mut status.files);
     if status.branch == "(detached)" {
         status.branch = commit;
     }
@@ -310,8 +329,6 @@ fn capped_diff(root: &Path, args: &[&str]) -> Result<String, String> {
 /// The unified diff of one file, on its staged or its working tree side.
 pub fn diff(cwd: &Path, path: &str, staged: bool) -> Result<String, String> {
     let root = repository(cwd)?.ok_or("not a git repository")?;
-    // Taken as written, from the root: no globs and no options.
-    let spec = |path: &str| format!(":(top,literal){path}");
     let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M"];
     let file = spec(path);
     let untracked = !staged
@@ -353,7 +370,7 @@ pub struct BranchList {
     pub remote: Vec<String>,
 }
 
-fn has_ref(root: &Path, name: &str) -> Result<bool, String> {
+pub(crate) fn has_ref(root: &Path, name: &str) -> Result<bool, String> {
     let status = git_command(root)
         .args(["show-ref", "--verify", "--quiet", name])
         .status()
@@ -466,11 +483,11 @@ pub fn git_diff(cwd: String, file_path: String, staged: bool) -> Result<String, 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
 
-    fn run(dir: &Path, args: &[&str]) {
+    pub(crate) fn run(dir: &Path, args: &[&str]) {
         let output = git_command(dir).args(args).output().expect("git");
         assert!(
             output.status.success(),
@@ -479,7 +496,7 @@ mod tests {
         );
     }
 
-    fn empty_dir(name: &str) -> PathBuf {
+    pub(crate) fn empty_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pulso-git-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("temp dir");
@@ -487,7 +504,7 @@ mod tests {
         dir.canonicalize().expect("canonical")
     }
 
-    fn init(name: &str) -> PathBuf {
+    pub(crate) fn init(name: &str) -> PathBuf {
         let dir = empty_dir(name);
         run(&dir, &["init", "-q", "-b", "main"]);
         run(&dir, &["config", "user.name", "Test"]);
@@ -495,18 +512,18 @@ mod tests {
         dir
     }
 
-    fn write(dir: &Path, file: &str, content: &str) {
+    pub(crate) fn write(dir: &Path, file: &str, content: &str) {
         let path = dir.join(file);
         fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
         fs::write(path, content).expect("write");
     }
 
-    fn commit_all(dir: &Path) {
+    pub(crate) fn commit_all(dir: &Path) {
         run(dir, &["add", "-A"]);
         run(dir, &["commit", "-q", "-m", "commit"]);
     }
 
-    fn read_status(dir: &Path) -> GitStatus {
+    pub(crate) fn read_status(dir: &Path) -> GitStatus {
         status(dir).expect("status").expect("a repository")
     }
 
@@ -711,7 +728,7 @@ mod tests {
     }
 
     /// A repository on `main` with one commit, holding `a` with "base".
-    fn committed(name: &str) -> PathBuf {
+    pub(crate) fn committed(name: &str) -> PathBuf {
         let dir = init(name);
         write(&dir, "a", "base\n");
         commit_all(&dir);

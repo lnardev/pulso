@@ -2,7 +2,7 @@ import { Search } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { fileIcon } from "../../lib/fileIcons";
 import { fsSearchFiles } from "../../lib/tauri";
-import { useOpenInIde } from "../../lib/useOpenInIde";
+import { useOpenFile } from "../../lib/useOpenFile";
 
 /** Waits for a pause in typing before walking the folder. */
 const TYPING_PAUSE_MS = 100;
@@ -39,7 +39,7 @@ export function FileSearch({ root, toolbar, children }: { root: string; toolbar?
 function Matches({ root, query }: { root: string; query: string }) {
   const [paths, setPaths] = useState<string[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const { error, open } = useOpenInIde();
+  const { error, open } = useOpenFile();
 
   useEffect(() => {
     let current = true;
@@ -72,7 +72,7 @@ function Matches({ root, query }: { root: string; query: string }) {
       {!failure && paths?.length === 0 && <p className="px-1 text-xs text-muted">No matches</p>}
       <ul>
         {paths?.map((path) => (
-          <Match key={path} path={path} onOpen={() => void open(`${root}/${path}`)} />
+          <Match key={path} path={path} onOpen={() => open(`${root}/${path}`)} />
         ))}
       </ul>
     </div>

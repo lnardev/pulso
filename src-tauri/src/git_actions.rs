@@ -1,0 +1,1219 @@
+//! Commits, pushes, pulls and merges: what changes a repository or reaches its
+//! remote. Git is never forced and the user's hooks always run.
+use std::collections::{BTreeSet, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use tauri::State;
+
+use crate::git::{git_command, has_ref, repository, spec, status, text, ChangeKind, ChangedFile};
+use crate::process::Running;
+use crate::pty::PtyManager;
+
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
+/// Long enough for slow hooks, and still not for ever.
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(600);
+const NO_ORIGIN: &str = "this repository has no remote named 'origin'";
+const SHELL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Sets the answer apart from what the shell's own files print.
+const PATH_MARKER: &str = "PULSO_PATH=";
+/// Numbers the temporary indexes, so two commits never share one.
+static INDEXES: AtomicU32 = AtomicU32::new(0);
+/// How many paths go on one command line.
+const PATHS_AT_ONCE: usize = 500;
+
+fn has_conflict_markers(path: &Path) -> bool {
+    fs::read(path).is_ok_and(|bytes| {
+        bytes
+            .split(|byte| *byte == b'\n')
+            .any(|line| line.starts_with(b"<<<<<<< "))
+    })
+}
+
+/// The files with those paths, as the status reports them.
+fn chosen<'a>(files: &'a [ChangedFile], paths: &[String]) -> Result<Vec<&'a ChangedFile>, String> {
+    let wanted: HashSet<&str> = paths.iter().map(String::as_str).collect();
+    let found: Vec<&ChangedFile> = files.iter().filter(|file| wanted.contains(file.path.as_str())).collect();
+    let unknown = paths.iter().find(|path| !found.iter().any(|file| file.path == **path));
+    match unknown {
+        Some(path) => Err(format!("'{path}' has no changes")),
+        None => Ok(found),
+    }
+}
+
+/// The path as the index names it: a repository inside is listed with a slash.
+fn indexed_name(path: &str) -> &str {
+    path.trim_end_matches('/')
+}
+
+/// The name in each `mode hash stage<TAB>path` record of the index.
+fn record_path(record: &str) -> &str {
+    record.split_once('\t').map_or("", |(_, path)| path)
+}
+
+/// A file that goes away with the value.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // It may never have been written.
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The PATH of the user's login shell. Hooks call programs that an app opened
+/// from the desktop would not find.
+fn login_path(shell: &str, running: &Running) -> Option<String> {
+    let mut command = Command::new(shell);
+    command
+        .args(["-l", "-c", r#"printf '\nPULSO_PATH=%s\n' "$PATH""#])
+        .stdin(Stdio::null());
+    let said = running.run(command, None, SHELL_TIMEOUT).ok()?;
+    said.lines()
+        .find_map(|line| line.strip_prefix(PATH_MARKER))
+        .map(str::to_string)
+}
+
+/// A repository being changed, and how its commands run.
+pub struct Repo {
+    root: PathBuf,
+    running: Running,
+    search_path: Option<String>,
+    network_timeout: Duration,
+}
+
+impl Repo {
+    pub fn open(cwd: &Path, running: Running) -> Result<Self, String> {
+        let root = repository(cwd)?.ok_or("not a git repository")?;
+        Ok(Self {
+            root,
+            running,
+            search_path: None,
+            network_timeout: NETWORK_TIMEOUT,
+        })
+    }
+
+    /// Nothing it starts, hooks included, has anybody to ask.
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = git_command(&self.root);
+        command
+            .args(args)
+            .env("GIT_EDITOR", "true")
+            .env("GIT_MERGE_AUTOEDIT", "no")
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env("SSH_ASKPASS", "false");
+        // Reading output needs the C locale; hooks need the user's own.
+        match std::env::var_os("LC_ALL") {
+            Some(locale) => command.env("LC_ALL", locale),
+            None => command.env_remove("LC_ALL"),
+        };
+        if let Some(path) = &self.search_path {
+            command.env("PATH", path);
+        }
+        command
+    }
+
+    fn local(&self, args: &[&str], input: Option<String>) -> Result<String, String> {
+        let input = input.map(String::into_bytes);
+        self.running.run(self.command(args), input, LOCAL_TIMEOUT)
+    }
+
+    /// Like `local`, on another index than the repository's.
+    fn indexed(&self, index: &Path, args: &[&str], input: Option<String>) -> Result<String, String> {
+        let mut command = self.command(args);
+        command.env("GIT_INDEX_FILE", index);
+        self.running.run(command, input.map(String::into_bytes), LOCAL_TIMEOUT)
+    }
+
+    fn remote(&self, args: &[&str]) -> Result<String, String> {
+        self.running.run(self.command(args), None, self.network_timeout)
+    }
+
+    /// Whether the current branch is set to follow another, even a deleted one.
+    fn has_upstream(&self) -> bool {
+        let Ok(head) = text(&self.root, &["symbolic-ref", "--quiet", "HEAD"]) else {
+            return false;
+        };
+        text(&self.root, &["for-each-ref", "--format=%(upstream)", head.trim_end()])
+            .is_ok_and(|upstream| !upstream.trim().is_empty())
+    }
+
+    fn require_origin(&self) -> Result<(), String> {
+        text(&self.root, &["remote", "get-url", "origin"])
+            .map(drop)
+            .map_err(|_| NO_ORIGIN.to_string())
+    }
+
+    fn resolves(&self, name: &str) -> bool {
+        text(&self.root, &["rev-parse", "--quiet", "--verify", name]).is_ok()
+    }
+
+    /// Whether the file is still there to be staged; a folder is not the file
+    /// that had its name, unless it is a repository of its own.
+    fn is_on_disk(&self, path: &str) -> bool {
+        let found = self.root.join(path);
+        found.symlink_metadata().is_ok_and(|meta| !meta.is_dir() || found.join(".git").exists())
+    }
+
+    /// Changes the entries of `paths`, taken exactly as written.
+    fn update_index(&self, index: Option<&Path>, how: &str, paths: &[&str]) -> Result<(), String> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        // Through stdin, so that any number of files fits.
+        let args = ["update-index", how, "-z", "--stdin"];
+        let input = Some(paths.iter().map(|path| format!("{path}\0")).collect());
+        match index {
+            Some(index) => self.indexed(index, &args, input),
+            None => self.local(&args, input),
+        }
+        .map(drop)
+    }
+
+    /// Stages the working tree side of the files, by exact path: nothing else
+    /// comes along, and ignore rules do not hide a tracked file. What is fully
+    /// staged is left alone, so `git rm --cached` is not undone.
+    fn stage(&self, files: &[&ChangedFile]) -> Result<(), String> {
+        let (present, gone): (Vec<&str>, Vec<&str>) = files
+            .iter()
+            .filter(|file| file.unstaged.is_some())
+            .map(|file| indexed_name(&file.path))
+            .partition(|path| self.is_on_disk(path));
+        // Removals first: a file may have become a folder, or the other way round.
+        self.update_index(None, "--force-remove", &gone)?;
+        self.update_index(None, "--add", &present)
+    }
+
+    /// Whether git itself merged the file line by line, so that editing its text
+    /// is a way to resolve it: both sides have it, as text.
+    fn merges_by_lines(&self, path: &str) -> bool {
+        let stages = text(&self.root, &["ls-files", "-u", "-z", "--", &spec(path)]).unwrap_or_default();
+        let has = |stage: &str| {
+            stages.split_terminator('\0').any(|record| {
+                record.starts_with("100") && record.split_once('\t').is_some_and(|(entry, _)| entry.ends_with(stage))
+            })
+        };
+        let attribute = text(&self.root, &["check-attr", "-z", "merge", "--", path]).unwrap_or_default();
+        let kept_whole = matches!(attribute.split('\0').nth(2), Some("unset" | "binary"));
+        let file = self.root.join(path);
+        let is_text = file.symlink_metadata().is_ok_and(|meta| meta.is_file())
+            && fs::read(&file).is_ok_and(|bytes| !bytes.contains(&0));
+        has(" 2") && has(" 3") && !kept_whole && is_text
+    }
+
+    /// A file in conflict is only taken once its markers are gone, and only if it
+    /// had markers to remove: anything else would silently keep one side.
+    fn require_resolved(&self, files: &[&ChangedFile]) -> Result<(), String> {
+        for file in files.iter().filter(|file| file.kind == ChangeKind::Conflicted) {
+            if !self.merges_by_lines(&file.path) {
+                return Err(format!("'{}' is in conflict: resolve it and git add it first", file.path));
+            }
+            if has_conflict_markers(&self.root.join(&file.path)) {
+                return Err(format!("'{}' still has conflict markers", file.path));
+            }
+        }
+        Ok(())
+    }
+
+    /// Commits from an index of its own, holding `HEAD` plus the chosen entries,
+    /// so that what else is staged stays out of the commit and in the index.
+    fn commit_apart(&self, chosen: &[&ChangedFile], message: &str) -> Result<String, String> {
+        let name = format!("pulso-index-{}-{}", std::process::id(), INDEXES.fetch_add(1, Ordering::Relaxed));
+        let path = text(&self.root, &["rev-parse", "--git-path", &name])?;
+        let index = Scratch(self.root.join(path.trim_end()));
+        let base = if self.resolves("HEAD") { "HEAD" } else { "--empty" };
+        self.indexed(&index.0, &["read-tree", base], None)?;
+        self.copy_entries(&index.0, chosen)?;
+        self.indexed(&index.0, &["commit", "-F", "-"], Some(message.to_string()))
+    }
+
+    /// Makes `index` hold, for each chosen file, what the real index holds.
+    fn copy_entries(&self, index: &Path, chosen: &[&ChangedFile]) -> Result<(), String> {
+        let listing = text(&self.root, &["ls-files", "-s", "-z"])?;
+        let held: HashSet<&str> = listing.split_terminator('\0').map(record_path).collect();
+        let wanted: HashSet<&str> = chosen.iter().map(|file| indexed_name(&file.path)).collect();
+        // The old name of a rename goes too, unless git still has a file there.
+        let gone: Vec<&str> = chosen
+            .iter()
+            .flat_map(|file| std::iter::once(&file.path).chain(&file.old_path))
+            .map(|path| indexed_name(path))
+            .filter(|path| !held.contains(path))
+            .collect();
+        self.update_index(Some(index), "--force-remove", &gone)?;
+        let entries: String = listing
+            .split_terminator('\0')
+            .filter(|record| wanted.contains(record_path(record)))
+            .map(|record| format!("{record}\0"))
+            .collect();
+        self.indexed(index, &["update-index", "-z", "--index-info"], Some(entries)).map(drop)
+    }
+
+    /// Commits the chosen files and only them, whatever else is staged.
+    pub fn commit(&self, paths: &[String], message: &str) -> Result<String, String> {
+        if paths.is_empty() || message.trim().is_empty() {
+            return Err("choose files and write a message".to_string());
+        }
+        let files = status(&self.root)?.ok_or("not a git repository")?.files;
+        let chosen = chosen(&files, paths)?;
+        self.require_resolved(&chosen)?;
+        let taken: HashSet<&str> = chosen.iter().map(|file| file.path.as_str()).collect();
+        let apart = files.iter().any(|file| file.staged.is_some() && !taken.contains(file.path.as_str()));
+        // Git cannot conclude these with part of what they staged.
+        if apart && ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].iter().any(|head| self.resolves(head)) {
+            return Err("a merge, cherry-pick or revert is under way: tick every staged file to commit it".to_string());
+        }
+        self.stage(&chosen)?;
+        if apart {
+            return self.commit_apart(&chosen, message);
+        }
+        self.local(&["commit", "-F", "-"], Some(message.to_string()))
+    }
+
+    /// Pushes to the upstream, or publishes the branch on `origin` the first time.
+    pub fn push(&self) -> Result<String, String> {
+        if self.has_upstream() {
+            return self.remote(&["push"]);
+        }
+        self.require_origin()?;
+        self.remote(&["push", "-u", "origin", "HEAD"])
+    }
+
+    /// The paths that bringing `source` in would write. A merge writes what their
+    /// side changed; a rebase checks theirs out and then replays our commits.
+    fn written_by(&self, source: &str, rebasing: bool) -> Result<String, String> {
+        const NAMES: [&str; 3] = ["--name-only", "--no-renames", "-z"];
+        let (mine, both) = (format!("{source}..HEAD"), format!("HEAD...{source}"));
+        let diff = |filter: &str, range: &[&str]| {
+            text(&self.root, &[&["diff"], &NAMES[..], &[filter], range].concat())
+        };
+        if !rebasing {
+            return diff("--diff-filter=AMT", &[&both]);
+        }
+        let replayed = [&["log", "--format=", "--diff-filter=d"], &NAMES[..], &[&mine]].concat();
+        Ok(diff("--diff-filter=d", &["HEAD", source])? + &text(&self.root, &replayed)?)
+    }
+
+    /// Git spares an ignored file only when it can fast-forward: any other merge
+    /// writes over it, and no commit holds it to get it back from.
+    fn spare_local_files(&self, source: &str, rebasing: bool) -> Result<(), String> {
+        // Nothing comes in, so nothing is written.
+        if text(&self.root, &["merge-base", "--is-ancestor", source, "HEAD"]).is_ok() {
+            return Ok(());
+        }
+        let written = self.written_by(source, rebasing)?;
+        let mut candidates = BTreeSet::new();
+        for path in written.split('\0').map(|path| path.trim_start_matches('\n')).filter(|path| !path.is_empty()) {
+            candidates.insert(path);
+            // A file standing where a folder has to be would be replaced too.
+            let folders = path.match_indices('/').map(|(end, _)| &path[..end]);
+            candidates.extend(folders.filter(|folder| {
+                self.root.join(folder).symlink_metadata().is_ok_and(|meta| !meta.is_dir())
+            }));
+        }
+        match self.first_untracked(&candidates)? {
+            Some(path) => Err(format!("'{path}' is not in git and would be written over; move it first")),
+            None => Ok(()),
+        }
+    }
+
+    /// The first file at those paths that git does not hold, ignored ones included.
+    fn first_untracked(&self, paths: &BTreeSet<&str>) -> Result<Option<String>, String> {
+        let ignores_case = text(&self.root, &["config", "--bool", "core.ignorecase"])
+            .is_ok_and(|value| value.trim() == "true");
+        let magic = if ignores_case { "top,literal,icase" } else { "top,literal" };
+        let specs: Vec<String> = paths.iter().map(|path| format!(":({magic}){path}")).collect();
+        for some in specs.chunks(PATHS_AT_ONCE) {
+            let mut args = vec!["ls-files", "--others", "-z", "--"];
+            args.extend(some.iter().map(String::as_str));
+            if let Some(path) = text(&self.root, &args)?.split_terminator('\0').next() {
+                return Ok(Some(path.to_string()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether a plain `git pull` rebases the current branch.
+    fn pull_rebases(&self) -> bool {
+        let branch = text(&self.root, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
+        let value = |key: &str| text(&self.root, &["config", "--get", key]).ok();
+        let set = branch
+            .ok()
+            .and_then(|branch| value(&format!("branch.{}.rebase", branch.trim_end())))
+            .or_else(|| value("pull.rebase"));
+        set.is_some_and(|set| !matches!(set.trim(), "" | "false" | "no" | "off" | "0"))
+    }
+
+    /// Fetches first, to see what the pull would bring.
+    fn pull_with(&self, args: &[&str], rebasing: bool) -> Result<String, String> {
+        self.remote(&["fetch"])?;
+        self.spare_local_files("@{u}", rebasing)?;
+        self.remote(args)
+    }
+
+    pub fn pull(&self) -> Result<String, String> {
+        if !self.has_upstream() {
+            self.require_origin()?;
+            // Git says what is missing to pull.
+            return self.remote(&["pull"]);
+        }
+        self.pull_with(&["pull"], self.pull_rebases())
+    }
+
+    /// Puts the local commits on top of the upstream, keeping their merges, and
+    /// pushes. A branch without one has nothing to pull yet.
+    pub fn pull_and_push(&self) -> Result<String, String> {
+        let pulled = if self.has_upstream() {
+            self.pull_with(&["pull", "--rebase=merges"], true)?
+        } else {
+            String::new()
+        };
+        let pushed = self.push()?;
+        Ok(format!("{pulled}\n{pushed}").trim().to_string())
+    }
+
+    fn merge(&self, source: &str) -> Result<String, String> {
+        self.spare_local_files(source, false)?;
+        self.local(&["merge", "--no-edit", source], None)
+    }
+
+    /// The branch `origin` calls its default, else `main` or `master`.
+    fn base_branch(&self) -> Result<String, String> {
+        const PREFIX: &str = "refs/remotes/origin/";
+        let head = text(&self.root, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
+        let named = head.ok().and_then(|head| head.trim_end().strip_prefix(PREFIX).map(str::to_string));
+        named
+            .or_else(|| {
+                ["main", "master"]
+                    .into_iter()
+                    .find(|name| has_ref(&self.root, &format!("{PREFIX}{name}")).unwrap_or(false))
+                    .map(str::to_string)
+            })
+            .ok_or_else(|| "cannot tell which branch of 'origin' is the main one".to_string())
+    }
+
+    /// Merges what the main branch of `origin` has now into the current one.
+    pub fn update_from_main(&self) -> Result<String, String> {
+        self.require_origin()?;
+        let base = self.base_branch()?;
+        // A full name, which git can read neither as an option nor as a forced update.
+        self.remote(&["fetch", "origin", &format!("refs/heads/{base}")])?;
+        self.merge(&format!("refs/remotes/origin/{base}"))
+    }
+
+    /// Merges a local or remote branch into the current one.
+    pub fn merge_locally(&self, branch: &str) -> Result<String, String> {
+        let source = ["refs/heads/", "refs/remotes/"]
+            .into_iter()
+            .map(|prefix| format!("{prefix}{branch}"))
+            .find(|name| has_ref(&self.root, name).unwrap_or(false))
+            .ok_or_else(|| format!("there is no branch '{branch}'"))?;
+        self.merge(&source)
+    }
+}
+
+/// Actions wait for hooks and for the network, so they run on their own threads.
+async fn act(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+    action: impl FnOnce(&Repo) -> Result<String, String> + Send + 'static,
+) -> Result<String, String> {
+    let (running, shell) = (running.inner().clone(), manager.default_shell().to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        let search_path = login_path(&shell, &running);
+        let mut repo = Repo::open(Path::new(&cwd), running)?;
+        repo.search_path = search_path;
+        action(&repo)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn git_commit(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+    paths: Vec<String>,
+    message: String,
+) -> Result<String, String> {
+    act(running, manager, cwd, move |repo| repo.commit(&paths, &message)).await
+}
+
+#[tauri::command]
+pub async fn git_push(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+) -> Result<String, String> {
+    act(running, manager, cwd, Repo::push).await
+}
+
+#[tauri::command]
+pub async fn git_pull(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+) -> Result<String, String> {
+    act(running, manager, cwd, Repo::pull).await
+}
+
+#[tauri::command]
+pub async fn git_pull_and_push(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+) -> Result<String, String> {
+    act(running, manager, cwd, Repo::pull_and_push).await
+}
+
+#[tauri::command]
+pub async fn git_update_from_main(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+) -> Result<String, String> {
+    act(running, manager, cwd, Repo::update_from_main).await
+}
+
+#[tauri::command]
+pub async fn git_merge_locally(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+    source_branch: String,
+) -> Result<String, String> {
+    act(running, manager, cwd, move |repo| repo.merge_locally(&source_branch)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::tests::{commit_all, committed, empty_dir, init, read_status, run, write};
+    use std::ffi::OsStr;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
+
+    fn repo(dir: &Path) -> Repo {
+        Repo::open(dir, Running::default()).expect("a repository")
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        text(dir, args).expect("git").trim_end().to_string()
+    }
+
+    fn paths(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    /// What the last commit changed, one `letter<TAB>path` per line.
+    fn last_changes(dir: &Path) -> String {
+        git(dir, &["show", "--name-status", "--no-renames", "--format=", "HEAD"])
+    }
+
+    fn pending(dir: &Path) -> Vec<String> {
+        read_status(dir).files.into_iter().map(|file| file.path).collect()
+    }
+
+    /// A bare remote and a clone-like repository that pushed `main` to it.
+    fn published(name: &str) -> (PathBuf, PathBuf) {
+        let remote = empty_dir(&format!("{name}-remote"));
+        run(&remote, &["init", "-q", "--bare", "-b", "main"]);
+        let dir = committed(name);
+        run(&dir, &["remote", "add", "origin", remote.to_str().expect("utf-8")]);
+        run(&dir, &["push", "-q", "-u", "origin", "main"]);
+        (remote, dir)
+    }
+
+    /// Someone else pushes a commit adding `file`.
+    fn pushed_by_another(remote: &Path, name: &str, file: &str) {
+        let dir = empty_dir(name);
+        run(&dir, &["clone", "-q", remote.to_str().expect("utf-8"), "."]);
+        run(&dir, &["config", "user.name", "Other"]);
+        run(&dir, &["config", "user.email", "other@example.com"]);
+        write(&dir, file, "theirs\n");
+        commit_all(&dir);
+        run(&dir, &["push", "-q"]);
+    }
+
+    fn hook(dir: &Path, name: &str, script: &str) {
+        let path = dir.join(".git/hooks").join(name);
+        write(dir, &format!(".git/hooks/{name}"), script);
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+
+    #[test]
+    fn only_the_chosen_files_are_committed() {
+        let dir = committed("act-chosen");
+        write(&dir, "a", "edited\n");
+        write(&dir, "staged-before", "kept in the index\n");
+        run(&dir, &["add", "staged-before"]);
+        write(&dir, "-new*", "new\n");
+
+        repo(&dir).commit(&paths(&["a", "-new*"]), "two files").expect("commit");
+
+        assert_eq!(last_changes(&dir), "A\t-new*\nM\ta");
+        assert_eq!(pending(&dir), ["staged-before"]);
+    }
+
+    #[test]
+    fn a_path_named_twice_brings_no_other_file_along() {
+        let dir = committed("act-twice");
+        write(&dir, "a", "edited\n");
+        write(&dir, "staged-before", "kept in the index\n");
+        run(&dir, &["add", "staged-before"]);
+
+        repo(&dir).commit(&paths(&["a", "a"]), "one file").expect("commit");
+
+        assert_eq!(last_changes(&dir), "M\ta");
+        assert_eq!(pending(&dir), ["staged-before"]);
+    }
+
+    #[test]
+    fn renames_and_removals_are_committed_whole() {
+        let dir = init("act-moved");
+        for file in ["old name", "gone", "removed", "other"] {
+            write(&dir, file, &format!("{file}\n"));
+        }
+        commit_all(&dir);
+        run(&dir, &["mv", "old name", "new name"]);
+        run(&dir, &["rm", "-q", "gone"]);
+        std::fs::remove_file(dir.join("removed")).expect("remove");
+        write(&dir, "other", "left alone\n");
+
+        repo(&dir).commit(&paths(&["new name", "gone", "removed"]), "move").expect("commit");
+
+        assert_eq!(last_changes(&dir), "D\tgone\nA\tnew name\nD\told name\nD\tremoved");
+        assert_eq!(pending(&dir), ["other"]);
+    }
+
+    #[test]
+    fn the_first_commit_keeps_the_message_as_written() {
+        let dir = init("act-first");
+        write(&dir, "folder/a", "a\n");
+        let message = "Subject\n\n# not a comment\n$(touch nothing) \"quoted\"";
+
+        repo(&dir).commit(&paths(&["folder/a"]), message).expect("commit");
+
+        assert_eq!(git(&dir, &["log", "-1", "--format=%B"]), message);
+    }
+
+    #[test]
+    fn nothing_is_committed_without_files_a_message_or_a_change() {
+        let dir = committed("act-empty");
+        write(&dir, "a", "edited\n");
+        let repo = repo(&dir);
+
+        assert!(repo.commit(&[], "message").is_err());
+        assert!(repo.commit(&paths(&["a"]), "  \n ").is_err());
+        let error = repo.commit(&paths(&["a", "missing"]), "message").expect_err("unknown");
+
+        assert_eq!(error, "'missing' has no changes");
+        assert_eq!(git(&dir, &["rev-list", "--count", "HEAD"]), "1");
+    }
+
+    #[test]
+    fn a_hook_that_rejects_leaves_no_commit() {
+        let dir = committed("act-hook");
+        hook(&dir, "pre-commit", "#!/bin/sh\necho 'lint failed'\nexit 1\n");
+        write(&dir, "a", "edited\n");
+
+        let error = repo(&dir).commit(&paths(&["a"]), "message").expect_err("rejected");
+
+        assert!(error.contains("lint failed"), "{error}");
+        assert_eq!(git(&dir, &["rev-list", "--count", "HEAD"]), "1");
+    }
+
+    #[test]
+    fn a_conflict_is_committed_only_once_its_markers_are_gone() {
+        let dir = committed("act-conflict");
+        run(&dir, &["switch", "-q", "-c", "other"]);
+        write(&dir, "a", "theirs\n");
+        commit_all(&dir);
+        run(&dir, &["switch", "-q", "main"]);
+        write(&dir, "a", "ours\n");
+        commit_all(&dir);
+        assert!(text(&dir, &["merge", "other"]).is_err());
+
+        let error = repo(&dir).commit(&paths(&["a"]), "merge").expect_err("unresolved");
+        assert_eq!(error, "'a' still has conflict markers");
+
+        write(&dir, "a", "both\n");
+        repo(&dir).commit(&paths(&["a"]), "merge").expect("commit");
+        assert_eq!(git(&dir, &["rev-list", "--merges", "--count", "HEAD"]), "1");
+    }
+
+    #[test]
+    fn the_first_push_publishes_the_branch() {
+        let (remote, dir) = published("act-publish");
+        run(&dir, &["switch", "-q", "-c", "topic"]);
+        write(&dir, "b", "b\n");
+        commit_all(&dir);
+
+        repo(&dir).push().expect("publish");
+        assert_eq!(read_status(&dir).upstream.as_deref(), Some("origin/topic"));
+
+        write(&dir, "c", "c\n");
+        commit_all(&dir);
+        repo(&dir).push().expect("push");
+        assert_eq!(git(&remote, &["rev-parse", "topic"]), git(&dir, &["rev-parse", "HEAD"]));
+    }
+
+    #[test]
+    fn a_push_the_remote_refuses_changes_nothing_there() {
+        let (remote, dir) = published("act-rejected");
+        pushed_by_another(&remote, "act-rejected-other", "theirs");
+        write(&dir, "mine", "mine\n");
+        commit_all(&dir);
+        let theirs = git(&remote, &["rev-parse", "main"]);
+
+        let error = repo(&dir).push().expect_err("behind");
+
+        assert!(error.contains("rejected"), "{error}");
+        assert_eq!(git(&remote, &["rev-parse", "main"]), theirs);
+    }
+
+    #[test]
+    fn a_repository_without_origin_says_so() {
+        let dir = committed("act-no-origin");
+
+        for outcome in [repo(&dir).push(), repo(&dir).pull(), repo(&dir).pull_and_push()] {
+            assert_eq!(outcome, Err("this repository has no remote named 'origin'".to_string()));
+        }
+    }
+
+    #[test]
+    fn a_detached_head_is_not_pushed() {
+        let (_, dir) = published("act-detached");
+        run(&dir, &["switch", "-q", "--detach"]);
+
+        let error = repo(&dir).push().expect_err("detached");
+
+        assert!(error.contains("HEAD"), "{error}");
+    }
+
+    #[test]
+    fn a_pull_brings_the_remote_commits() {
+        let (remote, dir) = published("act-pull");
+        pushed_by_another(&remote, "act-pull-other", "theirs");
+
+        repo(&dir).pull().expect("pull");
+
+        assert!(dir.join("theirs").is_file());
+    }
+
+    #[test]
+    fn pull_and_push_puts_local_commits_on_top() {
+        let (remote, dir) = published("act-both");
+        pushed_by_another(&remote, "act-both-other", "theirs");
+        write(&dir, "mine", "mine\n");
+        commit_all(&dir);
+
+        repo(&dir).pull_and_push().expect("pull and push");
+
+        assert_eq!(git(&remote, &["rev-parse", "main"]), git(&dir, &["rev-parse", "HEAD"]));
+        assert_eq!(git(&dir, &["rev-list", "--merges", "--count", "HEAD"]), "0");
+    }
+
+    #[test]
+    fn a_remote_that_does_not_answer_is_cut_off() {
+        let dir = committed("act-silent");
+        run(&dir, &["remote", "add", "origin", "git@nowhere.invalid:o/r.git"]);
+        run(&dir, &["config", "core.sshCommand", "sleep 30; true"]);
+        let mut repo = repo(&dir);
+        repo.network_timeout = Duration::from_millis(500);
+        let started = Instant::now();
+
+        let error = repo.push().expect_err("cut off");
+
+        assert!(error.starts_with("timed out"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn git_and_ssh_have_nobody_to_ask() {
+        let command = repo(&committed("act-prompts")).command(&["push"]);
+        let set: Vec<(&OsStr, Option<&OsStr>)> = command.get_envs().collect();
+
+        for (name, value) in [
+            ("GIT_TERMINAL_PROMPT", "0"),
+            ("GIT_EDITOR", "true"),
+            ("GIT_MERGE_AUTOEDIT", "no"),
+            ("SSH_ASKPASS_REQUIRE", "force"),
+            ("SSH_ASKPASS", "false"),
+        ] {
+            assert!(set.contains(&(OsStr::new(name), Some(OsStr::new(value)))), "{name}");
+        }
+    }
+
+    #[test]
+    fn hooks_keep_the_locale_of_the_user() {
+        let dir = committed("act-locale");
+        hook(&dir, "pre-commit", "#!/bin/sh\necho \"locale=${LC_ALL:-unset}\"\n");
+        write(&dir, "a", "edited\n");
+
+        let said = repo(&dir).commit(&paths(&["a"]), "message").expect("commit");
+
+        let locale = std::env::var("LC_ALL").unwrap_or_else(|_| "unset".to_string());
+        assert!(said.contains(&format!("locale={locale}")), "{said}");
+    }
+
+    #[test]
+    fn update_from_main_merges_what_the_remote_has() {
+        let (remote, dir) = published("act-update");
+        run(&dir, &["switch", "-q", "-c", "topic"]);
+        write(&dir, "mine", "mine\n");
+        commit_all(&dir);
+        pushed_by_another(&remote, "act-update-other", "theirs");
+
+        repo(&dir).update_from_main().expect("update");
+
+        assert!(dir.join("theirs").is_file());
+        assert_eq!(git(&dir, &["rev-list", "--merges", "--count", "HEAD"]), "1");
+    }
+
+    #[test]
+    fn the_main_branch_is_the_one_origin_names_or_else_main_or_master() {
+        let (_, dir) = published("act-base");
+        let remote_head = "refs/remotes/origin/HEAD";
+        run(&dir, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+        run(&dir, &["symbolic-ref", remote_head, "refs/remotes/origin/trunk"]);
+        assert_eq!(repo(&dir).base_branch(), Ok("trunk".to_string()));
+
+        run(&dir, &["symbolic-ref", "--delete", remote_head]);
+        assert_eq!(repo(&dir).base_branch(), Ok("main".to_string()));
+
+        run(&dir, &["update-ref", "-d", "refs/remotes/origin/main"]);
+        run(&dir, &["update-ref", "refs/remotes/origin/master", "HEAD"]);
+        assert_eq!(repo(&dir).base_branch(), Ok("master".to_string()));
+
+        run(&dir, &["update-ref", "-d", "refs/remotes/origin/master"]);
+        assert!(repo(&dir).base_branch().is_err());
+    }
+
+    /// `main` with one commit and `other` with one more, adding `file`.
+    fn diverging(name: &str, file: &str) -> PathBuf {
+        let dir = committed(name);
+        run(&dir, &["switch", "-q", "-c", "other"]);
+        write(&dir, file, "theirs\n");
+        commit_all(&dir);
+        run(&dir, &["switch", "-q", "main"]);
+        dir
+    }
+
+    #[test]
+    fn only_an_existing_branch_is_merged() {
+        let dir = diverging("act-merge", "b");
+        for name in ["--abort", "-x", "missing", "HEAD~1", ""] {
+            assert!(repo(&dir).merge_locally(name).is_err(), "{name:?}");
+        }
+
+        repo(&dir).merge_locally("other").expect("merge");
+
+        assert!(dir.join("b").is_file());
+    }
+
+    #[test]
+    fn a_merge_with_conflicts_fails_and_marks_them() {
+        let dir = diverging("act-merge-conflict", "a");
+        write(&dir, "a", "ours\n");
+        commit_all(&dir);
+
+        let error = repo(&dir).merge_locally("other").expect_err("conflict");
+
+        assert!(error.contains("CONFLICT"), "{error}");
+        assert_eq!(read_status(&dir).files[0].kind, ChangeKind::Conflicted);
+    }
+
+    /// Ignores `local.conf` and writes it, so only the working tree holds it.
+    fn keep_locally(dir: &Path) {
+        write(dir, ".git/info/exclude", "local.conf\n");
+        write(dir, "local.conf", "mine\n");
+    }
+
+    fn assert_kept(dir: &Path, outcome: Result<String, String>) {
+        let error = outcome.expect_err("refused");
+        assert!(error.starts_with("'local.conf' is not in git"), "{error}");
+        assert_eq!(std::fs::read_to_string(dir.join("local.conf")).expect("conf"), "mine\n");
+    }
+
+    #[test]
+    fn a_merge_never_writes_over_a_file_git_does_not_hold() {
+        let dir = diverging("act-ignored-merge", "local.conf");
+        // A commit on this side too: git alone would overwrite the file silently.
+        write(&dir, "b", "b\n");
+        commit_all(&dir);
+        keep_locally(&dir);
+
+        assert_kept(&dir, repo(&dir).merge_locally("other"));
+    }
+
+    #[test]
+    fn a_pull_never_writes_over_a_file_git_does_not_hold() {
+        let (remote, dir) = published("act-ignored-pull");
+        pushed_by_another(&remote, "act-ignored-pull-other", "local.conf");
+        write(&dir, "mine", "mine\n");
+        commit_all(&dir);
+        keep_locally(&dir);
+
+        assert_kept(&dir, repo(&dir).pull());
+        assert_kept(&dir, repo(&dir).pull_and_push());
+        assert_kept(&dir, repo(&dir).update_from_main());
+    }
+
+    #[test]
+    fn pull_and_push_keeps_the_merge_of_an_update() {
+        let (remote, dir) = published("act-keep-merge");
+        run(&dir, &["switch", "-q", "-c", "topic"]);
+        repo(&dir).push().expect("publish");
+        write(&dir, "mine", "mine\n");
+        commit_all(&dir);
+        pushed_by_another(&remote, "act-keep-merge-other", "theirs");
+        repo(&dir).update_from_main().expect("update");
+
+        repo(&dir).pull_and_push().expect("pull and push");
+
+        assert_eq!(git(&dir, &["rev-list", "--merges", "--count", "HEAD"]), "1");
+        assert_eq!(git(&remote, &["rev-parse", "topic"]), git(&dir, &["rev-parse", "HEAD"]));
+    }
+
+    fn program(path: &Path, script: &str) {
+        std::fs::write(path, script).expect("write");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+
+    #[test]
+    fn the_path_is_the_one_the_login_shell_reports() {
+        let shell = empty_dir("act-shell").join("shell");
+        program(&shell, "#!/bin/sh\necho welcome\nprintf '\\nPULSO_PATH=/custom/bin:/usr/bin\\n'\necho bye\n");
+        let found = |shell: &str| login_path(shell, &Running::default());
+
+        assert_eq!(found(shell.to_str().expect("utf-8")), Some("/custom/bin:/usr/bin".to_string()));
+        assert!(found("/bin/sh").is_some_and(|path| path.contains("/bin")));
+        assert_eq!(found("/no/such/shell"), None);
+    }
+
+    #[test]
+    fn hooks_find_the_programs_of_that_path() {
+        let dir = committed("act-hook-path");
+        let bin = empty_dir("act-hook-bin");
+        program(&bin.join("pulso-helper"), "#!/bin/sh\necho helper ran\n");
+        hook(&dir, "pre-commit", "#!/bin/sh\npulso-helper\n");
+        write(&dir, "a", "edited\n");
+        let mut repo = repo(&dir);
+        repo.search_path = Some(format!("{}:/usr/bin:/bin", bin.display()));
+
+        let said = repo.commit(&paths(&["a"]), "message").expect("commit");
+
+        assert!(said.contains("helper ran"), "{said}");
+    }
+
+    fn read(dir: &Path, file: &str) -> String {
+        std::fs::read_to_string(dir.join(file)).expect("read")
+    }
+
+    #[test]
+    fn a_file_left_unticked_never_rides_along_with_a_removal() {
+        let dir = committed("fix-removal");
+        write(&dir, "local.conf", "old\n");
+        commit_all(&dir);
+        run(&dir, &["rm", "-q", "--cached", "local.conf"]);
+        write(&dir, ".git/info/exclude", "local.conf\n");
+        write(&dir, "local.conf", "new secret\n");
+        write(&dir, "a", "left out\n");
+
+        repo(&dir).commit(&paths(&["local.conf"]), "untrack").expect("commit");
+
+        assert_eq!(last_changes(&dir), "D\tlocal.conf");
+        assert_eq!(pending(&dir), ["a"]);
+    }
+
+    #[test]
+    fn a_new_file_under_the_old_name_of_a_rename_stays_out() {
+        let dir = committed("fix-old-name");
+        run(&dir, &["mv", "a", "a.example"]);
+        write(&dir, "a", "private\n");
+
+        repo(&dir).commit(&paths(&["a.example"]), "rename").expect("commit");
+
+        assert_eq!(last_changes(&dir), "D\ta\nA\ta.example");
+        assert_eq!(pending(&dir), ["a"]);
+    }
+
+    #[test]
+    fn the_source_of_a_copy_left_unticked_stays_out() {
+        let dir = init("fix-copy");
+        let lines = "one\ntwo\nthree\nfour\nfive\nsix\n";
+        write(&dir, "source", lines);
+        commit_all(&dir);
+        run(&dir, &["config", "status.renames", "copies"]);
+        write(&dir, "copy", lines);
+        write(&dir, "source", &format!("{lines}staged\n"));
+        run(&dir, &["add", "source", "copy"]);
+        write(&dir, "source", &format!("{lines}staged\nnot staged\n"));
+
+        repo(&dir).commit(&paths(&["copy"]), "copy").expect("commit");
+
+        assert_eq!(last_changes(&dir), "A\tcopy");
+        assert_eq!(git(&dir, &["show", ":source"]), format!("{lines}staged"));
+    }
+
+    #[test]
+    fn a_commit_that_leaves_a_staged_file_out_carries_renames_and_removals() {
+        let dir = init("fix-moved-apart");
+        for file in ["old name", "gone", "kept"] {
+            write(&dir, file, &format!("{file}\n"));
+        }
+        commit_all(&dir);
+        run(&dir, &["mv", "old name", "new name"]);
+        run(&dir, &["rm", "-q", "gone"]);
+        write(&dir, "staged", "kept in the index\n");
+        run(&dir, &["add", "staged"]);
+
+        repo(&dir).commit(&paths(&["new name", "gone"]), "move").expect("commit");
+
+        assert_eq!(last_changes(&dir), "D\tgone\nA\tnew name\nD\told name");
+        assert_eq!(git(&dir, &["status", "--porcelain"]), "A  staged");
+    }
+
+    #[test]
+    fn the_first_commit_can_leave_a_staged_file_out() {
+        let dir = init("fix-first-apart");
+        write(&dir, "a", "a\n");
+        write(&dir, "b", "b\n");
+        run(&dir, &["add", "b"]);
+
+        repo(&dir).commit(&paths(&["a"]), "only a").expect("commit");
+
+        assert_eq!(git(&dir, &["ls-tree", "--name-only", "HEAD"]), "a");
+        assert_eq!(git(&dir, &["status", "--porcelain"]), "A  b");
+    }
+
+    #[test]
+    fn a_file_that_became_a_folder_brings_nothing_from_inside() {
+        let dir = committed("fix-file-to-folder");
+        std::fs::remove_file(dir.join("a")).expect("remove");
+        write(&dir, "a/inner", "left out\n");
+
+        repo(&dir).commit(&paths(&["a"]), "drop a").expect("commit");
+
+        assert_eq!(last_changes(&dir), "D\ta");
+        assert_eq!(pending(&dir), ["a/inner"]);
+    }
+
+    #[test]
+    fn a_tracked_file_in_an_ignored_folder_is_committed() {
+        let dir = committed("fix-ignored-folder");
+        write(&dir, "shared/settings", "one\n");
+        commit_all(&dir);
+        write(&dir, ".git/info/exclude", "shared/\n");
+        write(&dir, "shared/settings", "two\n");
+
+        repo(&dir).commit(&paths(&["shared/settings"]), "settings").expect("commit");
+
+        assert_eq!(last_changes(&dir), "M\tshared/settings");
+    }
+
+    #[test]
+    fn a_repository_inside_is_still_taken_as_a_link() {
+        let dir = committed("fix-nested");
+        let inner = dir.join("inner");
+        std::fs::create_dir(&inner).expect("dir");
+        run(&inner, &["init", "-q"]);
+        run(&inner, &["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "inner"]);
+
+        repo(&dir).commit(&paths(&["inner/"]), "link").expect("commit");
+
+        assert!(git(&dir, &["ls-tree", "HEAD", "inner"]).starts_with("160000 commit"));
+    }
+
+    #[test]
+    fn a_file_taken_out_of_git_is_not_added_back() {
+        let dir = committed("fix-untrack");
+        run(&dir, &["rm", "-q", "--cached", "a"]);
+
+        repo(&dir).commit(&paths(&["a"]), "untrack").expect("commit");
+
+        assert_eq!(last_changes(&dir), "D\ta");
+        assert_eq!(read(&dir, "a"), "base\n");
+    }
+
+    /// Makes `main` and `other` change `a` their own way (`None`: removed) and
+    /// stops their merge there.
+    fn stop_a_merge_on_a(dir: &Path, theirs: Option<&str>, ours: &str) {
+        run(dir, &["switch", "-q", "-c", "other"]);
+        match theirs {
+            Some(content) => write(dir, "a", content),
+            None => std::fs::remove_file(dir.join("a")).expect("remove"),
+        }
+        commit_all(dir);
+        run(dir, &["switch", "-q", "main"]);
+        write(dir, "a", ours);
+        commit_all(dir);
+        assert!(text(dir, &["merge", "other"]).is_err());
+    }
+
+    fn assert_left_to_git(dir: &Path) {
+        let error = repo(dir).commit(&paths(&["a"]), "merge").expect_err("unresolved");
+        assert_eq!(error, "'a' is in conflict: resolve it and git add it first");
+        assert_eq!(read_status(dir).files[0].kind, ChangeKind::Conflicted);
+
+        // Keeping our side would leave nothing changed, so it settles on another.
+        write(dir, "a", "settled\n");
+        run(dir, &["add", "a"]);
+        repo(dir).commit(&paths(&["a"]), "merge").expect("commit");
+    }
+
+    #[test]
+    fn a_binary_conflict_is_resolved_in_git() {
+        let dir = committed("fix-binary");
+        stop_a_merge_on_a(&dir, Some("theirs\0"), "ours\0");
+        assert_left_to_git(&dir);
+    }
+
+    #[test]
+    fn a_conflict_in_a_file_marked_binary_is_resolved_in_git() {
+        let dir = committed("fix-attribute");
+        write(&dir, ".git/info/attributes", "a binary\n");
+        stop_a_merge_on_a(&dir, Some("theirs\n"), "ours\n");
+        assert_left_to_git(&dir);
+    }
+
+    #[test]
+    fn a_conflict_between_a_change_and_a_removal_is_resolved_in_git() {
+        let dir = committed("fix-modify-delete");
+        stop_a_merge_on_a(&dir, None, "ours\n");
+        assert_left_to_git(&dir);
+    }
+
+    #[test]
+    fn a_merge_is_not_committed_leaving_a_staged_file_out() {
+        let dir = committed("fix-merge-apart");
+        stop_a_merge_on_a(&dir, Some("theirs\n"), "ours\n");
+        write(&dir, "a", "both\n");
+        write(&dir, "other-work", "staged\n");
+        run(&dir, &["add", "other-work"]);
+        let before = git(&dir, &["status", "--porcelain"]);
+
+        let error = repo(&dir).commit(&paths(&["a"]), "merge").expect_err("partial");
+
+        assert!(error.contains("tick every staged file"), "{error}");
+        assert_eq!(git(&dir, &["status", "--porcelain"]), before);
+    }
+
+    #[test]
+    fn a_merge_is_concluded_with_an_unrelated_new_file_left_out() {
+        let dir = committed("fix-merge-new-file");
+        stop_a_merge_on_a(&dir, Some("theirs\n"), "ours\n");
+        write(&dir, "a", "both\n");
+        write(&dir, "notes", "mine\n");
+
+        repo(&dir).commit(&paths(&["a"]), "merge").expect("commit");
+
+        assert_eq!(git(&dir, &["rev-list", "--merges", "--count", "HEAD"]), "1");
+        assert_eq!(pending(&dir), ["notes"]);
+    }
+
+    /// Commits `local.conf` on `main`, takes it out of git again and keeps it with
+    /// other content; `publish` says whether the remote got it in between.
+    fn taken_out_of_git(name: &str, publish: bool) -> (PathBuf, PathBuf) {
+        let (remote, dir) = published(name);
+        write(&dir, "local.conf", "shared\n");
+        commit_all(&dir);
+        if publish {
+            run(&dir, &["push", "-q"]);
+        }
+        run(&dir, &["rm", "-q", "--cached", "local.conf"]);
+        write(&dir, ".git/info/exclude", "local.conf\n");
+        run(&dir, &["commit", "-q", "-m", "untrack"]);
+        write(&dir, "local.conf", "mine\n");
+        (remote, dir)
+    }
+
+    #[test]
+    fn a_rebase_never_writes_over_a_file_taken_out_of_git() {
+        let (remote, dir) = taken_out_of_git("fix-rebase", true);
+        pushed_by_another(&remote, "fix-rebase-other", "theirs");
+
+        assert_kept(&dir, repo(&dir).pull_and_push());
+        run(&dir, &["config", "pull.rebase", "true"]);
+        assert_kept(&dir, repo(&dir).pull());
+    }
+
+    #[test]
+    fn a_merge_never_writes_over_a_changed_file_taken_out_of_git() {
+        let (remote, dir) = taken_out_of_git("fix-merge-changed", true);
+        pushed_by_another(&remote, "fix-merge-changed-other", "local.conf");
+        run(&dir, &["config", "pull.rebase", "false"]);
+
+        assert_kept(&dir, repo(&dir).pull());
+        assert_kept(&dir, repo(&dir).update_from_main());
+    }
+
+    #[test]
+    fn a_rebase_never_writes_over_what_its_own_commits_bring_back() {
+        let (remote, dir) = taken_out_of_git("fix-replay", false);
+        pushed_by_another(&remote, "fix-replay-other", "theirs");
+
+        assert_kept(&dir, repo(&dir).pull_and_push());
+    }
+
+    #[test]
+    fn nothing_is_refused_when_nothing_comes_in() {
+        let (remote, dir) = taken_out_of_git("fix-up-to-date", false);
+
+        repo(&dir).pull_and_push().expect("push");
+
+        assert_eq!(read(&dir, "local.conf"), "mine\n");
+        assert_eq!(git(&remote, &["rev-parse", "main"]), git(&dir, &["rev-parse", "HEAD"]));
+    }
+
+    #[test]
+    fn a_file_where_a_folder_comes_in_is_kept() {
+        let dir = diverging("fix-ancestor", "cache/entry");
+        write(&dir, "b", "b\n");
+        commit_all(&dir);
+        write(&dir, ".git/info/exclude", "cache\n");
+        write(&dir, "cache", "mine\n");
+
+        let error = repo(&dir).merge_locally("other").expect_err("refused");
+
+        assert!(error.starts_with("'cache' is not in git"), "{error}");
+        assert_eq!(read(&dir, "cache"), "mine\n");
+    }
+
+    #[test]
+    fn an_ignored_file_is_kept_whatever_the_case_of_the_incoming_name() {
+        let dir = diverging("fix-case", "local.conf");
+        if text(&dir, &["config", "--bool", "core.ignorecase"]).is_ok_and(|value| value.trim() == "true") {
+            write(&dir, "b", "b\n");
+            commit_all(&dir);
+            write(&dir, ".git/info/exclude", "Local.conf\n");
+            write(&dir, "Local.conf", "mine\n");
+
+            assert!(repo(&dir).merge_locally("other").is_err());
+            assert_eq!(read(&dir, "Local.conf"), "mine\n");
+        }
+    }
+
+    #[test]
+    fn a_change_of_case_or_a_folder_turned_into_a_file_is_merged() {
+        let dir = committed("fix-shapes");
+        write(&dir, "Readme", "text\n");
+        write(&dir, "d/inner", "inner\n");
+        commit_all(&dir);
+        run(&dir, &["switch", "-q", "-c", "other"]);
+        run(&dir, &["mv", "Readme", "readme"]);
+        run(&dir, &["rm", "-q", "-r", "d"]);
+        write(&dir, "d", "now a file\n");
+        commit_all(&dir);
+        run(&dir, &["switch", "-q", "main"]);
+
+        repo(&dir).merge_locally("other").expect("merge");
+
+        assert_eq!(read(&dir, "d"), "now a file\n");
+    }
+}

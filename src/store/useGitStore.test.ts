@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitStatus } from "../lib/tauri";
-import { useGitStore } from "./useGitStore";
+import { isBusy, useGitStore } from "./useGitStore";
 
 const { gitStatus, gitCheckoutBranch } = vi.hoisted(() => ({ gitStatus: vi.fn(), gitCheckoutBranch: vi.fn() }));
 vi.mock("../lib/tauri", () => ({ gitStatus, gitCheckoutBranch }));
@@ -83,5 +83,63 @@ describe("useGitStore", () => {
 
     state().dismissSwitchError("/code/api");
     expect(state().switches["/code/api"].error).toBeNull();
+  });
+
+  it("runs one action at a time in a folder and keeps what git answered", async () => {
+    gitStatus.mockResolvedValue(on("main"));
+    let finish: (output: string) => void = () => {};
+    const action = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
+    await state().refresh("/code/api");
+    gitStatus.mockClear();
+
+    const first = state().run("/code/api", action);
+    expect(await state().run("/code/api", action)).toBe(false);
+    await state().switchBranch("/code/api", "other", false);
+    expect(state().runs["/code/api"]).toEqual({ running: true, output: null, error: null });
+    finish("done");
+
+    expect(await first).toBe(true);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(gitCheckoutBranch).not.toHaveBeenCalled();
+    expect(state().runs["/code/api"]).toEqual({ running: false, output: "done", error: null });
+    expect(gitStatus).toHaveBeenCalledWith("/code/api");
+  });
+
+  it("keeps the folder busy until the status is read again", async () => {
+    gitStatus.mockResolvedValueOnce(on("main"));
+    await state().refresh("/code/api");
+    let read: () => void = () => {};
+    gitStatus.mockImplementationOnce(() => new Promise((resolve) => (read = () => resolve(on("main")))));
+
+    const done = state().run("/code/api", async () => "ok");
+    await vi.waitFor(() => expect(gitStatus).toHaveBeenCalledTimes(2));
+    expect(isBusy(state(), "/code/api")).toBe(true);
+    read();
+
+    expect(await done).toBe(true);
+    expect(isBusy(state(), "/code/api")).toBe(false);
+  });
+
+  it("reports a failed action, reads the status again and can forget the answer", async () => {
+    gitStatus.mockResolvedValue(on("main"));
+    await state().refresh("/code/api");
+    gitStatus.mockClear();
+
+    expect(await state().run("/code/api", () => Promise.reject("rejected"))).toBe(false);
+    expect(state().runs["/code/api"]).toEqual({ running: false, output: null, error: "rejected" });
+    expect(gitStatus).toHaveBeenCalledTimes(1);
+
+    state().dismissRun("/code/api");
+    expect(state().runs["/code/api"]).toBeUndefined();
+  });
+
+  it("starts no action while a branch is being switched", async () => {
+    gitCheckoutBranch.mockImplementation(() => new Promise(() => {}));
+    void state().switchBranch("/code/api", "other", false);
+    const action = vi.fn(async () => "");
+
+    expect(await state().run("/code/api", action)).toBe(false);
+
+    expect(action).not.toHaveBeenCalled();
   });
 });

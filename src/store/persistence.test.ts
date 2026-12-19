@@ -35,22 +35,22 @@ describe("config sync", () => {
   it("reads the saved appearance and writes its changes", async () => {
     configLoad.mockResolvedValue({ ...saved, appearance: { mode: "light", fontSize: 99 } });
     const stop = await startConfigSync();
-    expect(useAppStore.getState().appearance).toEqual({ ...DEFAULT_APPEARANCE, mode: "light", fontSize: 32 });
+    expect(useAppStore.getState().appearance).toEqual({ ...DEFAULT_APPEARANCE, theme: "light", fontSize: 32 });
 
-    useAppStore.getState().setAppearance({ darkTheme: "ink", zoom: 10 });
+    useAppStore.getState().setAppearance({ theme: "zinc", zoom: 10 });
 
-    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ appearance: { ...DEFAULT_APPEARANCE, mode: "light", fontSize: 32, darkTheme: "ink", zoom: 50 } }));
+    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ appearance: { ...DEFAULT_APPEARANCE, theme: "zinc", fontSize: 32, zoom: 50 } }));
     stop();
   });
 
   it("reads the saved preferences and writes their changes", async () => {
     configLoad.mockResolvedValue({ ...saved, preferences: { optionKey: "alt" } });
     const stop = await startConfigSync();
-    expect(useAppStore.getState().preferences).toEqual({ optionKey: "alt", playSounds: true });
+    expect(useAppStore.getState().preferences).toEqual({ optionKey: "alt", playSounds: true, filesInPulso: true });
 
     useAppStore.getState().setPreferences({ playSounds: false });
 
-    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ preferences: { optionKey: "alt", playSounds: false } }));
+    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ preferences: { optionKey: "alt", playSounds: false, filesInPulso: true } }));
     stop();
   });
 

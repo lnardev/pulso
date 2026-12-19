@@ -8,6 +8,8 @@ export interface TreeState {
   /** Raised by a refresh so that every open folder is read again. */
   version: number;
   showHidden: boolean;
+  /** The file that is open in front, to mark it in the tree. */
+  shown: string | null;
   toggle: (path: string) => void;
   open: (path: string) => void;
 }
@@ -76,7 +78,8 @@ function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
   return (
     <button
       type="button"
-      className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-hover"
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-hover ${tree.shown === node.path ? "bg-hover" : ""}`}
+      aria-current={tree.shown === node.path ? "true" : undefined}
       aria-expanded={node.isDir ? expanded : undefined}
       onClick={() => (node.isDir ? tree.toggle(node.path) : tree.open(node.path))}
     >

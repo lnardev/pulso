@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { Footer } from "./Footer";
 
-vi.mock("../../lib/tauri", () => ({ hooksInstalled: async () => false }));
+vi.mock("../../lib/tauri", () => ({ hooksInstalled: async () => false, systemFonts: async () => ({ all: [], mono: [] }) }));
 
 describe("Footer", () => {
   beforeEach(() => useAppStore.setState(useAppStore.getInitialState()));

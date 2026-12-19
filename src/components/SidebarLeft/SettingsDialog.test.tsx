@@ -1,10 +1,11 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { SettingsDialog } from "./SettingsDialog";
 
-vi.mock("../../lib/tauri", () => ({ hooksInstalled: async () => false }));
+const ipc = vi.hoisted(() => ({ hooksInstalled: async () => false, systemFonts: vi.fn() }));
+vi.mock("../../lib/tauri", () => ipc);
 const sounds = vi.hoisted(() => ({ playSound: vi.fn() }));
 vi.mock("../../lib/sounds", () => sounds);
 
@@ -16,6 +17,7 @@ const click = (name: string | RegExp) => userEvent.click(button(name));
 describe("SettingsDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    ipc.systemFonts.mockResolvedValue({ all: ["Cascadia Code", "Inter", "Menlo"], mono: ["Cascadia Code", "Menlo"] });
     useAppStore.setState(useAppStore.getInitialState());
     render(<SettingsDialog onClose={onClose} />);
   });
@@ -30,28 +32,19 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("textbox", { name: "Shell" })).toBeInTheDocument();
   });
 
-  it("chooses the appearance", async () => {
-    await click("System");
+  const options = (select: HTMLElement) => within(select).getAllByRole("option").map((option) => option.textContent);
+  const fontSelect = (name: string) => screen.getByRole("combobox", { name });
 
-    expect(appearance().mode).toBe("system");
-    expect(button("System")).toHaveAttribute("aria-pressed", "true");
+  it("offers the themes as cards and applies the one picked", async () => {
+    const cards = within(screen.getByRole("region", { name: "Theme" })).getAllByRole("button");
+    expect(cards.map((card) => card.textContent)).toEqual(["System", "Light", "Dark", "Zinc", "Midnight", "Claude", "Ghostty", "Nikus", "Pure black"]);
+    expect(button("Dark")).toHaveAttribute("aria-pressed", "true");
+
+    await click("Nikus");
+
+    expect(appearance().theme).toBe("nikus");
+    expect(button("Nikus")).toHaveAttribute("aria-pressed", "true");
     expect(button("Dark")).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("shows the theme that is picked: a dark one in dark, Paper in light", async () => {
-    await click("Paper");
-    expect(appearance().mode).toBe("light");
-
-    await click("Ink");
-    expect(appearance()).toMatchObject({ mode: "dark", darkTheme: "ink" });
-    expect(button("Ink")).toHaveAttribute("aria-pressed", "true");
-    expect(button("Graphite")).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("keeps following the system when a dark theme is picked for it", async () => {
-    await click("System");
-    await click("Moss");
-    expect(appearance()).toMatchObject({ mode: "system", darkTheme: "moss" });
   });
 
   it("chooses the highlight theme, with a sample of code to judge it by", async () => {
@@ -79,35 +72,38 @@ describe("SettingsDialog", () => {
     expect(button("Increase zoom")).toBeDisabled();
   });
 
-  it("changes the terminal's size, weight and line height", async () => {
-    await click("Increase font size");
-    await click("Increase font weight");
-    await click("Increase line height");
+  it("changes the sizes, the terminal's weight and its line height", async () => {
+    for (const name of ["interface size", "content size", "code size", "font weight", "line height"]) await click(`Increase ${name}`);
 
-    expect(appearance()).toMatchObject({ fontSize: 14, fontWeight: 500, lineHeight: 110 });
+    expect(appearance()).toMatchObject({ uiSize: 15, contentSize: 15, fontSize: 14, fontWeight: 500, lineHeight: 110 });
     expect(within(screen.getByRole("group", { name: "Terminal font weight" })).getByText("500")).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toHaveTextContent("Bold text is 700.");
   });
 
-  it("takes the font once it is written, not on every key", async () => {
-    const field = screen.getByRole("textbox", { name: "Terminal font" });
+  it("offers the fonts of this computer, the monospaced ones first for code", async () => {
+    await waitFor(() => expect(options(fontSelect("Code font"))).toEqual(["System default", "Cascadia Code", "Menlo", "Inter"]));
+    expect(options(fontSelect("Interface font"))).toEqual(["System default", "Cascadia Code", "Inter", "Menlo"]);
 
-    await userEvent.type(field, "Maple Mono");
-    expect(appearance().fontFamily).toBe("");
+    await userEvent.selectOptions(fontSelect("Code font"), "Cascadia Code");
+    await userEvent.selectOptions(fontSelect("Interface font"), "Inter");
 
-    await userEvent.keyboard("{Enter}");
-    expect(appearance().fontFamily).toBe("Maple Mono");
+    expect(appearance()).toMatchObject({ fontFamily: "Cascadia Code", uiFont: "Inter" });
   });
 
-  it("keeps a font still being written when the window is closed from outside", async () => {
-    // The window has to really go away, as it does in the app.
-    onClose.mockImplementationOnce(() => cleanup());
-    await userEvent.type(screen.getByRole("textbox", { name: "Terminal font" }), "Hack");
+  it("keeps a saved font that is not installed", async () => {
+    act(() => useAppStore.getState().setAppearance({ fontFamily: "Gone Mono" }));
 
-    await userEvent.click(screen.getByRole("dialog").parentElement as HTMLElement);
+    await waitFor(() => expect(options(fontSelect("Code font"))).toContain("Cascadia Code"));
+    expect(fontSelect("Code font")).toHaveDisplayValue("Gone Mono");
+  });
 
-    expect(onClose).toHaveBeenCalled();
-    expect(appearance().fontFamily).toBe("Hack");
+  it("says so when the fonts cannot be listed", async () => {
+    cleanup();
+    ipc.systemFonts.mockRejectedValueOnce("fc-list: not found");
+    render(<SettingsDialog onClose={onClose} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("fc-list: not found");
+    expect(options(fontSelect("Code font"))).toEqual(["System default"]);
   });
 
   const section = (name: string) => userEvent.click(screen.getByRole("tab", { name }));

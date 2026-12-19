@@ -1,6 +1,15 @@
-import type { ChangedFile, LineStat } from "./tauri";
+import type { ChangedFile, ChangeKind, LineStat } from "./tauri";
 
 export type ChangeFilter = "all" | "staged" | "unstaged";
+
+export const CHANGE_MARKS: Record<ChangeKind, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U", conflicted: "C" };
+
+/** The same set with `item` put in, or taken out. */
+export function toggled<T>(set: ReadonlySet<T>, item: T): ReadonlySet<T> {
+  const next = new Set(set);
+  if (!next.delete(item)) next.add(item);
+  return next;
+}
 
 export interface Change {
   file: ChangedFile;

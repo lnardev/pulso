@@ -39,7 +39,16 @@ describe("FileSearch", () => {
     expect(screen.queryByRole("button", { name: "src/main.rs" })).not.toBeInTheDocument();
   });
 
-  it("opens a match by its full path", async () => {
+  it("opens a match in a tab by its full path", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    show();
+    await userEvent.type(box(), "main");
+    await userEvent.click(await screen.findByRole("button", { name: "src/main.rs" }));
+    expect(useAppStore.getState().shownFile).toBe("/code/api/src/main.rs");
+  });
+
+  it("opens a match in the chosen editor instead", async () => {
+    useAppStore.getState().setPreferences({ filesInPulso: false });
     show();
     await userEvent.type(box(), "main");
     await userEvent.click(await screen.findByRole("button", { name: "src/main.rs" }));

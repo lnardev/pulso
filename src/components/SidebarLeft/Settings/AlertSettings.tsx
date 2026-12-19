@@ -10,7 +10,8 @@ const EVENTS: ReadonlyArray<{ chime: Chime; label: string; button: string }> = [
 function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
     <button type="button" role="switch" aria-label={label} aria-checked={on} className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 ${on ? "justify-end bg-accent" : "justify-start bg-border"}`} onClick={() => onChange(!on)}>
-      <span className="size-4 rounded-full bg-white" />
+      {/* The accent of a theme may be nearly white. */}
+      <span className={`size-4 rounded-full ${on ? "bg-bg" : "bg-muted"}`} />
     </button>
   );
 }

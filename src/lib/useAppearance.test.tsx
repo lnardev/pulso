@@ -37,21 +37,22 @@ describe("useAppearance", () => {
 
   it("colours the window with the chosen theme", () => {
     renderHook(useAppearance);
-    expect(background()).toBe("#16181d");
+    expect(background()).toBe("#181b1a");
 
-    set({ darkTheme: "moss" });
+    set({ theme: "midnight", uiSize: 16 });
 
-    expect(background()).toBe("#161b17");
+    expect(background()).toBe("#161820");
+    expect(document.documentElement.style.getPropertyValue("--text-sm")).toBe("16px");
   });
 
   it("follows the system while set to System", () => {
     const system = fakeSystem(false);
     const { unmount } = renderHook(useAppearance);
-    set({ mode: "system" });
+    set({ theme: "system" });
     expect(background()).toBe("#ffffff");
 
     act(() => system.change(true));
-    expect(background()).toBe("#16181d");
+    expect(background()).toBe("#181b1a");
 
     unmount();
     expect(system.listeners.size).toBe(0);

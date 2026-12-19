@@ -1,7 +1,7 @@
 import { Archive, ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { age } from "../../lib/age";
-import { confirmArchive } from "../../lib/tauri";
+import { confirmAndArchive } from "../../lib/confirmAndArchive";
 import { tabLabel, type TerminalTab, useAppStore } from "../../store/useAppStore";
 
 const COLORS = ["bg-sky-700", "bg-violet-700", "bg-emerald-700", "bg-amber-700", "bg-rose-700", "bg-teal-700"];
@@ -10,16 +10,6 @@ const COLORS = ["bg-sky-700", "bg-violet-700", "bg-emerald-700", "bg-amber-700",
 function colorOf(name: string): string {
   const sum = Array.from(name).reduce((total, letter) => total + (letter.codePointAt(0) ?? 0), 0);
   return COLORS[sum % COLORS.length];
-}
-
-async function archive(id: string, name: string): Promise<void> {
-  const running = useAppStore.getState().tabs.some((tab) => tab.workspaceId === id && !tab.exited);
-  try {
-    if (running && !(await confirmArchive(name))) return;
-    useAppStore.getState().archiveWorkspace(id);
-  } catch (error) {
-    useAppStore.getState().setNotice(`Could not archive ${name}. ${String(error)}`);
-  }
 }
 
 function SessionRow({ tab, now }: { tab: TerminalTab; now: number }) {
@@ -75,7 +65,7 @@ function ProjectRow({ id, name, path, open, onFold }: RowProps) {
         <span className="truncate">{name}</span>
       </button>
       {id !== null && (
-        <button type="button" className="icon-button opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Archive ${name}`} title="Archive workspace" onClick={() => void archive(id, name)}>
+        <button type="button" className="icon-button opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Archive ${name}`} title="Archive workspace" onClick={() => void confirmAndArchive(id, name)}>
           <Archive size={14} aria-hidden />
         </button>
       )}

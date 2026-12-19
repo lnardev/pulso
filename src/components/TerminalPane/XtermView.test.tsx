@@ -99,11 +99,11 @@ describe("XtermView appearance", () => {
   });
 
   it("opens with the chosen font and theme", async () => {
-    useAppStore.getState().setAppearance({ fontSize: 16, darkTheme: "moss" });
+    useAppStore.getState().setAppearance({ fontSize: 16, theme: "zinc" });
     render(<XtermView tabId="t1" cwd={null} active />);
     await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
 
-    expect(FakeTerminal.instances[0].options).toMatchObject({ fontSize: 16, theme: { background: "#161b17" } });
+    expect(FakeTerminal.instances[0].options).toMatchObject({ fontSize: 16, theme: { background: "#18181b" } });
   });
 
   it("restyles a running terminal and tells the session its new size", async () => {
@@ -111,7 +111,7 @@ describe("XtermView appearance", () => {
     await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
 
     fit.dimensions = { cols: 60, rows: 20 };
-    act(() => useAppStore.getState().setAppearance({ fontSize: 20, mode: "light" }));
+    act(() => useAppStore.getState().setAppearance({ fontSize: 20, theme: "light" }));
 
     expect(FakeTerminal.instances).toHaveLength(1);
     expect(FakeTerminal.instances[0].options).toMatchObject({ fontSize: 20, theme: { background: "#ffffff" } });

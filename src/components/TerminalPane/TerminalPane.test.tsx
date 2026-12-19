@@ -93,4 +93,19 @@ describe("TerminalPane with workspaces", () => {
     expect(ipc.ptyKill).not.toHaveBeenCalled();
     expect(ipc.ptySpawn).toHaveBeenCalledTimes(1);
   });
+
+  it("shows the chosen file in place of the terminal, whose session stays", async () => {
+    useAppStore.setState(useAppStore.getInitialState());
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addTab();
+    render(<TerminalPane />);
+    await spawned();
+
+    act(() => useAppStore.getState().openFile("/code/api/a.ts"));
+
+    expect(await screen.findByText("1 line")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "false");
+    act(() => useAppStore.getState().closeTab(useAppStore.getState().tabs[0].id));
+    expect(screen.queryByText("No open terminals")).not.toBeInTheDocument();
+  });
 });

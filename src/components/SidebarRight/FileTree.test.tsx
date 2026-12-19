@@ -150,21 +150,28 @@ describe("FileTree", () => {
     expect(screen.getByRole("button", { name: ".env.example" })).toBeInTheDocument();
   });
 
-  it("opens a file in the preferred editor", async () => {
+  it("opens a file in a tab and marks it in the tree", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    render(<FileTree root="/code/api" />);
+
+    await userEvent.click(await button("mi año.md"));
+
+    expect(useAppStore.getState().shownFile).toBe("/code/api/mi año.md");
+    expect(await button("mi año.md")).toHaveAttribute("aria-current", "true");
+    expect(ipc.openInIde).not.toHaveBeenCalled();
+  });
+
+  it("opens a file in the chosen editor instead, and says why it did not", async () => {
     useAppStore.setState({ ide: "zed" });
+    useAppStore.getState().setPreferences({ filesInPulso: false });
+    useAppStore.getState().addWorkspace("/code/api");
+    ipc.openInIde.mockRejectedValueOnce("zed is not installed or not on your PATH");
     render(<FileTree root="/code/api" />);
 
     await userEvent.click(await button("mi año.md"));
 
     expect(ipc.openInIde).toHaveBeenCalledWith("/code/api/mi año.md", "zed");
-  });
-
-  it("says why a file did not open", async () => {
-    ipc.openInIde.mockRejectedValueOnce("code is not installed or not on your PATH");
-    render(<FileTree root="/code/api" />);
-
-    await userEvent.click(await button("mi año.md"));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("code is not installed");
+    expect(useAppStore.getState().files).toEqual([]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("zed is not installed");
   });
 });

@@ -1,7 +1,9 @@
 import { ChevronDown, GitBranch } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
-import { type BranchList, gitBranches } from "../../../lib/tauri";
-import { useGitStore } from "../../../store/useGitStore";
+import { useRef, useState } from "react";
+import type { BranchList } from "../../../lib/tauri";
+import { useBranches } from "../../../lib/useBranches";
+import { useDismiss } from "../../../lib/useDismiss";
+import { isBusy, useGitStore } from "../../../store/useGitStore";
 
 interface Props {
   root: string;
@@ -15,7 +17,7 @@ const ROW = "w-full truncate rounded-md px-2 py-1 text-left text-xs hover:bg-hov
 /** Whether the picker shows, and what choosing a branch does. */
 function usePicker({ root, current }: Props) {
   const [asked, setAsked] = useState(false);
-  const running = useGitStore((state) => state.switches[root]?.running ?? false);
+  const running = useGitStore((state) => isBusy(state, root));
   const error = useGitStore((state) => state.switches[root]?.error ?? null);
   // A failure shows itself, even if the picker was closed while git was working.
   const open = asked || error !== null;
@@ -55,39 +57,6 @@ export function BranchPicker({ root, current }: Props) {
       {open && <BranchMenu root={root} current={current} running={running} switchError={error} onChoose={choose} />}
     </div>
   );
-}
-
-/** Closes on Escape or a click outside, wherever the focus is. */
-function useDismiss(wrapper: RefObject<HTMLDivElement | null>, open: boolean, close: () => void): void {
-  useEffect(() => {
-    if (!open) return;
-    // Not on blur: WebKit does not focus a clicked button, so blur would close before the click.
-    const onPointer = (event: PointerEvent): void => {
-      if (!wrapper.current?.contains(event.target as Node)) close();
-    };
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  });
-}
-
-function useBranches(root: string): { branches: BranchList | null; error: string | null } {
-  const [branches, setBranches] = useState<BranchList | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    gitBranches(root)
-      .then(setBranches)
-      .catch((failure: unknown) => setError(String(failure)));
-  }, [root]);
-
-  return { branches, error };
 }
 
 /** The current branch first, then the other local ones, then the remote ones. */

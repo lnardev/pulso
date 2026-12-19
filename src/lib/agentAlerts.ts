@@ -6,11 +6,11 @@ import type { Agent } from "./tauri";
 const SETTLE_MS = 3000;
 
 function announce(agent: Agent, chime: Chime): void {
-  const { tabs, activeTabId, workspaces, preferences, pushAlert } = useAppStore.getState();
+  const { tabs, activeTabId, shownFile, workspaces, preferences, pushAlert } = useAppStore.getState();
   const tab = tabs.find((candidate) => candidate.sessionId === agent.sessionId);
   if (!tab) return;
   // Finishing in front of you needs no word; waiting for you does.
-  if (chime === "done" && tab.id === activeTabId && document.hasFocus()) return;
+  if (chime === "done" && tab.id === activeTabId && shownFile === null && document.hasFocus()) return;
   const workspace = workspaces.find((entry) => entry.id === tab.workspaceId)?.name ?? "Home";
   pushAlert(tab.id, `${workspace} · ${agent.agent} ${chime === "needs" ? "needs you" : "finished"}`);
   if (preferences.playSounds) playSound(chime);

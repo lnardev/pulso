@@ -97,4 +97,15 @@ describe("agent alerts", () => {
     expect(alerts()).toHaveLength(1);
     expect(sounds.playSound).not.toHaveBeenCalled();
   });
+
+  it("says an agent finished when a file covers its terminal", () => {
+    useAppStore.getState().selectTab(watched);
+    useAppStore.getState().openFile("/code/api/a.md");
+
+    report("working");
+    report("idle");
+    settle();
+
+    expect(alerts()).toEqual(["api · claude finished"]);
+  });
 });

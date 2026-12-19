@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useOpenInIde } from "../../lib/useOpenInIde";
+import { useOpenFile } from "../../lib/useOpenFile";
 import { useAppStore } from "../../store/useAppStore";
 import { FileSearch } from "./FileSearch";
 import { FileToolbar } from "./FileToolbar";
@@ -31,10 +31,11 @@ export function FileTree({ root }: { root: string }) {
   const { expanded, target, setTarget, toggle, collapse } = useFolders(root);
   const [version, setVersion] = useState(0);
   const showHidden = useAppStore((state) => state.showHidden);
-  const { error, open } = useOpenInIde();
+  const shown = useAppStore((state) => state.shownFile);
+  const { error, open } = useOpenFile();
   const openFile = (path: string): void => {
     setTarget(parentOf(path));
-    void open(path);
+    open(path);
   };
   const header = (
     <>
@@ -50,7 +51,7 @@ export function FileTree({ root }: { root: string }) {
   return (
     <FileSearch root={root} toolbar={header}>
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
-        <TreeFolder path={root} tree={{ expanded, version, showHidden, toggle, open: openFile }} />
+        <TreeFolder path={root} tree={{ expanded, version, showHidden, shown, toggle, open: openFile }} />
       </div>
     </FileSearch>
   );

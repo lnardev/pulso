@@ -29,6 +29,17 @@ export interface TerminalTab {
 
 export const tabLabel = (tab: TerminalTab): string => tab.title || `Terminal ${tab.number}`;
 
+export interface FileTab {
+  path: string;
+  workspaceId: string;
+  /** Whether a markdown file is shown as written rather than rendered. */
+  source: boolean;
+}
+
+/** The file in front of the terminals in the current workspace, if any. */
+export const shownFileTab = (state: Pick<AppState, "files" | "shownFile" | "activeWorkspaceId">): FileTab | undefined =>
+  state.files.find((file) => file.path === state.shownFile && file.workspaceId === state.activeWorkspaceId);
+
 interface AppState extends AppConfig {
   activeWorkspaceId: string | null;
   notice: string | null;
@@ -68,6 +79,13 @@ interface AppState extends AppConfig {
   agents: Agent[];
   setAgents: (agents: Agent[]) => void;
   markExited: (id: string) => void;
+  files: FileTab[];
+  /** The path of the file in front of the terminals; `null` shows the terminal. */
+  shownFile: string | null;
+  /** Opens a file of the current workspace in a tab, or brings its tab forward. */
+  openFile: (path: string) => void;
+  closeFile: (path: string) => void;
+  setFileSource: (path: string, source: boolean) => void;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
   toggleLeftPanel: () => void;
@@ -89,7 +107,23 @@ const setArchived = (workspaces: Workspace[], id: string, archived: boolean): Wo
 const activate = (tabs: TerminalTab[], workspaceId: string | null) => ({
   activeWorkspaceId: workspaceId,
   activeTabId: inWorkspace(tabs, workspaceId).at(-1)?.id ?? null,
+  shownFile: null,
 });
+
+const isFile =
+  (path: string, workspaceId: string | null) =>
+  (file: FileTab): boolean =>
+    file.path === path && file.workspaceId === workspaceId;
+
+const withoutFile = (state: AppState, path: string) => {
+  const closing = state.files.find(isFile(path, state.activeWorkspaceId));
+  if (!closing) return {};
+  const files = state.files.filter((file) => file !== closing);
+  if (state.shownFile !== path) return { files };
+  const siblings = state.files.filter((file) => file.workspaceId === closing.workspaceId);
+  const index = siblings.indexOf(closing);
+  return { files, shownFile: (siblings[index - 1] ?? siblings[index + 1])?.path ?? null };
+};
 
 export const useAppStore = create<AppState>()((set) => ({
   workspaces: [],
@@ -127,9 +161,10 @@ export const useAppStore = create<AppState>()((set) => ({
     set((state) => {
       const workspaces = setArchived(state.workspaces, id, true);
       const tabs = state.tabs.filter((tab) => tab.workspaceId !== id);
-      if (state.activeWorkspaceId !== id) return { workspaces, tabs };
+      const files = state.files.filter((file) => file.workspaceId !== id);
+      if (state.activeWorkspaceId !== id) return { workspaces, tabs, files };
       const next = workspaces.find((workspace) => !workspace.archived)?.id ?? null;
-      return { workspaces, tabs, ...activate(tabs, next) };
+      return { workspaces, tabs, files, ...activate(tabs, next) };
     }),
   restoreWorkspace: (id) =>
     set((state) => ({ workspaces: setArchived(state.workspaces, id, false), ...activate(state.tabs, id) })),
@@ -149,12 +184,13 @@ export const useAppStore = create<AppState>()((set) => ({
         sessionId: null,
         openedAt: Date.now(),
       };
-      return { tabs: [...state.tabs, tab], activeTabId: tab.id, nextTabNumber: state.nextTabNumber + 1 };
+      return { tabs: [...state.tabs, tab], activeTabId: tab.id, shownFile: null, nextTabNumber: state.nextTabNumber + 1 };
     }),
   selectTab: (id) =>
     set((state) => ({
       activeTabId: id,
       activeWorkspaceId: state.tabs.find((tab) => tab.id === id)?.workspaceId ?? null,
+      shownFile: null,
     })),
   closeTab: (id) =>
     set((state) => {
@@ -171,6 +207,20 @@ export const useAppStore = create<AppState>()((set) => ({
   agents: [],
   setAgents: (agents) => set({ agents }),
   markExited: (id) => set((state) => ({ tabs: updateTab(state.tabs, id, { exited: true }) })),
+  files: [],
+  shownFile: null,
+  openFile: (path) =>
+    set((state) => {
+      const workspaceId = state.activeWorkspaceId;
+      if (workspaceId === null) return {};
+      if (state.files.some(isFile(path, workspaceId))) return { shownFile: path };
+      return { shownFile: path, files: [...state.files, { path, workspaceId, source: false }] };
+    }),
+  closeFile: (path) => set((state) => withoutFile(state, path)),
+  setFileSource: (path, source) =>
+    set((state) => ({
+      files: state.files.map((file) => (isFile(path, state.activeWorkspaceId)(file) ? { ...file, source } : file)),
+    })),
   toggleLeftPanel: () => set((state) => ({ leftCollapsed: !state.leftCollapsed })),
   toggleRightPanel: () => set((state) => ({ rightCollapsed: !state.rightCollapsed })),
   setPanelCollapsed: (side, collapsed) =>

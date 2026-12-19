@@ -1,0 +1,44 @@
+import { confirmAndArchive } from "../../lib/confirmAndArchive";
+import { gitPull, gitPullAndPush, gitPush, gitUpdateFromMain, type Workspace } from "../../lib/tauri";
+import { useGitStore } from "../../store/useGitStore";
+
+const ITEM = "w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover";
+
+const ACTIONS = [
+  { label: "Pull", action: gitPull },
+  { label: "Push", action: gitPush },
+  { label: "Pull and push", action: gitPullAndPush },
+  { label: "Update from main", action: gitUpdateFromMain },
+];
+
+interface Props {
+  workspace: Workspace;
+  onClose: () => void;
+  onMerge: () => void;
+}
+
+export function GitMenu({ workspace, onClose, onMerge }: Props) {
+  const run = useGitStore((state) => state.run);
+  const { id, name, path } = workspace;
+  const choose = (task: () => unknown) => (): void => {
+    onClose();
+    void task();
+  };
+
+  return (
+    <div role="menu" aria-label="Git actions" className="absolute right-0 top-full z-20 mt-1 w-52 rounded-md border border-border bg-surface p-1 shadow-lg">
+      {ACTIONS.map(({ label, action }) => (
+        <button key={label} type="button" role="menuitem" className={ITEM} onClick={choose(() => run(path, () => action(path)))}>
+          {label}
+        </button>
+      ))}
+      <button type="button" role="menuitem" className={ITEM} onClick={choose(onMerge)}>
+        Merge locally…
+      </button>
+      <hr className="my-1 border-border" />
+      <button type="button" role="menuitem" className={ITEM} onClick={choose(() => confirmAndArchive(id, name))}>
+        Archive workspace
+      </button>
+    </div>
+  );
+}

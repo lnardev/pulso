@@ -64,6 +64,22 @@ export interface FileNode {
 
 export const fsReadDir = (path: string): Promise<FileNode[]> => invoke("fs_read_dir", { path });
 
+export interface FileText {
+  text: string;
+  /** In bytes, as it is on disk. */
+  size: number;
+}
+
+export const fsReadFile = (path: string): Promise<FileText> => invoke("fs_read_file", { path });
+
+/** The families installed on this computer; `mono` are those of fixed width. */
+export interface SystemFonts {
+  all: string[];
+  mono: string[];
+}
+
+export const systemFonts = (): Promise<SystemFonts> => invoke("system_fonts");
+
 /** Creates an empty file; fails if the name is taken. */
 export const fsCreateFile = (parent: string, name: string): Promise<void> => invoke("fs_create_file", { parent, name });
 
@@ -112,6 +128,22 @@ export const gitBranches = (cwd: string): Promise<BranchList> => invoke("git_bra
 /** Switches to a branch, or creates it from the current commit. Local changes are never discarded. */
 export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean): Promise<void> =>
   invoke("git_checkout_branch", { cwd, branch, create });
+
+/** Git actions answer with what git printed. The user's hooks run and nothing is forced. */
+/** Commits those files and no others; `message` is kept as written. */
+export const gitCommit = (cwd: string, paths: string[], message: string): Promise<string> =>
+  invoke("git_commit", { cwd, paths, message });
+
+export const gitPush = (cwd: string): Promise<string> => invoke("git_push", { cwd });
+
+export const gitPull = (cwd: string): Promise<string> => invoke("git_pull", { cwd });
+
+export const gitPullAndPush = (cwd: string): Promise<string> => invoke("git_pull_and_push", { cwd });
+
+export const gitUpdateFromMain = (cwd: string): Promise<string> => invoke("git_update_from_main", { cwd });
+
+export const gitMergeLocally = (cwd: string, sourceBranch: string): Promise<string> =>
+  invoke("git_merge_locally", { cwd, sourceBranch });
 
 export interface Folder {
   name: string;

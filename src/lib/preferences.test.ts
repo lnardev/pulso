@@ -7,7 +7,8 @@ describe("parsePreferences", () => {
   });
 
   it("keeps valid choices and replaces the rest", () => {
-    expect(parsePreferences({ optionKey: "right", playSounds: false })).toEqual({ optionKey: "right", playSounds: false });
-    expect(parsePreferences({ optionKey: "both", playSounds: "no" })).toEqual(DEFAULT_PREFERENCES);
+    const chosen = { optionKey: "right", playSounds: false, filesInPulso: false };
+    expect(parsePreferences(chosen)).toEqual(chosen);
+    expect(parsePreferences({ optionKey: "both", playSounds: "no", filesInPulso: 0 })).toEqual(DEFAULT_PREFERENCES);
   });
 });

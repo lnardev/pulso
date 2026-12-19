@@ -1,12 +1,12 @@
 import type { FontWeight, ITerminalOptions, ITheme } from "@xterm/xterm";
-import type { Appearance, DarkTheme } from "./appearance";
+import type { Appearance, ThemeChoice } from "./appearance";
 
 const FONT_FAMILY =
   '"JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Hack Nerd Font", "MesloLGS NF", ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace';
 
-export type ThemeId = DarkTheme | "paper";
+export type ThemeId = Exclude<ThemeChoice, "system">;
 
-interface Palette {
+export interface Palette {
   bg: string;
   surface: string;
   border: string;
@@ -24,29 +24,23 @@ export interface Theme {
   terminal: ITheme;
 }
 
-function dark(id: DarkTheme, name: string, colors: Palette, ansi: ITheme = {}): Theme {
+function dark(id: ThemeId, name: string, colors: Palette, ansi: ITheme = {}): Theme {
   const terminal = { background: colors.bg, foreground: colors.fg, ...ansi };
   return { id, name, light: false, colors, terminal };
 }
 
-const PAPER: Palette = { bg: "#ffffff", surface: "#f4f4f5", border: "#e4e4e7", hover: "#e8e8ec", fg: "#1f2328", muted: "#57606a", accent: "#0969da" };
+const PAPER: Palette = { bg: "#ffffff", surface: "#f4f4f5", border: "#e4e4e7", hover: "#e8e8ec", fg: "#1a1a1e", muted: "#57606a", accent: "#00744c" };
+
+/** Ghostty's own colours are those of One Dark. */
+const ONE_DARK: ITheme = {
+  black: "#3f4451", red: "#e06c75", green: "#98c379", yellow: "#e5c07b", blue: "#61afef", magenta: "#c678dd", cyan: "#56b6c2", white: "#abb2bf",
+  brightBlack: "#5c6370", brightRed: "#e06c75", brightGreen: "#98c379", brightYellow: "#e5c07b", brightBlue: "#61afef", brightMagenta: "#c678dd", brightCyan: "#56b6c2", brightWhite: "#ffffff",
+};
 
 export const THEMES: Record<ThemeId, Theme> = {
-  graphite: dark("graphite", "Graphite", { bg: "#16181d", surface: "#121420", border: "#262b33", hover: "#222632", fg: "#e6e8ee", muted: "#9aa1ad", accent: "#6ea8fe" }),
-  ink: dark("ink", "Ink", { bg: "#0f1420", surface: "#0b0f19", border: "#1e2638", hover: "#19213a", fg: "#e3e8f4", muted: "#8e99b3", accent: "#7aa2f7" }),
-  moss: dark("moss", "Moss", { bg: "#161b17", surface: "#111512", border: "#27302a", hover: "#202922", fg: "#e4ebe4", muted: "#96a599", accent: "#8fbf7f" }),
-  atom: dark(
-    "atom",
-    "Atom One Dark",
-    { bg: "#282c34", surface: "#21252b", border: "#3a3f4b", hover: "#2c313a", fg: "#d7dae0", muted: "#9da5b4", accent: "#61afef" },
-    {
-      black: "#3f4451", red: "#e06c75", green: "#98c379", yellow: "#e5c07b", blue: "#61afef", magenta: "#c678dd", cyan: "#56b6c2", white: "#abb2bf",
-      brightBlack: "#5c6370", brightRed: "#e06c75", brightGreen: "#98c379", brightYellow: "#e5c07b", brightBlue: "#61afef", brightMagenta: "#c678dd", brightCyan: "#56b6c2", brightWhite: "#ffffff",
-    },
-  ),
-  paper: {
-    id: "paper",
-    name: "Paper",
+  light: {
+    id: "light",
+    name: "Light",
     light: true,
     colors: PAPER,
     // The default terminal colours are unreadable on white.
@@ -56,6 +50,13 @@ export const THEMES: Record<ThemeId, Theme> = {
       brightBlack: "#57606a", brightRed: "#a40e26", brightGreen: "#1a7f37", brightYellow: "#633c01", brightBlue: "#0969da", brightMagenta: "#8250df", brightCyan: "#0f5e62", brightWhite: "#424a53",
     },
   },
+  dark: dark("dark", "Dark", { bg: "#181b1a", surface: "#141716", border: "#2a2f2d", hover: "#232826", fg: "#ebeeed", muted: "#9aa3a0", accent: "#10a56f" }),
+  zinc: dark("zinc", "Zinc", { bg: "#18181b", surface: "#131316", border: "#2c2c31", hover: "#27272a", fg: "#f4f4f5", muted: "#a1a1aa", accent: "#e4e4e7" }),
+  midnight: dark("midnight", "Midnight", { bg: "#161820", surface: "#111420", border: "#262a37", hover: "#222636", fg: "#e8eaf2", muted: "#969cb0", accent: "#4b8fe8" }),
+  claude: dark("claude", "Claude", { bg: "#1f1f1e", surface: "#1a1918", border: "#33312f", hover: "#2b2a28", fg: "#f0eee9", muted: "#a19e97", accent: "#e1775c" }),
+  ghostty: dark("ghostty", "Ghostty", { bg: "#282c34", surface: "#20252d", border: "#3a404b", hover: "#313743", fg: "#e6e9ef", muted: "#a0a8b7", accent: "#61afef" }, ONE_DARK),
+  nikus: dark("nikus", "Nikus", { bg: "#222222", surface: "#1c1c1c", border: "#36332d", hover: "#2f2d29", fg: "#dbd7cc", muted: "#a09b8f", accent: "#e4cd87" }),
+  black: dark("black", "Pure black", { bg: "#000000", surface: "#000000", border: "#222222", hover: "#171717", fg: "#ededed", muted: "#949494", accent: "#10a56f" }),
 };
 
 /** The status colours are chosen for dark backgrounds; these replace them on a light one. */
@@ -76,8 +77,8 @@ const ON_LIGHT: Record<string, string> = {
 };
 
 export function themeFor(appearance: Appearance, systemDark: boolean): Theme {
-  const light = appearance.mode === "light" || (appearance.mode === "system" && !systemDark);
-  return light ? THEMES.paper : THEMES[appearance.darkTheme];
+  if (appearance.theme !== "system") return THEMES[appearance.theme];
+  return systemDark ? THEMES.dark : THEMES.light;
 }
 
 export function applyTheme(theme: Theme): void {
@@ -90,10 +91,35 @@ export function applyTheme(theme: Theme): void {
   style.colorScheme = theme.light ? "light" : "dark";
 }
 
+/** A family name as CSS writes it, without what could close the quotes; `null` when empty. */
+function quoted(name: string): string | null {
+  const clean = name.replace(/["\\]/g, "").trim();
+  return clean ? `"${clean}"` : null;
+}
+
+/** Applies the fonts and sizes of the interface, the rendered text and the code. */
+export function applyType({ uiFont, uiSize, contentSize, fontFamily, fontSize }: Appearance): void {
+  const code = quoted(fontFamily);
+  const variables: Record<string, string | null> = {
+    "--ui-font": quoted(uiFont),
+    "--font-mono": code && `${code}, ui-monospace, Menlo, monospace`,
+    "--text-xs": `${uiSize - 2}px`,
+    "--text-sm": `${uiSize}px`,
+    "--text-base": `${uiSize + 2}px`,
+    "--content-size": `${contentSize}px`,
+    "--code-size": `${fontSize}px`,
+  };
+  const { style } = document.documentElement;
+  for (const [name, value] of Object.entries(variables)) {
+    if (value) style.setProperty(name, value);
+    else style.removeProperty(name);
+  }
+}
+
 export function terminalOptions(appearance: Appearance, theme: Theme): ITerminalOptions {
-  const chosen = appearance.fontFamily.replace(/["\\]/g, "").trim();
+  const chosen = quoted(appearance.fontFamily);
   return {
-    fontFamily: chosen ? `"${chosen}", ${FONT_FAMILY}` : FONT_FAMILY,
+    fontFamily: chosen ? `${chosen}, ${FONT_FAMILY}` : FONT_FAMILY,
     fontSize: appearance.fontSize,
     fontWeight: appearance.fontWeight as FontWeight,
     fontWeightBold: Math.min(Math.max(700, appearance.fontWeight + 200), 900) as FontWeight,

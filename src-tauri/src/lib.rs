@@ -1,10 +1,13 @@
 mod agents;
 mod config;
 mod files;
+mod fonts;
 mod keyboard;
 mod git;
+mod git_actions;
 mod hooks;
 mod ide;
+mod process;
 mod project;
 mod pty;
 
@@ -14,7 +17,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::PtyManager::default())
-        .manage(project::Clones::default())
+        .manage(process::Running::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 app.state::<pty::PtyManager>()
@@ -33,7 +36,9 @@ pub fn run() {
             config::config_save,
             ide::open_in_ide,
             files::fs_read_dir,
+            files::fs_read_file,
             files::fs_search_files,
+            fonts::system_fonts,
             keyboard::keyboard_layout,
             files::fs_create_file,
             project::project_folders,
@@ -43,6 +48,12 @@ pub fn run() {
             git::git_diff,
             git::git_branches,
             git::git_checkout_branch,
+            git_actions::git_commit,
+            git_actions::git_push,
+            git_actions::git_pull,
+            git_actions::git_pull_and_push,
+            git_actions::git_update_from_main,
+            git_actions::git_merge_locally,
             hooks::hooks_installed,
             hooks::hooks_install,
             hooks::hooks_uninstall
@@ -51,7 +62,7 @@ pub fn run() {
         .expect("error while running Pulso")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                app.state::<project::Clones>().stop_all();
+                app.state::<process::Running>().stop_all();
             }
         });
 }

@@ -2,6 +2,12 @@ import { vi } from "vitest";
 
 export const ipc = {
   homeDir: vi.fn(async () => "/home/user"),
+  fsReadFile: vi.fn(async () => ({ text: "x", size: 1 })),
+  gitStatus: vi.fn(async () => null),
+  gitPull: vi.fn(async () => ""),
+  gitPullAndPush: vi.fn(async () => ""),
+  gitPush: vi.fn(async () => ""),
+  gitUpdateFromMain: vi.fn(async () => ""),
   ptySpawn: vi.fn(async () => {}),
   ptyWrite: vi.fn(async () => {}),
   ptyResize: vi.fn(async () => {}),

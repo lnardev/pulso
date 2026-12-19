@@ -1,23 +1,17 @@
 //! Finds, creates and clones the folders that are opened as projects.
 use crate::files::entry_name;
-use std::collections::HashSet;
 use std::fs;
-use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use serde::Serialize;
 
 use crate::git::git_command;
+use crate::process::Running;
 
 const MOST_SUGGESTIONS: usize = 50;
 const CLONE_TIMEOUT: Duration = Duration::from_secs(600);
-/// How long to wait for what a failed git said.
-const LAST_WORDS: Duration = Duration::from_secs(2);
 /// Everything that only transfers data. Others, such as `ext::`, run programs.
 const CLONE_PROTOCOLS: &str = "file:git:http:https:ssh";
 
@@ -144,92 +138,6 @@ fn repository_name(url: &str) -> Option<&str> {
     (!taken).then_some(name)
 }
 
-fn signal_group(group: u32, signal: &str) {
-    let group = format!("-{group}");
-    let _ = Command::new("kill").args([signal, "--", &group]).status();
-}
-
-/// The process groups of the clones under way, so closing the app can stop them.
-#[derive(Debug, Default, Clone)]
-pub struct Clones(Arc<Mutex<HashSet<u32>>>);
-
-impl Clones {
-    fn groups(&self) -> MutexGuard<'_, HashSet<u32>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    #[cfg(test)]
-    fn is_empty(&self) -> bool {
-        self.groups().is_empty()
-    }
-
-    pub fn stop_all(&self) {
-        for group in self.groups().iter() {
-            // Asked, not killed, so git removes what it had cloned so far.
-            signal_group(*group, "-TERM");
-        }
-    }
-}
-
-/// Stops the command and whatever it started.
-fn stop_group(child: &mut Child) {
-    signal_group(child.id(), "-TERM");
-    let asked = Instant::now();
-    while matches!(child.try_wait(), Ok(None)) && asked.elapsed() < Duration::from_secs(2) {
-        thread::sleep(Duration::from_millis(50));
-    }
-    signal_group(child.id(), "-KILL");
-    let _ = child.wait();
-}
-
-/// Reads while the command runs, so a chatty one never blocks on a full pipe.
-fn listen(stderr: Option<impl Read + Send + 'static>) -> mpsc::Receiver<String> {
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut said = Vec::new();
-        if let Some(mut stderr) = stderr {
-            let _ = stderr.read_to_end(&mut said);
-        }
-        let _ = sender.send(String::from_utf8_lossy(&said).trim().to_string());
-    });
-    receiver
-}
-
-fn wait_for(child: &mut Child, said: &mpsc::Receiver<String>, timeout: Duration) -> Result<(), String> {
-    let started = Instant::now();
-    loop {
-        match child.try_wait().map_err(|error| error.to_string())? {
-            Some(status) if status.success() => return Ok(()),
-            Some(_) => {
-                // A helper left behind would hold the pipe open, and outlive the clone.
-                signal_group(child.id(), "-KILL");
-                return Err(said.recv_timeout(LAST_WORDS).unwrap_or_default());
-            }
-            None if started.elapsed() >= timeout => {
-                stop_group(child);
-                return Err(format!("timed out after {} s", timeout.as_secs()));
-            }
-            None => thread::sleep(Duration::from_millis(50)),
-        }
-    }
-}
-
-/// Runs a command that must end by itself within `timeout`.
-fn run_until(mut command: Command, timeout: Duration, clones: &Clones) -> Result<(), String> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .map_err(|error| format!("cannot run git: {error}"))?;
-    let said = listen(child.stderr.take());
-    clones.groups().insert(child.id());
-    let outcome = wait_for(&mut child, &said, timeout);
-    clones.groups().remove(&child.id());
-    outcome
-}
-
 fn clone_command(parent: &Path, url: &str, path: &Path) -> Command {
     let mut command = git_command(parent);
     command
@@ -244,7 +152,7 @@ fn clone_command(parent: &Path, url: &str, path: &Path) -> Command {
 
 /// Clones into a new folder of `parent`. It never asks for a password: access
 /// to a private repository has to be set up in git beforehand.
-pub fn clone(url: &str, parent: &str, home: &Path, clones: &Clones) -> Result<String, String> {
+pub fn clone(url: &str, parent: &str, home: &Path, running: &Running) -> Result<String, String> {
     let url = url.trim();
     let name = repository_name(url)
         .filter(|_| !url.starts_with('-'))
@@ -254,7 +162,7 @@ pub fn clone(url: &str, parent: &str, home: &Path, clones: &Clones) -> Result<St
     if path.exists() {
         return Err(format!("{} already exists", path.display()));
     }
-    run_until(clone_command(&parent, url, &path), CLONE_TIMEOUT, clones)?;
+    running.run(clone_command(&parent, url, &path), None, CLONE_TIMEOUT)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -277,12 +185,12 @@ pub fn project_create(parent: String, name: String) -> Result<String, String> {
 /// On its own thread: a clone can take minutes.
 #[tauri::command]
 pub async fn project_clone(
-    clones: tauri::State<'_, Clones>,
+    running: tauri::State<'_, Running>,
     url: String,
     parent: String,
 ) -> Result<String, String> {
-    let (home, clones) = (user_home()?, clones.inner().clone());
-    tauri::async_runtime::spawn_blocking(move || clone(&url, &parent, &home, &clones))
+    let (home, running) = (user_home()?, running.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || clone(&url, &parent, &home, &running))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -390,11 +298,11 @@ mod tests {
         folders(&home, &["into"]);
         let url = format!("{}/", origin(&home).display());
 
-        let made = clone(&url, "~/into", &home, &Clones::default()).expect("clone");
+        let made = clone(&url, "~/into", &home, &Running::default()).expect("clone");
 
         assert_eq!(Path::new(&made), home.join("into/origin"));
         assert!(Path::new(&made).join(".git").is_dir());
-        let again = clone(&url, "~/into", &home, &Clones::default()).expect_err("it exists");
+        let again = clone(&url, "~/into", &home, &Running::default()).expect_err("it exists");
         assert!(again.contains("already exists"), "{again}");
     }
 
@@ -404,7 +312,7 @@ mod tests {
         let marker = home.join("ran");
         let program = format!("ext::sh -c touch% {}% >&2", marker.display());
         for url in ["", "  ", "--upload-pack=touch x", "-x", program.as_str(), "https://host/..", "/"] {
-            assert!(clone(url, "~", &home, &Clones::default()).is_err(), "{url:?}");
+            assert!(clone(url, "~", &home, &Running::default()).is_err(), "{url:?}");
         }
         assert!(!marker.exists());
     }
@@ -426,31 +334,6 @@ mod tests {
     }
 
     #[test]
-    fn a_command_that_does_not_end_is_stopped() {
-        let mut command = Command::new("sh");
-        // The child outlives the shell unless the whole group is stopped.
-        command.args(["-c", "sleep 30; true"]);
-        let started = Instant::now();
-
-        let error = run_until(command, Duration::from_millis(200), &Clones::default()).expect_err("stopped");
-
-        assert!(error.contains("timed out"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(10));
-    }
-
-    #[test]
-    fn a_failed_command_does_not_wait_for_what_it_left_behind() {
-        let mut command = Command::new("sh");
-        command.args(["-c", "echo boom >&2; sleep 20 & exit 1"]);
-        let started = Instant::now();
-
-        let error = run_until(command, Duration::from_secs(30), &Clones::default()).expect_err("failed");
-
-        assert_eq!(error, "boom");
-        assert!(started.elapsed() < Duration::from_secs(10));
-    }
-
-    #[test]
     fn ssh_is_never_left_asking_for_a_password() {
         let command = clone_command(Path::new("/tmp"), "git@host:o/r.git", Path::new("/tmp/r"));
         let set: Vec<(&OsStr, Option<&OsStr>)> = command.get_envs().collect();
@@ -458,26 +341,5 @@ mod tests {
         for (name, value) in [("SSH_ASKPASS_REQUIRE", "force"), ("SSH_ASKPASS", "false"), ("GIT_TERMINAL_PROMPT", "0")] {
             assert!(set.contains(&(OsStr::new(name), Some(OsStr::new(value)))), "{name}");
         }
-    }
-
-    #[test]
-    fn running_clones_are_stopped_when_the_app_closes() {
-        let clones = Clones::default();
-        let running = clones.clone();
-        let worker = thread::spawn(move || {
-            let mut command = Command::new("sh");
-            command.args(["-c", "sleep 30; true"]);
-            run_until(command, Duration::from_secs(60), &running)
-        });
-        let started = Instant::now();
-        while clones.is_empty() && started.elapsed() < Duration::from_secs(5) {
-            thread::sleep(Duration::from_millis(10));
-        }
-
-        clones.stop_all();
-
-        assert!(worker.join().expect("worker").is_err());
-        assert!(started.elapsed() < Duration::from_secs(10));
-        assert!(clones.is_empty());
     }
 }

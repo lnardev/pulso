@@ -1,6 +1,8 @@
 import { isMacOs } from "../../lib/platform";
-import { tabLabel, useAppStore } from "../../store/useAppStore";
+import { shownFileTab, tabLabel, useAppStore } from "../../store/useAppStore";
+import { FileView } from "../FileViewer/FileView";
 import { PanelToggle } from "../PanelToggle";
+import { GitButton } from "./GitButton";
 import { IdeButton } from "./IdeButton";
 import { TabBar } from "./TabBar";
 import { XtermView } from "./XtermView";
@@ -17,6 +19,8 @@ export function TerminalPane() {
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const workspace = workspaces.find((entry) => entry.id === activeWorkspaceId);
   const hasTabs = tabs.some((tab) => tab.workspaceId === activeWorkspaceId);
+  const file = useAppStore(shownFileTab);
+  const hasFiles = useAppStore((state) => state.files.some((entry) => entry.workspaceId === state.activeWorkspaceId));
   const folderOf = (id: string | null): string | null => workspaces.find((entry) => entry.id === id)?.path ?? null;
 
   return (
@@ -29,16 +33,18 @@ export function TerminalPane() {
         <h1 className="truncate text-sm">{activeTab ? tabLabel(activeTab) : "Pulso"}</h1>
         {workspace && <span className="truncate text-sm text-muted">{workspace.name}</span>}
         <div className="ml-auto flex min-w-0 items-center gap-2">
+          {workspace && <GitButton key={workspace.id} workspace={workspace} />}
           {workspace && <IdeButton key={workspace.id} folder={workspace.path} />}
           {rightCollapsed && <PanelToggle side="right" />}
         </div>
       </header>
-      {hasTabs && <TabBar />}
+      {(hasTabs || hasFiles) && <TabBar />}
       {/* Every session stays mounted: unmounting one would kill its shell. */}
       {tabs.map((tab) => (
-        <XtermView key={tab.id} tabId={tab.id} cwd={folderOf(tab.workspaceId)} active={tab.id === activeTabId} />
+        <XtermView key={tab.id} tabId={tab.id} cwd={folderOf(tab.workspaceId)} active={!file && tab.id === activeTabId} />
       ))}
-      {!hasTabs && (
+      {file && <FileView key={`${file.workspaceId}:${file.path}`} file={file} />}
+      {!hasTabs && !file && (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted">
           <p>No open terminals</p>
           <button type="button" className="rounded-md border border-border px-3 py-1.5 text-fg hover:bg-hover" onClick={addTab}>

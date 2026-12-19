@@ -2,6 +2,7 @@ import { createHighlighterCore, type HighlighterCore, type LanguageInput, type T
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import type { SyntaxTheme } from "./appearance";
 import type { DiffLine, DiffLineKind } from "./changes";
+import { linesOf } from "./text";
 
 export interface Token {
   content: string;
@@ -13,6 +14,13 @@ export interface Coloring {
   foreground: string;
   /** One entry per line of the diff; `null` for a header or a line left plain. */
   lines: (Token[] | null)[];
+}
+
+export interface FileColoring {
+  background: string;
+  foreground: string;
+  /** One entry per line of the file; `null` when it is left plain. */
+  lines: Token[][] | null;
 }
 
 /** Colouring more than this would freeze the window. */
@@ -109,27 +117,48 @@ function colorSide(lines: readonly DiffLine[], run: number[], own: "add" | "del"
 
 let highlighter: Promise<HighlighterCore> | undefined;
 
-/** The colours of a diff of `path` in the chosen highlight theme. */
-export async function colorDiff(lines: readonly DiffLine[], path: string, theme: SyntaxTheme, light: boolean): Promise<Coloring> {
+interface Painter {
+  background: string;
+  foreground: string;
+  /** `null` when the kind of file is unknown or there is too much of it. */
+  tokenize: ((code: string) => Token[][]) | null;
+}
+
+/** What is needed to colour `lineCount` lines of `path` in the chosen highlight theme. */
+async function painterFor(path: string, theme: SyntaxTheme, light: boolean, lineCount: number): Promise<Painter> {
   // The JavaScript engine: the content security policy allows no WebAssembly.
   highlighter ??= createHighlighterCore({ themes: [], langs: [], engine: createJavaScriptRegexEngine({ forgiving: true }) });
   const core = await highlighter;
   const { name, load } = THEMES[theme][light ? "light" : "dark"];
   await core.loadTheme(load);
-  const { bg, fg } = core.getTheme(name);
-  const colored: Coloring["lines"] = lines.map(() => null);
+  const { bg: background, fg: foreground } = core.getTheme(name);
   const language = EXTENSIONS.get(path.slice(path.lastIndexOf(".") + 1).toLowerCase());
+  if (!language || lineCount > MAX_COLORED_LINES) return { background, foreground, tokenize: null };
 
-  if (language && lines.length <= MAX_COLORED_LINES) {
-    await core.loadLanguage(LANGUAGES[language]);
-    const tokenize = (code: string): Token[][] =>
-      core
-        .codeToTokens(code, { lang: language, theme: name, tokenizeMaxLineLength: 1000 })
-        .tokens.map((line) => line.map(({ content, color }) => ({ content, color })));
+  await core.loadLanguage(LANGUAGES[language]);
+  const tokenize = (code: string): Token[][] =>
+    core
+      .codeToTokens(code, { lang: language, theme: name, tokenizeMaxLineLength: 1000 })
+      .tokens.map((line) => line.map(({ content, color }) => ({ content, color })));
+  return { background, foreground, tokenize };
+}
+
+/** The colours of a diff of `path`. */
+export async function colorDiff(lines: readonly DiffLine[], path: string, theme: SyntaxTheme, light: boolean): Promise<Coloring> {
+  const { background, foreground, tokenize } = await painterFor(path, theme, light, lines.length);
+  const colored: Coloring["lines"] = lines.map(() => null);
+  if (tokenize) {
     for (const run of codeRuns(lines)) {
       colorSide(lines, run, "del", tokenize, colored);
       colorSide(lines, run, "add", tokenize, colored);
     }
   }
-  return { background: bg, foreground: fg, lines: colored };
+  return { background, foreground, lines: colored };
+}
+
+/** The colours of the whole file at `path`. */
+export async function colorFile(text: string, path: string, theme: SyntaxTheme, light: boolean): Promise<FileColoring> {
+  const source = linesOf(text);
+  const { background, foreground, tokenize } = await painterFor(path, theme, light, source.length);
+  return { background, foreground, lines: tokenize?.(source.join("\n")) ?? null };
 }
