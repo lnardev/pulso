@@ -17,6 +17,22 @@ export interface Workspace {
   labels?: string[];
 }
 
+/** Another computer, reached over ssh. */
+export interface Machine {
+  id: string;
+  name: string;
+  /** A name from the ssh configuration, or `user@host`. */
+  destination: string;
+  /** `null` leaves it to the ssh configuration. */
+  port: number | null;
+}
+
+/** A host name of the ssh configuration, with `user@host` where ssh could say. */
+export interface SshAlias {
+  name: string;
+  address: string | null;
+}
+
 export interface AppConfig {
   workspaces: Workspace[];
   ide: string | null;
@@ -25,7 +41,13 @@ export interface AppConfig {
   appearance?: unknown;
   /** As saved on disk; `parsePreferences` turns it into valid choices. */
   preferences?: unknown;
+  machines?: Machine[];
 }
+
+export const sshAliases = (): Promise<SshAlias[]> => invoke("ssh_aliases");
+
+/** Rejects with what ssh said when the machine cannot be reached without prompts. */
+export const machineCheck = (destination: string, port: number | null): Promise<void> => invoke("machine_check", { destination, port });
 
 /** The macOS input source of the keyboard; `null` elsewhere or if unknown. */
 export const keyboardLayout = (): Promise<string | null> => invoke("keyboard_layout");

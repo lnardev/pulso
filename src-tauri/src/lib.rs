@@ -3,6 +3,7 @@ mod config;
 mod files;
 mod fonts;
 mod keyboard;
+mod machines;
 mod git;
 mod git_actions;
 mod hooks;
@@ -32,6 +33,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             watch::watch_workspace,
+            machines::ssh_aliases,
+            machines::machine_check,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_ack,

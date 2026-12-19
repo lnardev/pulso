@@ -1,40 +1,21 @@
-//! Terminals on other machines: the SSH command and the handles to them.
+//! Terminals on other machines: how to reach their daemon and the handles to them.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::process::Command;
 
 use pulso_daemon::RemoteSession;
 
-/// How `ssh` must run: never asking anything, and noticing a dead link.
-const OPTIONS: [&str; 4] = [
-    "BatchMode=yes",
-    "ConnectTimeout=10",
-    "ServerAliveInterval=15",
-    "ServerAliveCountMax=3",
-];
+use crate::machines::{ssh_command, Target};
+
 /// Relative to the home directory, where `ssh` runs commands.
 const BRIDGE: &str = ".pulso/bin/pulso-daemon connect";
 
-/// The command that reaches the daemon at `destination`.
-pub fn ssh(destination: &str) -> Result<impl Fn() -> Command + Send + 'static, String> {
-    let unsafe_character = |c: char| c.is_whitespace() || c.is_control();
-    // One starting with a dash would be taken for an option.
-    if destination.is_empty()
-        || destination.starts_with('-')
-        || destination.contains(unsafe_character)
-    {
-        return Err(format!("invalid destination: {destination:?}"));
-    }
-    let destination = destination.to_string();
-    Ok(move || {
-        let mut command = Command::new("ssh");
-        command.arg("-T");
-        for option in OPTIONS {
-            command.args(["-o", option]);
-        }
-        command.args(["--", &destination, BRIDGE]);
-        command
-    })
+/// The command that reaches the daemon at `target`.
+pub fn ssh(target: Target) -> Result<impl Fn() -> Command + Send + 'static, String> {
+    // Checked once here, so that dialling again cannot fail.
+    ssh_command(Path::new("ssh"), &target, BRIDGE)?;
+    Ok(move || ssh_command(Path::new("ssh"), &target, BRIDGE).expect("the target was checked"))
 }
 
 /// The remote sessions of this run of the app.
@@ -79,7 +60,11 @@ mod tests {
 
     #[test]
     fn ssh_runs_the_daemon_without_prompts_and_with_time_limits() {
-        let command = ssh("leo@box").expect("destination")();
+        let target = Target {
+            destination: "leo@box".into(),
+            port: None,
+        };
+        let command = ssh(target).expect("destination")();
         let arguments: Vec<_> = command
             .get_args()
             .map(|argument| argument.to_string_lossy().into_owned())
@@ -103,12 +88,5 @@ mod tests {
                 ".pulso/bin/pulso-daemon connect",
             ]
         );
-    }
-
-    #[test]
-    fn a_destination_that_could_be_read_as_something_else_is_refused() {
-        for destination in ["", "-oProxyCommand=id", "a b", "a\nb"] {
-            assert!(ssh(destination).is_err(), "{destination:?}");
-        }
     }
 }

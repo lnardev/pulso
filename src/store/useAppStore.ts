@@ -2,7 +2,7 @@ import { type Appearance, DEFAULT_APPEARANCE, parseAppearance } from "../lib/app
 import { create } from "zustand";
 import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from "../lib/preferences";
 import { type Direction, paneIds, resizeSplit, splitPane } from "../lib/panes";
-import type { Agent, AppConfig, Workspace } from "../lib/tauri";
+import type { Agent, AppConfig, Machine, Workspace } from "../lib/tauri";
 import { arrange, type Panes, paneOf, panesOf, withPanes } from "./arrange";
 
 export type PanelSide = "left" | "right";
@@ -43,6 +43,9 @@ export interface FileTab {
 }
 
 interface AppState extends AppConfig {
+  machines: Machine[];
+  addMachine: (name: string, destination: string, port: number | null) => void;
+  removeMachine: (id: string) => void;
   activeWorkspaceId: string | null;
   notice: string | null;
   applyConfig: (config: AppConfig) => void;
@@ -185,6 +188,9 @@ export const useAppStore = create<AppState>()((set) => {
 
   return {
   workspaces: [],
+  machines: [],
+  addMachine: (name, destination, port) => set((state) => ({ machines: [...state.machines, { id: crypto.randomUUID(), name, destination, port }] })),
+  removeMachine: (id) => set((state) => ({ machines: state.machines.filter((machine) => machine.id !== id) })),
   ide: null,
   shell: null,
   activeWorkspaceId: null,
@@ -193,7 +199,7 @@ export const useAppStore = create<AppState>()((set) => {
   preferences: DEFAULT_PREFERENCES,
   usLayout: false,
   alerts: [],
-  applyConfig: (config) => set({ ...config, appearance: parseAppearance(config.appearance), preferences: parsePreferences(config.preferences) }),
+  applyConfig: (config) => set({ ...config, machines: config.machines ?? [], appearance: parseAppearance(config.appearance), preferences: parsePreferences(config.preferences) }),
   setPreferences: (change) => set((state) => ({ preferences: parsePreferences({ ...state.preferences, ...change }) })),
   setUsLayout: (usLayout) => set({ usLayout }),
   pushAlert: (tabId, text) => set((state) => ({ alerts: [...state.alerts, { id: crypto.randomUUID(), tabId, text }].slice(-MAX_ALERTS) })),

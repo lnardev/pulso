@@ -8,6 +8,7 @@ use pulso_daemon::{
 pub use pulso_daemon::{Foreground, PtySink};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::machines::Target;
 use crate::remote::{self, Remotes};
 use crate::{agents, config, hooks};
 
@@ -214,11 +215,11 @@ pub fn pty_spawn(
     cwd: String,
     cols: u16,
     rows: u16,
-    machine: Option<String>,
+    machine: Option<Target>,
 ) -> Result<(), String> {
     // On another machine the shell starts in the home directory there.
-    if let Some(destination) = machine {
-        let dial = remote::ssh(&destination)?;
+    if let Some(target) = machine {
+        let dial = remote::ssh(target)?;
         let sink = EventSink {
             app,
             id: session_id.clone(),
