@@ -21,8 +21,10 @@ Built with Tauri 2, Rust, React and xterm.js.
 | System | As the app | As a remote machine |
 | :--- | :--- | :--- |
 | macOS | Yes | The daemon builds; installing it on a remote Mac has not been tested |
-| Linux | Builds and passes its tests; not tried on a desktop | Yes |
-| Windows | Builds; not tried on a desktop | No |
+| Linux (x86_64) | Yes | Yes (x86_64, aarch64) |
+| Windows (x86_64) | Yes | No |
+
+The Linux and Windows apps are new: they are built by GitHub Actions and have not been tried on a real desktop yet. On Windows, agents are not detected.
 
 ## Download
 

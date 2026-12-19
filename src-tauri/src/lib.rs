@@ -13,6 +13,7 @@ mod process;
 mod project;
 mod pty;
 mod remote;
+mod tree;
 mod watch;
 
 use tauri::Manager;

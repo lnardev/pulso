@@ -300,7 +300,8 @@ pub fn pty_kill(manager: State<'_, PtyManager>, session_id: String) -> Result<()
     manager.kill(&session_id)
 }
 
-#[cfg(test)]
+// These rely on Unix programs and permissions.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::process::Stdio;

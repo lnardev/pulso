@@ -134,7 +134,7 @@ pub fn search_files(root: &Path, query: &str) -> Result<Vec<String>, String> {
         .into_iter()
         .filter(|path| path.to_lowercase().contains(&query))
         .map(|path| {
-            let name = path.rsplit('/').next().unwrap_or_default().to_lowercase();
+            let name = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().to_lowercase();
             (!name.contains(&query), path)
         })
         .collect();
@@ -163,7 +163,8 @@ pub fn fs_search_files(root: String, query: String) -> Result<Vec<String>, Strin
     search_files(Path::new(&root), &query)
 }
 
-#[cfg(test)]
+// These rely on Unix programs and permissions.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
@@ -353,5 +354,25 @@ mod tests {
         let found = search_files(&tree("limit", &files), "file").expect("search");
         assert_eq!(found.len(), 200);
         assert_eq!(found[199], "file-199");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn windows_search_puts_matches_in_the_file_name_first() {
+        let root = std::env::temp_dir().join(format!("pulso-search-{}", std::process::id()));
+        for file in [r"api\other.rs", r"zz\api.rs"] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+            fs::write(path, "").expect("file");
+        }
+
+        let found = search_files(&root, "api").expect("search");
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(found, [r"zz\api.rs", r"api\other.rs"]);
     }
 }

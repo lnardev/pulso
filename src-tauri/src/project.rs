@@ -1,7 +1,7 @@
 //! Finds, creates and clones the folders that are opened as projects.
 use crate::files::entry_name;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{is_separator, Component, Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -26,7 +26,7 @@ pub struct Folder {
 fn expand(text: &str, home: &Path) -> PathBuf {
     match text.strip_prefix('~') {
         Some("") => home.to_path_buf(),
-        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        Some(rest) if rest.starts_with(is_separator) => home.join(rest.trim_start_matches(is_separator)),
         _ => PathBuf::from(text),
     }
 }
@@ -66,9 +66,10 @@ fn children(dir: &Path, hidden: bool, wanted: impl Fn(&str) -> bool) -> Vec<Path
 /// The folders that complete what was typed after its last slash.
 fn completions(typed: &str, home: &Path) -> Vec<PathBuf> {
     // Split as text: a path would read a final `.` or `..` as something else.
-    let (before, prefix) = match typed.rsplit_once('/') {
-        Some(("", prefix)) => ("/", prefix),
-        Some(parts) => parts,
+    let (before, prefix) = match typed.rfind(is_separator) {
+        // A root keeps its separator: without it `C:` would mean another folder.
+        Some(at) if at == 0 || typed[..at].ends_with(':') => (&typed[..=at], &typed[at + 1..]),
+        Some(at) => (&typed[..at], &typed[at + 1..]),
         None => (typed, ""),
     };
     let mut dir: PathBuf = expand(before, home).components().collect();
@@ -94,7 +95,8 @@ fn completions(typed: &str, home: &Path) -> Vec<PathBuf> {
 /// Folders to open: completions of a typed path, or else those whose name holds
 /// `query` next to the known projects, in `~/Projects` and in the home directory.
 pub fn suggest(query: &str, roots: &[String], home: &Path) -> Vec<Folder> {
-    let found = if query.starts_with(['/', '~']) {
+    let typed_path = query.starts_with('~') || query.starts_with(is_separator) || Path::new(query).is_absolute();
+    let found = if typed_path {
         completions(query, home)
     } else {
         let needle = query.to_lowercase();
@@ -339,5 +341,27 @@ mod tests {
         for (name, value) in [("SSH_ASKPASS_REQUIRE", "force"), ("SSH_ASKPASS", "false"), ("GIT_TERMINAL_PROMPT", "0")] {
             assert!(set.contains(&(OsStr::new(name), Some(OsStr::new(value)))), "{name}");
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn windows_paths_typed_in_full_or_from_home_are_completed() {
+        let home = std::env::temp_dir().join(format!("pulso-home-{}", std::process::id()));
+        let wanted = home.join("alpha");
+        fs::create_dir_all(&wanted).expect("folder");
+        let wanted = wanted.to_string_lossy().into_owned();
+        let typed = format!(r"{}\al", home.display());
+
+        let found: Vec<Vec<String>> = [typed.as_str(), r"~\al"]
+            .iter()
+            .map(|query| suggest(query, &[], &home).into_iter().map(|folder| folder.path).collect())
+            .collect();
+        let _ = fs::remove_dir_all(&home);
+
+        assert_eq!(found, [vec![wanted.clone()], vec![wanted]]);
     }
 }

@@ -118,7 +118,8 @@ pub fn open_in_ide(
     open(manager.default_shell(), &ide, Path::new(&path))
 }
 
-#[cfg(test)]
+// These rely on Unix programs and permissions.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;

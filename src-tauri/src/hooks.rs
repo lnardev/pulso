@@ -219,7 +219,8 @@ pub fn hooks_uninstall(app: AppHandle) -> Result<(), String> {
     uninstall(&settings_path(&app)?)
 }
 
-#[cfg(test)]
+// These rely on Unix programs and permissions.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};

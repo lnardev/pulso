@@ -381,7 +381,8 @@ pub fn machine_stop(
     stop(&running, Path::new("ssh"), &target)
 }
 
-#[cfg(test)]
+// These rely on Unix programs and permissions.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
