@@ -1,15 +1,20 @@
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::process::Command;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
-use pulso_daemon::{is_valid_id, resolve_shell, Launch, Sessions};
+use pulso_daemon::{
+    is_valid_id, resolve_shell, Launch, Link, RemoteSession, RemoteSink, Sessions, Timing,
+};
 pub use pulso_daemon::{Foreground, PtySink};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::remote::{self, Remotes};
 use crate::{agents, config, hooks};
 
 pub struct PtyManager {
     shell: String,
     sessions: Sessions,
+    remotes: Mutex<Remotes>,
     /// Where each session's agent hooks report, one file per session.
     agent_dir: OnceLock<PathBuf>,
 }
@@ -39,6 +44,7 @@ impl PtyManager {
         Self {
             shell: shell.into(),
             sessions: Sessions::default(),
+            remotes: Mutex::default(),
             agent_dir: OnceLock::new(),
         }
     }
@@ -102,20 +108,68 @@ impl PtyManager {
             .spawn(id, launch, Reporting { sink, agent_file })
     }
 
+    fn remotes(&self) -> MutexGuard<'_, Remotes> {
+        self.remotes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Opens a session through `dial`; the other calls then work on it by id.
+    pub fn spawn_remote(
+        &self,
+        id: &str,
+        dial: impl Fn() -> Command + Send + 'static,
+        cols: u16,
+        rows: u16,
+        sink: impl RemoteSink,
+    ) -> Result<(), String> {
+        if !is_valid_id(id) {
+            return Err("invalid session id".into());
+        }
+        let mut remotes = self.remotes();
+        if remotes.get(id).is_some() {
+            return Err("session already exists".into());
+        }
+        let session = RemoteSession::open(dial, id, cols, rows, Timing::default(), sink);
+        remotes.insert(id, session);
+        Ok(())
+    }
+
+    /// For when the app closes.
+    pub fn detach_remotes(&self) {
+        self.remotes().detach_all();
+    }
+
     pub fn write(&self, id: &str, data: &str) -> Result<(), String> {
-        self.sessions.write(id, data)
+        match self.remotes().get(id) {
+            Some(remote) => remote.write(data),
+            None => self.sessions.write(id, data),
+        }
     }
 
     /// Reports output the frontend has finished processing.
     pub fn ack(&self, id: &str, bytes: usize) -> Result<(), String> {
-        self.sessions.ack(id, bytes)
+        match self.remotes().get(id) {
+            Some(remote) => {
+                remote.ack(bytes);
+                Ok(())
+            }
+            None => self.sessions.ack(id, bytes),
+        }
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
-        self.sessions.resize(id, cols, rows)
+        match self.remotes().get(id) {
+            Some(remote) => {
+                remote.resize(cols, rows);
+                Ok(())
+            }
+            None => self.sessions.resize(id, cols, rows),
+        }
     }
 
     pub fn kill(&self, id: &str) -> Result<(), String> {
+        if self.remotes().kill(id) {
+            return Ok(());
+        }
         self.sessions.kill(id)
     }
 }
@@ -142,6 +196,16 @@ impl PtySink for EventSink {
     }
 }
 
+impl RemoteSink for EventSink {
+    fn history(&self, bytes: Vec<u8>) {
+        let _ = self.app.emit(&format!("pty-history:{}", self.id), bytes);
+    }
+
+    fn link(&self, link: Link) {
+        let _ = self.app.emit(&format!("pty-link:{}", self.id), link);
+    }
+}
+
 #[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
@@ -150,7 +214,17 @@ pub fn pty_spawn(
     cwd: String,
     cols: u16,
     rows: u16,
+    machine: Option<String>,
 ) -> Result<(), String> {
+    // On another machine the shell starts in the home directory there.
+    if let Some(destination) = machine {
+        let dial = remote::ssh(&destination)?;
+        let sink = EventSink {
+            app,
+            id: session_id.clone(),
+        };
+        return manager.spawn_remote(&session_id, dial, cols, rows, sink);
+    }
     // An unreadable configuration must not stop terminals from opening.
     let preferred = config::path(&app)
         .and_then(|path| config::load(&path))
@@ -210,6 +284,7 @@ pub fn pty_kill(manager: State<'_, PtyManager>, session_id: String) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Stdio;
     use std::sync::mpsc::{Receiver, Sender};
     use std::time::{Duration, Instant};
 
@@ -271,6 +346,85 @@ mod tests {
 
     fn manager() -> PtyManager {
         PtyManager::with_shell("/bin/sh")
+    }
+
+    impl RemoteSink for Events {
+        fn history(&self, _: Vec<u8>) {}
+        fn link(&self, _: Link) {}
+    }
+
+    /// A transport that notes its pid and never answers.
+    fn silent(note: &Path) -> impl Fn() -> Command + Send + 'static {
+        let note = note.to_path_buf();
+        move || {
+            let mut command = Command::new("/bin/sh");
+            command
+                .args(["-c", "echo $$ > \"$0\"; exec sleep 30"])
+                .arg(&note);
+            command
+        }
+    }
+
+    fn pid_in(note: &Path) -> String {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let said = std::fs::read_to_string(note).unwrap_or_default();
+            if said.ends_with('\n') {
+                return said.trim().to_string();
+            }
+            assert!(Instant::now() < deadline, "the transport never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn is_running(pid: &str) -> bool {
+        let status = Command::new("/bin/kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status();
+        status.expect("kill -0").success()
+    }
+
+    #[test]
+    fn a_remote_session_takes_the_same_calls_as_a_local_one() {
+        let note = std::env::temp_dir().join(format!("pulso-remote-{}", std::process::id()));
+        let manager = manager();
+        let open = |id: &str| manager.spawn_remote(id, silent(&note), 80, 24, channel().0);
+        open("r").expect("spawn");
+
+        assert_eq!(open("r"), Err("session already exists".into()));
+        assert_eq!(open("a b"), Err("invalid session id".into()));
+        assert_eq!(manager.write("r", "x"), Err("not connected".into()));
+        assert_eq!(manager.ack("r", 1), Ok(()));
+        assert_eq!(manager.resize("r", 100, 30), Ok(()));
+        assert_eq!(manager.kill("r"), Ok(()));
+        assert_eq!(manager.write("r", "x"), Err("unknown session".into()));
+        manager.detach_remotes();
+        let _ = std::fs::remove_file(&note);
+    }
+
+    #[test]
+    fn closing_the_app_leaves_no_transport_behind() {
+        let temp = std::env::temp_dir();
+        let open_note = temp.join(format!("pulso-open-{}", std::process::id()));
+        let closed_note = temp.join(format!("pulso-closed-{}", std::process::id()));
+        let manager = manager();
+        for (id, note) in [("open", &open_note), ("closed", &closed_note)] {
+            manager
+                .spawn_remote(id, silent(note), 80, 24, channel().0)
+                .expect("spawn");
+        }
+        let pids = [pid_in(&open_note), pid_in(&closed_note)];
+        // Still on its way to being killed when the app quits.
+        manager.kill("closed").expect("kill");
+
+        manager.detach_remotes();
+
+        for pid in &pids {
+            assert!(!is_running(pid), "{pid} is still running");
+        }
+        let _ = std::fs::remove_file(&open_note);
+        let _ = std::fs::remove_file(&closed_note);
     }
 
     #[test]

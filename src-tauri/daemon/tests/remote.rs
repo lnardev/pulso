@@ -1,0 +1,290 @@
+//! A remote session over `pulso-daemon connect`, standing in for SSH.
+#![cfg(unix)]
+
+mod common;
+
+use std::fs;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use common::{wait_until, Home, BINARY, TIMEOUT};
+use pulso_daemon::{send, Link, Message, Notice, PtySink, RemoteSession, RemoteSink, Timing};
+
+#[derive(Debug, PartialEq)]
+enum Event {
+    Output(Vec<u8>),
+    History(Vec<u8>),
+    Link(Link),
+    Exit,
+}
+
+struct Events(Sender<Event>);
+
+impl PtySink for Events {
+    fn output(&self, bytes: Vec<u8>) {
+        let _ = self.0.send(Event::Output(bytes));
+    }
+    fn exit(&self) {
+        let _ = self.0.send(Event::Exit);
+    }
+}
+
+impl RemoteSink for Events {
+    fn history(&self, bytes: Vec<u8>) {
+        let _ = self.0.send(Event::History(bytes));
+    }
+    fn link(&self, link: Link) {
+        let _ = self.0.send(Event::Link(link));
+    }
+}
+
+const QUICK: Timing = Timing {
+    handshake: Duration::from_secs(5),
+    first_retry: Duration::from_millis(100),
+    longest_retry: Duration::from_millis(400),
+};
+
+/// Runs `connect` through a shell that notes its pid, and refuses while the
+/// `down` file exists.
+fn dial(home: &Home) -> impl Fn() -> Command + Send + 'static {
+    let directory = home.0.clone();
+    move || {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args([
+                "-c",
+                "[ -e \"$HOME/down\" ] && { echo network is down >&2; exit 1; }\n\
+                 echo $$ > \"$HOME/transport\"; exec \"$0\" connect",
+                BINARY,
+            ])
+            .env("HOME", &directory)
+            .env("SHELL", "/bin/sh");
+        command
+    }
+}
+
+fn open(
+    dial: impl Fn() -> Command + Send + 'static,
+    timing: Timing,
+) -> (RemoteSession, Receiver<Event>) {
+    let (sender, events) = channel();
+    let session = RemoteSession::open(dial, "a", 80, 24, timing, Events(sender));
+    (session, events)
+}
+
+/// Gathers what arrives until `done` likes it.
+fn until(events: &Receiver<Event>, mut done: impl FnMut(&Event) -> bool) -> String {
+    let deadline = Instant::now() + TIMEOUT;
+    let mut seen = String::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let event = events.recv_timeout(left).expect("an event");
+        if let Event::Output(bytes) | Event::History(bytes) = &event {
+            seen.push_str(&String::from_utf8_lossy(bytes));
+        }
+        if done(&event) {
+            return seen;
+        }
+    }
+}
+
+fn read_until(events: &Receiver<Event>, needle: &str) {
+    let mut seen = String::new();
+    until(events, |event| {
+        if let Event::Output(bytes) | Event::History(bytes) = event {
+            seen.push_str(&String::from_utf8_lossy(bytes));
+        }
+        seen.contains(needle)
+    });
+}
+
+fn connected(events: &Receiver<Event>) {
+    until(events, |event| *event == Event::Link(Link::Connected));
+}
+
+fn reconnecting(events: &Receiver<Event>) -> String {
+    let mut reason = String::new();
+    until(events, |event| match event {
+        Event::Link(Link::Reconnecting(why)) => {
+            reason = why.clone();
+            true
+        }
+        _ => false,
+    });
+    reason
+}
+
+fn transport(home: &Home) -> String {
+    fs::read_to_string(home.0.join("transport"))
+        .expect("pid")
+        .trim()
+        .to_string()
+}
+
+fn signal(signal: &str, pid: &str) -> bool {
+    Command::new("/bin/kill")
+        .args([signal, pid])
+        .stderr(Stdio::null())
+        .status()
+        .expect("kill")
+        .success()
+}
+
+/// The daemon forgets a session once it has been killed.
+fn forgotten(home: &Home) -> bool {
+    let (session, events) = open_existing(home);
+    let gone = loop {
+        match events.recv_timeout(TIMEOUT).expect("an event") {
+            Event::Exit => break false,
+            Event::Link(Link::Connected) => break true,
+            _ => {}
+        }
+    };
+    // A fresh `create` succeeded, so the id was free.
+    session.kill();
+    gone
+}
+
+fn open_existing(home: &Home) -> (RemoteSession, Receiver<Event>) {
+    open(dial(home), QUICK)
+}
+
+#[test]
+fn it_behaves_as_a_terminal_and_is_forgotten_once_it_ends() {
+    let home = Home::new();
+    let (session, events) = open(dial(&home), QUICK);
+    connected(&events);
+    session.resize(101, 37);
+    session
+        .write("stty size; echo one_$((1))\n")
+        .expect("write");
+    read_until(&events, "one_1");
+    session.ack(10);
+    session.write("echo last_$((1)); exit\n").expect("write");
+
+    let said = until(&events, |event| *event == Event::Exit);
+
+    assert!(said.contains("last_1"), "{said:?}");
+    assert!(forgotten(&home));
+}
+
+#[test]
+fn a_dropped_transport_comes_back_with_the_history() {
+    let home = Home::new();
+    let (session, events) = open(dial(&home), QUICK);
+    connected(&events);
+    session.write("kept=yes; echo one_$((1))\n").expect("write");
+    read_until(&events, "one_1");
+
+    fs::write(home.0.join("down"), "").expect("cut");
+    assert!(signal("-KILL", &transport(&home)));
+    reconnecting(&events);
+    assert!(session.write("lost\n").is_err(), "input must not queue up");
+    assert!(reconnecting(&events).contains("network is down"));
+    fs::remove_file(home.0.join("down")).expect("mend");
+
+    let mut history = Vec::new();
+    until(&events, |event| {
+        if let Event::History(bytes) = event {
+            history = bytes.clone();
+        }
+        *event == Event::Link(Link::Connected)
+    });
+    assert!(String::from_utf8_lossy(&history).contains("one_1"));
+    session.write("echo two_$kept\n").expect("write");
+    read_until(&events, "two_yes");
+    session.kill();
+}
+
+#[test]
+fn closing_it_while_disconnected_kills_it_on_the_way_back() {
+    let home = Home::new();
+    let note = home.0.join("shell");
+    let (session, events) = open(dial(&home), QUICK);
+    connected(&events);
+    let command = format!("echo $$ > '{}'\n", note.display());
+    session.write(&command).expect("write");
+    wait_until("the shell writes its pid", || {
+        fs::read_to_string(&note).is_ok_and(|pid| pid.ends_with('\n'))
+    });
+    let shell = fs::read_to_string(&note).expect("pid").trim().to_string();
+
+    fs::write(home.0.join("down"), "").expect("cut");
+    assert!(signal("-KILL", &transport(&home)));
+    reconnecting(&events);
+    session.kill();
+    assert!(signal("-0", &shell), "nothing can have reached it yet");
+    fs::remove_file(home.0.join("down")).expect("mend");
+
+    wait_until("the shell is killed", || !signal("-0", &shell));
+}
+
+#[test]
+fn detaching_leaves_no_child_and_keeps_the_session() {
+    let home = Home::new();
+    let (session, events) = open(dial(&home), QUICK);
+    connected(&events);
+    session.write("kept=yes\n").expect("write");
+    let pid = transport(&home);
+
+    session.detach();
+
+    assert!(!signal("-0", &pid), "the transport is still there");
+    let (again, events) = open_existing(&home);
+    connected(&events);
+    again.write("echo still_$kept\n").expect("write");
+    read_until(&events, "still_yes");
+    again.kill();
+}
+
+#[test]
+fn a_transport_that_never_answers_is_given_up_on() {
+    let silent = || {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        command
+    };
+    let timing = Timing {
+        handshake: Duration::from_millis(200),
+        ..QUICK
+    };
+    let started = Instant::now();
+
+    let (session, events) = open(silent, timing);
+    assert!(
+        started.elapsed() < Duration::from_millis(100),
+        "open must not wait"
+    );
+    reconnecting(&events);
+
+    assert!(started.elapsed() < Duration::from_secs(5));
+    session.detach();
+}
+
+#[test]
+fn a_daemon_of_another_version_is_not_retried() {
+    let home = Home::new();
+    let reason = "this daemon speaks version 2, not 1".to_string();
+    let mut frame = Vec::new();
+    let reply = Notice::Reply {
+        seq: 1,
+        result: Err(reason.clone()),
+    };
+    send(&mut frame, &Message::Control(reply)).expect("frame");
+    let file = home.0.join("frame");
+    fs::write(&file, frame).expect("frame");
+    let newer = move || {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "cat \"$0\"; cat >/dev/null"])
+            .arg(&file);
+        command
+    };
+
+    let (_session, events) = open(newer, QUICK);
+
+    until(&events, |event| {
+        *event == Event::Link(Link::Failed(reason.clone()))
+    });
+}

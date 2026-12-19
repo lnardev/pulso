@@ -36,7 +36,7 @@ describe("TerminalPane", () => {
     await user.click(screen.getByRole("button", { name: "Close Terminal 1" }));
 
     expect(ipc.ptyKill).toHaveBeenCalledWith(ipc.onPtyOutput.mock.calls[0].at(0));
-    expect(ipc.unlisten).toHaveBeenCalledTimes(2);
+    expect(ipc.unlisten).toHaveBeenCalledTimes(3);
     expect(useAppStore.getState().activeTabId).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "New terminal" }));

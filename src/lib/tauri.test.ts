@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitCheckoutBranch, gitDiff, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyOutput, projectClone, projectCreate, projectFolders, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
+import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitCheckoutBranch, gitDiff, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyHistory, onPtyOutput, projectClone, projectCreate, projectFolders, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
 
 const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -38,6 +38,17 @@ describe("PTY IPC contract", () => {
 
     expect(event).toBe("pty-output:s1");
     expect(received).toEqual([new Uint8Array([226, 148, 128])]);
+  });
+
+  it("delivers the history of a remote session as bytes", async () => {
+    const received: Uint8Array[] = [];
+    await onPtyHistory("s1", (bytes) => received.push(bytes));
+
+    const [event, handler] = listen.mock.calls[0];
+    handler({ payload: [108, 115] });
+
+    expect(event).toBe("pty-history:s1");
+    expect(received).toEqual([new Uint8Array([108, 115])]);
   });
 
   it.each([

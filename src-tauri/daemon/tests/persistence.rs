@@ -5,57 +5,20 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+mod common;
+
+use common::{wait_until, Home};
 use pulso_daemon::{receive, send, Answer, Call, Message, Notice, Request, SessionInfo, VERSION};
 
-const BINARY: &str = env!("CARGO_BIN_EXE_pulso-daemon");
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A home directory of its own, so each test has its own daemon.
-struct Home(PathBuf);
-
-impl Home {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        // Short: a socket path has about a hundred bytes to fit in.
-        let path = std::env::temp_dir().join(format!("pd{}-{number}", std::process::id()));
-        fs::create_dir_all(&path).expect("home");
-        Self(path)
-    }
-
-    fn command(&self, subcommand: &str) -> Command {
-        let mut command = Command::new(BINARY);
-        command
-            .arg(subcommand)
-            .env("HOME", &self.0)
-            .env("SHELL", "/bin/sh");
-        command
-    }
-
-    fn run(&self, subcommand: &str) -> Output {
-        self.command(subcommand)
-            .stdin(Stdio::null())
-            .output()
-            .expect("run")
-    }
-
-    fn socket(&self) -> PathBuf {
-        self.0.join(".pulso/daemon.sock")
-    }
-}
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        // Leave no daemon behind; there may be none.
-        let _ = self.run("stop");
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn socket(home: &Home) -> PathBuf {
+    home.0.join(".pulso/daemon.sock")
 }
 
 /// A client talking through `pulso-daemon connect`.
@@ -173,14 +136,6 @@ impl Drop for Client {
     }
 }
 
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done() {
-        assert!(Instant::now() < deadline, "never happened: {what}");
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
 fn is_running(pid: &str) -> bool {
     Command::new("/bin/kill")
         .args(["-0", pid])
@@ -253,8 +208,8 @@ fn a_socket_left_by_a_dead_daemon_is_replaced() {
     let directory = home.0.join(".pulso");
     fs::create_dir(&directory).expect("directory");
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).expect("chmod");
-    drop(UnixListener::bind(home.socket()).expect("bind"));
-    assert!(home.socket().exists());
+    drop(UnixListener::bind(socket(&home)).expect("bind"));
+    assert!(socket(&home).exists());
 
     let mut client = Client::connect(&home);
     assert_eq!(client.sessions(), Vec::<String>::new());
@@ -291,7 +246,7 @@ fn stop_ends_every_session_and_the_daemon() {
 
     let stopped = home.run("stop");
     assert!(stopped.status.success(), "{stopped:?}");
-    assert!(!home.socket().exists());
+    assert!(!socket(&home).exists());
     wait_until("the shell ends", || !is_running(&shell));
 
     let again = home.run("stop");

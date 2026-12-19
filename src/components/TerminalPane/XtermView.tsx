@@ -4,7 +4,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { homeDir, onPtyExit, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../../lib/tauri";
+import { homeDir, onPtyExit, onPtyHistory, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../../lib/tauri";
 import { optionKeyHandler } from "../../lib/optionKey";
 import { terminalOptions } from "../../lib/themes";
 import { useTheme } from "../../lib/useAppearance";
@@ -22,6 +22,9 @@ function loadWebgl(terminal: Terminal): void {
     // Without WebGL, xterm keeps its DOM renderer.
   }
 }
+
+/** Clears the screen and its scrollback, in turn with what is being written. */
+const RESET_TERMINAL = "\x1bc";
 
 /** Binds one xterm instance to one PTY session inside `container`. */
 function startSession(container: HTMLElement, tabId: string, folder: string | null, onError: (message: string) => void) {
@@ -47,13 +50,23 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
     if (spawned) ptyResize(sessionId, next.cols, next.rows).catch(ignoreClosedSession);
   };
 
-  terminal.onData((data) => void ptyWrite(sessionId, data).catch(ignoreClosedSession));
+  // While history replays, what the terminal answers to it must not be typed.
+  let replaying = false;
+  terminal.onData((data) => {
+    if (!replaying) ptyWrite(sessionId, data).catch(ignoreClosedSession);
+  });
+
+  const replay = (bytes: Uint8Array): void => {
+    terminal.write(RESET_TERMINAL, () => (replaying = true));
+    terminal.write(bytes, () => (replaying = false));
+  };
 
   const write = (bytes: Uint8Array): void =>
     terminal.write(bytes, () => void ptyAck(sessionId, bytes.length).catch(ignoreClosedSession));
 
   const connect = async (): Promise<void> => {
     unlisteners.push(await onPtyOutput(sessionId, write));
+    unlisteners.push(await onPtyHistory(sessionId, replay));
     unlisteners.push(await onPtyExit(sessionId, () => useAppStore.getState().markExited(tabId)));
     const cwd = folder ?? (await homeDir());
     if (disposed) return;

@@ -11,6 +11,7 @@ mod ide;
 mod process;
 mod project;
 mod pty;
+mod remote;
 mod watch;
 
 use tauri::Manager;
@@ -72,6 +73,7 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 app.state::<process::Running>().stop_all();
+                app.state::<pty::PtyManager>().detach_remotes();
                 app.state::<watch::Watch>().stop();
             }
         });

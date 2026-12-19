@@ -1,10 +1,12 @@
 //! Terminals that do not depend on the window showing them.
 
+mod client;
 mod protocol;
 mod ring;
 mod server;
 mod session;
 
+pub use client::{Link, RemoteSession, RemoteSink, Timing};
 pub use protocol::{
     receive, send, Answer, Call, Message, Notice, Request, SessionInfo, MAX_FRAME, VERSION,
 };

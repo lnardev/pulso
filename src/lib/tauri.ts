@@ -214,5 +214,9 @@ export const ptyKill = (sessionId: string): Promise<void> => invoke("pty_kill", 
 export const onPtyOutput = (sessionId: string, handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> =>
   listen<number[]>(`pty-output:${sessionId}`, (event) => handler(new Uint8Array(event.payload)));
 
+/** Old output of a remote session, to show in place of what is there. */
+export const onPtyHistory = (sessionId: string, handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> =>
+  listen<number[]>(`pty-history:${sessionId}`, (event) => handler(new Uint8Array(event.payload)));
+
 export const onPtyExit = (sessionId: string, handler: () => void): Promise<UnlistenFn> =>
   listen(`pty-exit:${sessionId}`, () => handler());

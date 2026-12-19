@@ -15,9 +15,14 @@ export const ipc = {
   ptyAck: vi.fn(async () => {}),
   unlisten: vi.fn(),
   exitHandlers: [] as Array<() => void>,
+  historyHandlers: [] as Array<(bytes: Uint8Array) => void>,
   outputHandlers: [] as Array<(bytes: Uint8Array) => void>,
   onPtyOutput: vi.fn(async (_sessionId: string, handler: (bytes: Uint8Array) => void) => {
     ipc.outputHandlers.push(handler);
+    return ipc.unlisten;
+  }),
+  onPtyHistory: vi.fn(async (_sessionId: string, handler: (bytes: Uint8Array) => void) => {
+    ipc.historyHandlers.push(handler);
     return ipc.unlisten;
   }),
   onPtyExit: vi.fn(async (_sessionId: string, handler: () => void) => {
@@ -39,7 +44,9 @@ export class FakeTerminal {
   loadAddon(): void {}
   open(): void {}
   pendingWrites: Array<() => void> = [];
-  write(_bytes: Uint8Array, processed: () => void): void {
+  written: Array<Uint8Array | string> = [];
+  write(bytes: Uint8Array | string, processed: () => void = () => {}): void {
+    this.written.push(bytes);
     this.pendingWrites.push(processed);
   }
   focus(): void {}
@@ -49,7 +56,11 @@ export class FakeTerminal {
   attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void {
     this.keyHandler = handler;
   }
-  onData(): void {}
+  /** What the terminal would send as typed. */
+  type: (data: string) => void = () => {};
+  onData(handler: (data: string) => void): void {
+    this.type = handler;
+  }
   onTitleChange(handler: (title: string) => void): void {
     this.titleHandler = handler;
   }
@@ -79,6 +90,7 @@ export function resetTerminalMocks(): void {
   vi.clearAllMocks();
   ipc.exitHandlers.length = 0;
   ipc.outputHandlers.length = 0;
+  ipc.historyHandlers.length = 0;
   FakeTerminal.instances.length = 0;
   fit.dimensions = { cols: 80, rows: 24 };
   fit.observers.length = 0;
