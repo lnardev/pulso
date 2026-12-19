@@ -2,6 +2,8 @@
 name = "pulso"
 version = "0.1.0"
 edition = "2021"
+# The workspace has two binaries; this is the one `tauri dev` starts.
+default-run = "pulso"
 
 [workspace]
 members = ["daemon"]
