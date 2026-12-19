@@ -35,10 +35,9 @@ function sessionOf(tabId: string): { sessionId: string; machine: Machine | null;
   return { sessionId, machine: machines.find((entry) => entry.id === tab?.workspaceId) ?? null, resume: tab?.resumed ?? false };
 }
 
-/** Closing a tab ends its session; removing its machine only lets go of it. */
-function release(sessionId: string, machine: Machine | null): Promise<void> {
-  const removed = machine !== null && !useAppStore.getState().machines.some((entry) => entry.id === machine.id);
-  return removed ? ptyDetach(sessionId) : ptyKill(sessionId);
+/** Closing a tab ends its session; disconnecting or removing its machine only lets go of it. */
+function release(sessionId: string): Promise<void> {
+  return useAppStore.getState().released.has(sessionId) ? ptyDetach(sessionId) : ptyKill(sessionId);
 }
 
 /** Binds one xterm instance to one PTY session inside `container`. */
@@ -98,7 +97,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
       throw error;
     });
     spawned = true;
-    if (disposed) await release(sessionId, machine);
+    if (disposed) await release(sessionId);
     else if ((!unsized || fitted) && (terminal.cols !== cols || terminal.rows !== rows)) await ptyResize(sessionId, terminal.cols, terminal.rows);
   };
   connect()
@@ -129,7 +128,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
       cancelAnimationFrame(frame);
       observer.disconnect();
       unlisteners.splice(0).forEach((unlisten) => unlisten());
-      if (spawned) release(sessionId, machine).catch(ignoreClosedSession);
+      if (spawned) release(sessionId).catch(ignoreClosedSession);
       terminal.dispose();
     },
   };

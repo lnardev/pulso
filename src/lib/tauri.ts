@@ -56,6 +56,8 @@ export interface AppConfig {
 export const sshAliases = (): Promise<SshAlias[]> => invoke("ssh_aliases");
 
 export interface MachineProbe {
+  /** `null` for a system there is no daemon for. */
+  platform: string | null;
   daemon: "missing" | "outdated" | "ready";
 }
 
@@ -269,6 +271,12 @@ export const onPtyLink = (sessionId: string, handler: (link: PtyLink) => void): 
 export const ptyDetach = (sessionId: string): Promise<void> => invoke("pty_detach", { sessionId });
 
 export const machineSessions = (destination: string, port: number | null): Promise<string[]> => invoke("machine_sessions", { destination, port });
+
+/** Ends every session there and the daemon, which stays installed. */
+export const machineStop = (destination: string, port: number | null): Promise<void> => invoke("machine_stop", { destination, port });
+
+export const confirmStop = (name: string): Promise<boolean> =>
+  confirm(`Stop ${name}? Every terminal running there will be ended.`, { title: "Stop machine", kind: "warning" });
 
 export const confirmDisconnect = (name: string): Promise<boolean> =>
   confirm(`Remove ${name}? Its terminals will be disconnected and keep running there.`, { title: "Remove machine", kind: "warning" });

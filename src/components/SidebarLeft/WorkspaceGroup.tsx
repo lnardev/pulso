@@ -3,10 +3,11 @@ import { type MouseEvent, type ReactNode, useState } from "react";
 import { age } from "../../lib/age";
 import { confirmAndArchive } from "../../lib/confirmAndArchive";
 import { LABELS } from "../../lib/labels";
-import { restoreSessions } from "../../lib/remoteSessions";
 import { useContextMenu } from "../../lib/useContextMenu";
 import { tabLabel, type TerminalTab, useAppStore } from "../../store/useAppStore";
 import { NameField } from "../NameField";
+import { MachineDetails } from "./MachineDetails";
+import { MachineMenu, takeUp } from "./MachineMenu";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 
 const COLORS = ["bg-sky-700", "bg-violet-700", "bg-emerald-700", "bg-amber-700", "bg-rose-700", "bg-teal-700"];
@@ -60,17 +61,11 @@ function Labels({ ids }: { ids: string[] }) {
   ));
 }
 
-/** Choosing a machine also asks it for terminals it kept, saying why when it cannot. */
-function takeUp(id: string): void {
-  const { machines, setNotice } = useAppStore.getState();
-  const machine = machines.find((entry) => entry.id === id);
-  if (machine) restoreSessions(machine).catch((error: unknown) => setNotice(`${machine.name} could not be reached. ${String(error)}`));
-}
-
 /** The project's initial and name, which select it. */
-function ProjectName({ id, name, path, remote, unread, labels }: ProjectProps & { unread: boolean; labels: string[] }) {
+function ProjectName({ id, name, path, unread, labels }: ProjectProps & { unread: boolean; labels: string[] }) {
   const active = useAppStore((state) => state.activeWorkspaceId === id);
   const selectWorkspace = useAppStore((state) => state.selectWorkspace);
+  const machine = useAppStore((state) => state.machines.find((entry) => entry.id === id));
 
   return (
     <button
@@ -79,7 +74,8 @@ function ProjectName({ id, name, path, remote, unread, labels }: ProjectProps & 
       className={`flex h-9 min-w-0 flex-1 items-center gap-2 px-1 text-left text-sm ${active || unread ? "font-medium text-fg" : "text-muted"}`}
       onClick={() => {
         selectWorkspace(id);
-        if (remote && id !== null) takeUp(id);
+        // Choosing a machine also asks it for terminals it kept.
+        if (machine) takeUp(machine);
       }}
     >
       <span aria-hidden="true" className={`flex size-4 shrink-0 items-center justify-center rounded text-[10px] uppercase leading-none text-white ${colorOf(path)}`}>
@@ -105,9 +101,10 @@ function PickName({ id, name }: { id: string; name: string }) {
   );
 }
 
-/** A right click on a project opens its menu, and renaming happens in its row. */
+/** A right click on a project or a machine opens its menu; renaming happens in the row. */
 function useProjectMenu(id: string | null) {
   const workspace = useAppStore((state) => state.workspaces.find((entry) => entry.id === id));
+  const machine = useAppStore((state) => state.machines.find((entry) => entry.id === id));
   const context = useContextMenu();
   const renameWorkspace = useAppStore((state) => state.renameWorkspace);
   const named = (value: string | null, byKey: boolean): void => {
@@ -119,12 +116,13 @@ function useProjectMenu(id: string | null) {
     onMouseDown: (event: MouseEvent) => event.button === 2 && event.preventDefault(),
     onContextMenu: (event: MouseEvent) => {
       // Home has no menu, and the name field keeps the system's own.
-      if (!workspace || context.renaming) return;
+      const target = workspace ?? machine;
+      if (!target || context.renaming) return;
       event.preventDefault();
-      context.open(workspace.id, event.clientX, event.clientY);
+      context.open(target.id, event.clientX, event.clientY);
     },
   };
-  return { workspace, row, named, ...context };
+  return { workspace, machine, row, named, ...context };
 }
 
 /** The button at the end of a row: a new terminal on a machine, or archiving a project. */
@@ -148,13 +146,14 @@ function RowAction({ id, name, remote }: { id: string; name: string; remote?: bo
 }
 
 function ProjectRow({ id, name, path, remote, open, onFold }: RowProps) {
-  const { workspace, row, named, menu, renaming, close, rename } = useProjectMenu(id);
+  const { workspace, machine, row, named, menu, renaming, close, rename } = useProjectMenu(id);
   const selecting = useAppStore((state) => state.selection !== null);
+  const [details, setDetails] = useState(false);
   const Chevron = open ? ChevronDown : ChevronRight;
   const title = (): ReactNode => {
     if (selecting && id !== null && !remote) return <PickName id={id} name={name} />;
     if (renaming) return <NameField initial={name} label="Workspace name" onDone={named} />;
-    return <ProjectName id={id} name={name} path={path} remote={remote} unread={workspace?.unread ?? false} labels={workspace?.labels ?? []} />;
+    return <ProjectName id={id} name={name} path={path} unread={workspace?.unread ?? false} labels={workspace?.labels ?? []} />;
   };
 
   return (
@@ -168,6 +167,8 @@ function ProjectRow({ id, name, path, remote, open, onFold }: RowProps) {
       </div>
       {/* Beside the row, so a right click on the menu does not open it again. */}
       {menu && workspace && <WorkspaceMenu workspace={workspace} at={menu} onRename={() => rename(menu.key)} onClose={close} />}
+      {menu && machine && <MachineMenu machine={machine} at={menu} onDetails={() => setDetails(true)} onClose={close} />}
+      {details && machine && <MachineDetails machine={machine} onClose={() => setDetails(false)} />}
     </>
   );
 }

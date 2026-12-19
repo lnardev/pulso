@@ -37,6 +37,7 @@ pub fn run() {
             machines::machine_check,
             machines::machine_install,
             machines::machine_uninstall,
+            machines::machine_stop,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_ack,

@@ -95,6 +95,9 @@ const PROBE: &str = r#"sh -c 'echo "pulso-os $(uname -s) $(uname -m)"; if [ -x .
 /// replacing it leaves a running daemon as it is.
 const INSTALL: &str = r#"sh -c 'set -e; umask 077; mkdir -p .pulso/bin; chmod 700 .pulso; new=.pulso/bin/pulso-daemon.new.$$; trap "rm -f $new" EXIT; cat > $new; sum=$( { sha256sum $new || shasum -a 256 $new; } 2>/dev/null ); case "$sum" in CHECKSUM*) ;; *) echo "checksum mismatch: the upload was damaged" >&2; exit 1;; esac; chmod 700 $new; [ "$($new version)" = "BUILD" ] || { echo "the daemon in this build of Pulso is another version, or cannot run there" >&2; exit 1; }; mv $new .pulso/bin/pulso-daemon'"#;
 
+const STOP: &str =
+    r#"sh -c 'if [ -x .pulso/bin/pulso-daemon ]; then .pulso/bin/pulso-daemon stop; fi'"#;
+
 const UNINSTALL: &str = r#"sh -c 'if [ -x .pulso/bin/pulso-daemon ]; then .pulso/bin/pulso-daemon stop || exit 1; fi; rm -rf -- .pulso'"#;
 
 /// The daemon builds, by what `uname -s` and `uname -m` say.
@@ -160,6 +163,11 @@ pub fn install(
         .replace("CHECKSUM", &sha256(running, binary.clone())?)
         .replace("BUILD", &build());
     run(running, ssh, target, &script, Some(binary), INSTALL_TIMEOUT).map(drop)
+}
+
+/// Ends the sessions there and the daemon, which stays installed.
+pub fn stop(running: &Running, ssh: &Path, target: &Target) -> Result<(), String> {
+    run(running, ssh, target, STOP, None, CHECK_TIMEOUT).map(drop)
 }
 
 /// Ends the sessions there and removes what Pulso put on the machine.
@@ -346,6 +354,16 @@ pub fn machine_uninstall(
 ) -> Result<(), String> {
     let target = Target { destination, port };
     uninstall(&running, Path::new("ssh"), &target)
+}
+
+#[tauri::command(async)]
+pub fn machine_stop(
+    running: State<'_, Running>,
+    destination: String,
+    port: Option<u16>,
+) -> Result<(), String> {
+    let target = Target { destination, port };
+    stop(&running, Path::new("ssh"), &target)
 }
 
 #[cfg(test)]
@@ -556,6 +574,24 @@ mod tests {
         assert_eq!(platform("Linux", "aarch64"), Some("linux-aarch64"));
         assert_eq!(platform("Linux", "armv7l"), None);
         assert_eq!(platform("FreeBSD", "amd64"), None);
+    }
+
+    #[test]
+    fn stopping_asks_the_daemon_there_to_end_and_leaves_it_installed() {
+        let dir = ssh_dir("stop");
+        let ssh = machine(&dir, "");
+        stop(&Running::default(), &ssh, &target("box", None)).expect("nothing to stop");
+        let noting = format!(
+            "#!/bin/sh\n[ $1 = version ] && echo '{}' || echo $1 > asked\n",
+            build()
+        );
+        put(&ssh, noting.into_bytes()).expect("install");
+
+        stop(&Running::default(), &ssh, &target("box", None)).expect("stop");
+
+        let asked = fs::read_to_string(dir.join("home/asked")).expect("asked");
+        assert_eq!(asked, "stop\n");
+        assert_eq!(state(&ssh), DaemonState::Ready);
     }
 
     #[test]

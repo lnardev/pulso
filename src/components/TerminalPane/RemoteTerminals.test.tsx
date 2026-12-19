@@ -111,6 +111,85 @@ describe("the header over a remote terminal", () => {
   });
 });
 
+describe("the menu of a machine", () => {
+  async function pick(item: string): Promise<void> {
+    await userEvent.pointer({ keys: "[MouseRight]", target: within(group()).getByRole("button", { name: "nas" }) });
+    await userEvent.click(screen.getByRole("menuitem", { name: item }));
+  }
+
+  it("disconnects its terminals, which can be brought back", async () => {
+    open();
+    await newRemoteTerminal();
+    const sessionId = state().tabs[0].sessionId ?? "";
+    ipc.machineSessions.mockResolvedValue([sessionId]);
+
+    await pick("Disconnect");
+    expect(ipc.ptyDetach).toHaveBeenCalledWith(sessionId);
+    expect(ipc.ptyKill).not.toHaveBeenCalled();
+    expect(state().tabs).toEqual([]);
+
+    await pick("Refresh terminals");
+    expect(state().tabs.map((tab) => tab.sessionId)).toEqual([sessionId]);
+    act(() => state().closeTab(state().tabs[0].id));
+    expect(ipc.ptyKill).toHaveBeenCalledWith(sessionId);
+  });
+
+  it.each([
+    [true, 1, 0],
+    [false, 0, 1],
+  ])("stops the machine only when confirmed (%s)", async (confirmed, stops, left) => {
+    ipc.confirmStop.mockResolvedValue(confirmed);
+    open();
+    await newRemoteTerminal();
+
+    await pick("Stop…");
+
+    expect(ipc.confirmStop).toHaveBeenCalledWith("nas");
+    expect(ipc.machineStop).toHaveBeenCalledTimes(stops);
+    expect(state().tabs).toHaveLength(left);
+  });
+
+  it("says why a machine could not be stopped", async () => {
+    ipc.confirmStop.mockResolvedValue(true);
+    ipc.machineStop.mockRejectedValueOnce("connection refused");
+    open();
+
+    await pick("Stop…");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("connection refused");
+  });
+
+  it("shows how it is reached, what it runs and its daemon", async () => {
+    ipc.machineCheck.mockResolvedValue({ platform: "linux-aarch64", daemon: "ready" });
+    open();
+
+    await pick("Details");
+
+    const details = screen.getByRole("dialog", { name: "nas" });
+    expect(details).toHaveTextContent("leo@nas");
+    expect(details).toHaveTextContent("2222");
+    expect(await within(details).findByText("linux-aarch64")).toBeInTheDocument();
+    expect(details).toHaveTextContent("Installed");
+  });
+
+  it("shows why it does not answer", async () => {
+    ipc.machineCheck.mockRejectedValue("connection refused");
+    open();
+
+    await pick("Details");
+
+    expect(await within(screen.getByRole("dialog", { name: "nas" })).findByText("connection refused")).toBeInTheDocument();
+  });
+
+  it("removes it", async () => {
+    open();
+
+    await pick("Remove…");
+
+    expect(state().machines).toEqual([]);
+  });
+});
+
 describe("the sessions left on a machine", () => {
   it("come back without taking the focus, under their own ids", async () => {
     ipc.machineSessions.mockResolvedValue(["s1", "s2"]);
