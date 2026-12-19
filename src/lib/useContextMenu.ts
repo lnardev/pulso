@@ -6,8 +6,8 @@ interface OpenMenu {
   y: number;
 }
 
-/** Which tab has its menu open or is being renamed, and where the focus goes back to. */
-export function useTabMenu() {
+/** Which entry has its menu open or is being renamed, and where the focus goes back to. */
+export function useContextMenu() {
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const before = useRef<Element | null>(null);

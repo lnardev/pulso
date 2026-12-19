@@ -4,11 +4,12 @@ import { gitPush, type GitStatus, type Workspace } from "../../lib/tauri";
 import { useDismiss } from "../../lib/useDismiss";
 import { isBusy, useGitStore } from "../../store/useGitStore";
 import { CommitDialog } from "./CommitDialog";
+import { CreatePrDialog } from "./CreatePrDialog";
 import { GitMenu } from "./GitMenu";
 import { GitResult } from "./GitResult";
 import { MergeDialog } from "./MergeDialog";
 
-type DialogKind = "commit" | "merge";
+type DialogKind = "commit" | "merge" | "pr";
 
 /** The status of the folder, read again when the window gets the focus back. */
 function useFolderStatus(folder: string): GitStatus | null | undefined {
@@ -103,9 +104,10 @@ export function GitButton({ workspace }: { workspace: Workspace }) {
       {busy && <LoaderCircle size={14} aria-label="Git is working" className="animate-spin text-muted" />}
       <DueAction status={status} folder={folder} onPress={() => setMenu(false)} onCommit={() => open("commit")} />
       <MenuToggle open={menu} disabled={busy} onToggle={() => setMenu(!menu)} />
-      {menu && <GitMenu workspace={workspace} onClose={() => setMenu(false)} onMerge={() => open("merge")} />}
+      {menu && <GitMenu workspace={workspace} onClose={() => setMenu(false)} onDialog={open} />}
       {dialog === "commit" && <CommitDialog folder={folder} files={status.files} onClose={close} />}
       {dialog === "merge" && <MergeDialog folder={folder} current={status.branch} onClose={close} />}
+      {dialog === "pr" && <CreatePrDialog folder={folder} status={status} onClose={close} />}
       {!dialog && <GitResult folder={folder} />}
     </div>
   );

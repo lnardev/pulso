@@ -69,6 +69,16 @@ interface AppState extends AppConfig {
   /** Hides the workspace and closes its terminals. */
   archiveWorkspace: (id: string) => void;
   restoreWorkspace: (id: string) => void;
+  /** An empty name leaves the one it has. */
+  renameWorkspace: (id: string, name: string) => void;
+  togglePinned: (id: string) => void;
+  markUnread: (id: string) => void;
+  toggleLabel: (id: string, label: string) => void;
+  /** The projects ticked to act on together; `null` outside that mode. */
+  selection: string[] | null;
+  /** Ticks or unticks a project, starting the selection with it. */
+  toggleSelected: (id: string) => void;
+  endSelection: () => void;
   tabs: TerminalTab[];
   activeTabId: string | null;
   nextTabNumber: number;
@@ -102,8 +112,16 @@ const folderName = (path: string): string => path.split("/").filter(Boolean).pop
 const inWorkspace = (tabs: TerminalTab[], workspaceId: string | null): TerminalTab[] =>
   tabs.filter((tab) => tab.workspaceId === workspaceId);
 
-const setArchived = (workspaces: Workspace[], id: string, archived: boolean): Workspace[] =>
-  workspaces.map((workspace) => (workspace.id === id ? { ...workspace, archived } : workspace));
+const updateWorkspace = (workspaces: Workspace[], id: string, change: Partial<Workspace>): Workspace[] =>
+  workspaces.map((workspace) => (workspace.id === id ? { ...workspace, ...change } : workspace));
+
+/** Looking at a project clears its mark; the same list comes back when it had none. */
+const seen = (workspaces: Workspace[], id: string | null): Workspace[] => {
+  const marked = workspaces.find((workspace) => workspace.id === id && workspace.unread);
+  return marked ? updateWorkspace(workspaces, marked.id, { unread: false }) : workspaces;
+};
+
+const toggled = (list: string[], item: string): string[] => (list.includes(item) ? list.filter((other) => other !== item) : [...list, item]);
 
 const activate = (tabs: TerminalTab[], workspaceId: string | null) => ({
   activeWorkspaceId: workspaceId,
@@ -152,15 +170,15 @@ export const useAppStore = create<AppState>()((set) => ({
   addWorkspace: (path) =>
     set((state) => {
       const known = state.workspaces.find((workspace) => workspace.path === path);
-      if (known?.archived) return { workspaces: setArchived(state.workspaces, known.id, false), ...activate(state.tabs, known.id) };
+      if (known?.archived) return { workspaces: updateWorkspace(state.workspaces, known.id, { archived: false }), ...activate(state.tabs, known.id) };
       if (known) return activate(state.tabs, known.id);
       const workspace: Workspace = { id: crypto.randomUUID(), name: folderName(path), path, archived: false };
       return { workspaces: [...state.workspaces, workspace], ...activate(state.tabs, workspace.id) };
     }),
-  selectWorkspace: (id) => set((state) => activate(state.tabs, id)),
+  selectWorkspace: (id) => set((state) => ({ workspaces: seen(state.workspaces, id), ...activate(state.tabs, id) })),
   archiveWorkspace: (id) =>
     set((state) => {
-      const workspaces = setArchived(state.workspaces, id, true);
+      const workspaces = updateWorkspace(state.workspaces, id, { archived: true });
       const tabs = state.tabs.filter((tab) => tab.workspaceId !== id);
       const files = state.files.filter((file) => file.workspaceId !== id);
       if (state.activeWorkspaceId !== id) return { workspaces, tabs, files };
@@ -168,7 +186,21 @@ export const useAppStore = create<AppState>()((set) => ({
       return { workspaces, tabs, files, ...activate(tabs, next) };
     }),
   restoreWorkspace: (id) =>
-    set((state) => ({ workspaces: setArchived(state.workspaces, id, false), ...activate(state.tabs, id) })),
+    set((state) => ({ workspaces: updateWorkspace(state.workspaces, id, { archived: false }), ...activate(state.tabs, id) })),
+  renameWorkspace: (id, name) =>
+    set((state) => (name.trim() === "" ? {} : { workspaces: updateWorkspace(state.workspaces, id, { name: name.trim() }) })),
+  togglePinned: (id) =>
+    set((state) => ({
+      workspaces: updateWorkspace(state.workspaces, id, { pinned: !state.workspaces.find((workspace) => workspace.id === id)?.pinned }),
+    })),
+  markUnread: (id) => set((state) => ({ workspaces: updateWorkspace(state.workspaces, id, { unread: true }) })),
+  toggleLabel: (id, label) =>
+    set((state) => ({
+      workspaces: updateWorkspace(state.workspaces, id, { labels: toggled(state.workspaces.find((workspace) => workspace.id === id)?.labels ?? [], label) }),
+    })),
+  selection: null,
+  toggleSelected: (id) => set((state) => ({ selection: toggled(state.selection ?? [], id) })),
+  endSelection: () => set({ selection: null }),
   leftCollapsed: false,
   rightCollapsed: false,
   tabs: [],
@@ -188,11 +220,10 @@ export const useAppStore = create<AppState>()((set) => ({
       return { tabs: [...state.tabs, tab], activeTabId: tab.id, shownFile: null, nextTabNumber: state.nextTabNumber + 1 };
     }),
   selectTab: (id) =>
-    set((state) => ({
-      activeTabId: id,
-      activeWorkspaceId: state.tabs.find((tab) => tab.id === id)?.workspaceId ?? null,
-      shownFile: null,
-    })),
+    set((state) => {
+      const workspaceId = state.tabs.find((tab) => tab.id === id)?.workspaceId ?? null;
+      return { activeTabId: id, activeWorkspaceId: workspaceId, shownFile: null, workspaces: seen(state.workspaces, workspaceId) };
+    }),
   closeTab: (id) =>
     set((state) => {
       const closing = state.tabs.find((tab) => tab.id === id);

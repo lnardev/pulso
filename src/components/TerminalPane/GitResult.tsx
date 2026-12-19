@@ -21,7 +21,8 @@ export function GitResult({ folder }: { folder: string }) {
     <div ref={wrapper} className="absolute right-0 top-full z-20 mt-1 w-96 max-w-[70vw] rounded-md border border-border bg-surface p-2 shadow-lg">
       <pre
         role={error ? "alert" : "status"}
-        className={`max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs ${error ? "text-red-400" : "text-muted"}`}
+        // The address of a new pull request is there to be copied.
+        className={`max-h-64 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-xs ${error ? "text-red-400" : "text-muted"}`}
       >
         {error ?? (result.output?.split("\n").slice(-LINES).join("\n") || "Done")}
       </pre>

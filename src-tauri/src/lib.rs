@@ -2,6 +2,7 @@ mod agents;
 mod config;
 mod files;
 mod fonts;
+mod gh;
 mod keyboard;
 mod git;
 mod git_actions;
@@ -35,6 +36,7 @@ pub fn run() {
             config::config_load,
             config::config_save,
             ide::open_in_ide,
+            ide::open_in_file_manager,
             files::fs_read_dir,
             files::fs_read_file,
             files::fs_search_files,
@@ -54,6 +56,8 @@ pub fn run() {
             git_actions::git_pull_and_push,
             git_actions::git_update_from_main,
             git_actions::git_merge_locally,
+            gh::gh_pr_prefill,
+            gh::gh_pr_create,
             hooks::hooks_installed,
             hooks::hooks_install,
             hooks::hooks_uninstall

@@ -4,6 +4,12 @@ import { useGitStore } from "../../store/useGitStore";
 
 const ITEM = "w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover";
 
+/** What needs a window first. */
+const DIALOGS = [
+  { label: "Merge locally…", kind: "merge" },
+  { label: "Create PR…", kind: "pr" },
+] as const;
+
 const ACTIONS = [
   { label: "Pull", action: gitPull },
   { label: "Push", action: gitPush },
@@ -14,10 +20,10 @@ const ACTIONS = [
 interface Props {
   workspace: Workspace;
   onClose: () => void;
-  onMerge: () => void;
+  onDialog: (kind: (typeof DIALOGS)[number]["kind"]) => void;
 }
 
-export function GitMenu({ workspace, onClose, onMerge }: Props) {
+export function GitMenu({ workspace, onClose, onDialog }: Props) {
   const run = useGitStore((state) => state.run);
   const { id, name, path } = workspace;
   const choose = (task: () => unknown) => (): void => {
@@ -32,9 +38,11 @@ export function GitMenu({ workspace, onClose, onMerge }: Props) {
           {label}
         </button>
       ))}
-      <button type="button" role="menuitem" className={ITEM} onClick={choose(onMerge)}>
-        Merge locally…
-      </button>
+      {DIALOGS.map(({ label, kind }) => (
+        <button key={kind} type="button" role="menuitem" className={ITEM} onClick={choose(() => onDialog(kind))}>
+          {label}
+        </button>
+      ))}
       <hr className="my-1 border-border" />
       <button type="button" role="menuitem" className={ITEM} onClick={choose(() => confirmAndArchive(id, name))}>
         Archive workspace

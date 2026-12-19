@@ -66,7 +66,7 @@ impl Drop for Scratch {
 
 /// The PATH of the user's login shell. Hooks call programs that an app opened
 /// from the desktop would not find.
-fn login_path(shell: &str, running: &Running) -> Option<String> {
+pub(crate) fn login_path(shell: &str, running: &Running) -> Option<String> {
     let mut command = Command::new(shell);
     command
         .args(["-l", "-c", r#"printf '\nPULSO_PATH=%s\n' "$PATH""#])
@@ -380,7 +380,7 @@ impl Repo {
     }
 
     /// The branch `origin` calls its default, else `main` or `master`.
-    fn base_branch(&self) -> Result<String, String> {
+    pub(crate) fn base_branch(&self) -> Result<String, String> {
         const PREFIX: &str = "refs/remotes/origin/";
         let head = text(&self.root, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
         let named = head.ok().and_then(|head| head.trim_end().strip_prefix(PREFIX).map(str::to_string));

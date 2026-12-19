@@ -1,9 +1,9 @@
 import { Plus, X } from "lucide-react";
+import { useContextMenu } from "../../lib/useContextMenu";
 import { useAppStore } from "../../store/useAppStore";
-import { NameField } from "./NameField";
+import { NameField } from "../NameField";
 import { TabMenu } from "./TabMenu";
 import { type BarTab, useBarTabs } from "./useBarTabs";
-import { useTabMenu } from "./useTabMenu";
 
 interface TabProps {
   tab: BarTab;
@@ -28,7 +28,7 @@ function Tab({ tab, renaming, onMenu, onNamed }: TabProps) {
       }}
     >
       {renaming ? (
-        <NameField label={label} onDone={onNamed} />
+        <NameField initial={label} label="Tab name" onDone={onNamed} />
       ) : (
         <button type="button" role="tab" aria-selected={selected} title={title} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left text-sm" onClick={tab.select}>
           {icon}
@@ -46,7 +46,7 @@ function Tab({ tab, renaming, onMenu, onNamed }: TabProps) {
 export function TabBar() {
   const tabs = useBarTabs();
   const addTab = useAppStore((state) => state.addTab);
-  const { menu, renaming, open, close, rename, endRename } = useTabMenu();
+  const { menu, renaming, open, close, rename, endRename } = useContextMenu();
   const chosen = tabs.findIndex((tab) => tab.key === menu?.key);
 
   return (

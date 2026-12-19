@@ -1,19 +1,16 @@
 import { Plus } from "lucide-react";
+import type { Workspace } from "../../lib/tauri";
 import { useNow } from "../../lib/useNow";
 import { useAppStore } from "../../store/useAppStore";
+import { SelectionBar } from "./SelectionBar";
 import { WorkspaceGroup } from "./WorkspaceGroup";
 
-export function WorkspaceList() {
-  const workspaces = useAppStore((state) => state.workspaces);
-  const tabs = useAppStore((state) => state.tabs);
+/** The title of the list, its add button and what went wrong last. */
+function Heading() {
   const notice = useAppStore((state) => state.notice);
-  const visible = workspaces.filter((workspace) => !workspace.archived);
-  const showHome = visible.length === 0 || tabs.some((tab) => tab.workspaceId === null);
-  // One clock for every terminal's age.
-  const now = useNow(30_000);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-2">
+    <>
       <div className="flex items-center justify-between py-1 pl-1">
         <h2 className="text-xs text-muted">Workspaces</h2>
         <button type="button" className="icon-button" aria-label="Add workspace" title="Add workspace" onClick={() => useAppStore.getState().setAddingProject(true)}>
@@ -25,9 +22,32 @@ export function WorkspaceList() {
           {notice}
         </p>
       )}
-      {visible.map((workspace) => (
-        <WorkspaceGroup key={workspace.id} id={workspace.id} name={workspace.name} path={workspace.path} now={now} />
-      ))}
+    </>
+  );
+}
+
+export function WorkspaceList() {
+  const workspaces = useAppStore((state) => state.workspaces);
+  const tabs = useAppStore((state) => state.tabs);
+  const selection = useAppStore((state) => state.selection);
+  const visible = workspaces.filter((workspace) => !workspace.archived);
+  const showHome = visible.length === 0 || tabs.some((tab) => tab.workspaceId === null);
+  // One clock for every terminal's age.
+  const now = useNow(30_000);
+  const pinned = visible.filter((workspace) => workspace.pinned);
+  const group = ({ id, name, path }: Workspace) => <WorkspaceGroup key={id} id={id} name={name} path={path} now={now} />;
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-2">
+      {selection && <SelectionBar picked={visible.filter((workspace) => selection.includes(workspace.id))} />}
+      {pinned.length > 0 && (
+        <>
+          <h2 className="py-1 pl-1 text-xs text-muted">Pinned</h2>
+          {pinned.map(group)}
+        </>
+      )}
+      <Heading />
+      {visible.filter((workspace) => !workspace.pinned).map(group)}
       {showHome && <WorkspaceGroup id={null} name="Home" now={now} />}
     </div>
   );

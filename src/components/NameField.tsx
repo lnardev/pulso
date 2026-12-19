@@ -1,14 +1,16 @@
 import { useRef, useState } from "react";
 
 interface Props {
+  initial: string;
+  /** What the field is for, as read aloud. */
   label: string;
   /** `name` is `null` when nothing is to change; `byKey` says how the field was left. */
   onDone: (name: string | null, byKey: boolean) => void;
 }
 
-/** The name of a tab, typed in its place. */
-export function NameField({ label, onDone }: Props) {
-  const [draft, setDraft] = useState(label);
+/** A name typed in the place where it is shown. */
+export function NameField({ initial, label, onDone }: Props) {
+  const [draft, setDraft] = useState(initial);
   // Giving the focus back blurs the field, which must not count as a second answer.
   const done = useRef(false);
   const finish = (name: string | null, byKey: boolean): void => {
@@ -20,7 +22,7 @@ export function NameField({ label, onDone }: Props) {
   return (
     <input
       autoFocus
-      aria-label="Tab name"
+      aria-label={label}
       className="h-full min-w-0 flex-1 rounded-md bg-bg px-2 text-sm text-fg"
       value={draft}
       onFocus={(event) => event.target.select()}

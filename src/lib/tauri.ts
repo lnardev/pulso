@@ -9,6 +9,12 @@ export interface Workspace {
   name: string;
   path: string;
   archived: boolean;
+  /** Listed above the rest. */
+  pinned?: boolean;
+  /** Marked by hand to come back to it; choosing it clears the mark. */
+  unread?: boolean;
+  /** Ids from `LABELS`. */
+  labels?: string[];
 }
 
 export interface AppConfig {
@@ -35,6 +41,8 @@ export const pickDirectory = (): Promise<string | null> => open({ directory: tru
 
 export const confirmArchive = (name: string): Promise<boolean> =>
   confirm(`Archive ${name}? Its running terminals will be closed.`, { title: "Archive workspace", kind: "warning" });
+
+export const openInFileManager = (path: string): Promise<void> => invoke("open_in_file_manager", { path });
 
 export const openInIde = (path: string, ide: string): Promise<void> => invoke("open_in_ide", { path, ide });
 
@@ -139,6 +147,18 @@ export const gitPush = (cwd: string): Promise<string> => invoke("git_push", { cw
 export const gitPull = (cwd: string): Promise<string> => invoke("git_pull", { cwd });
 
 export const gitPullAndPush = (cwd: string): Promise<string> => invoke("git_pull_and_push", { cwd });
+
+/** What the form of a new pull request starts with. */
+export interface PrPrefill {
+  title: string;
+  base: string | null;
+}
+
+export const ghPrPrefill = (cwd: string): Promise<PrPrefill> => invoke("gh_pr_prefill", { cwd });
+
+/** Resolves with what `gh` says, the new pull request's address included. */
+export const ghPrCreate = (cwd: string, title: string, body: string, draft: boolean): Promise<string> =>
+  invoke("gh_pr_create", { cwd, title, body, draft });
 
 export const gitUpdateFromMain = (cwd: string): Promise<string> => invoke("git_update_from_main", { cwd });
 
