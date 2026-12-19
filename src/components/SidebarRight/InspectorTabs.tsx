@@ -1,4 +1,4 @@
-import { FileDiff, Files, GitPullRequest, type LucideIcon } from "lucide-react";
+import { Diff, FileDiff, Files, GitPullRequest, type LucideIcon } from "lucide-react";
 
 export type InspectorView = "files" | "changes" | "diff";
 
@@ -13,12 +13,18 @@ const TABS: readonly Tab[] = [
   { view: "files", label: "Files", icon: Files },
   { view: "changes", label: "Changes", icon: FileDiff },
   { view: null, label: "Pull request", icon: GitPullRequest },
-  { view: "diff", label: "Diff", icon: FileDiff },
+  { view: "diff", label: "Diff", icon: Diff },
 ];
+
+/**
+ * In a narrow panel the tabs keep their icon, so they never scroll. The names
+ * stay readable to assistive technology.
+ */
+const labelFit = (selected: boolean): string => (selected ? "@max-[17rem]:sr-only" : "@max-[26rem]:sr-only");
 
 export function InspectorTabs({ active, onSelect }: { active: InspectorView; onSelect: (view: InspectorView) => void }) {
   return (
-    <div role="tablist" aria-label="Inspector views" className="flex min-w-0 gap-1 overflow-x-auto text-sm">
+    <div role="tablist" aria-label="Inspector views" className="flex min-w-0 gap-0.5 overflow-hidden text-sm">
       {TABS.map(({ view, label, icon: Icon }) => (
         <button
           key={label}
@@ -31,7 +37,7 @@ export function InspectorTabs({ active, onSelect }: { active: InspectorView; onS
           onClick={() => view && onSelect(view)}
         >
           <Icon size={14} aria-hidden />
-          {label}
+          <span className={labelFit(view === active)}>{label}</span>
         </button>
       ))}
     </div>

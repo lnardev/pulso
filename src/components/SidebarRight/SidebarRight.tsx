@@ -3,7 +3,6 @@ import { useAppStore } from "../../store/useAppStore";
 import { PanelToggle } from "../PanelToggle";
 import { ChangesView } from "./Changes/ChangesView";
 import { DiffTab, type OpenedDiff } from "./Changes/DiffTab";
-import { FileSearch } from "./FileSearch";
 import { FileTree } from "./FileTree";
 import { type InspectorView, InspectorTabs } from "./InspectorTabs";
 
@@ -14,7 +13,7 @@ export function SidebarRight() {
 
   return (
     <section aria-label="Inspector" className="flex h-full flex-col bg-surface">
-      <div data-tauri-drag-region className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-2">
+      <div data-tauri-drag-region className="@container flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-2">
         <InspectorTabs active={view} onSelect={setView} />
         <PanelToggle side="right" />
       </div>
@@ -24,9 +23,7 @@ export function SidebarRight() {
       {workspace && (
         // Hidden rather than unmounted, so the file tree keeps its open folders.
         <div hidden={view !== "files"} className="flex min-h-0 flex-1 flex-col">
-          <FileSearch key={workspace.id} root={workspace.path}>
-            <FileTree root={workspace.path} />
-          </FileSearch>
+          <FileTree key={workspace.id} root={workspace.path} />
         </div>
       )}
       {workspace && view !== "files" && (

@@ -67,6 +67,12 @@ const ON_LIGHT: Record<string, string> = {
   "--color-green-400": "#1a7f37",
   "--color-green-950": "#dafbe1",
   "--color-amber-400": "#9a6700",
+  "--color-icon-blue": "#0969da",
+  "--color-icon-green": "#1a7f37",
+  "--color-icon-orange": "#bc4c00",
+  "--color-icon-purple": "#8250df",
+  "--color-icon-red": "#cf222e",
+  "--color-icon-yellow": "#9a6700",
 };
 
 export function themeFor(appearance: Appearance, systemDark: boolean): Theme {

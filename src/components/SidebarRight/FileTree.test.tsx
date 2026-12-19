@@ -7,6 +7,8 @@ import { FileTree } from "./FileTree";
 const ipc = vi.hoisted(() => ({
   fsReadDir: vi.fn(),
   openInIde: vi.fn(async () => {}),
+  fsCreateFile: vi.fn(async () => {}),
+  projectCreate: vi.fn(async () => ""),
 }));
 vi.mock("../../lib/tauri", () => ipc);
 
@@ -67,6 +69,85 @@ describe("FileTree", () => {
     await userEvent.click(screen.getByRole("button", { name: "locked" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");
     expect(screen.getByRole("button", { name: "mi año.md" })).toBeInTheDocument();
+  });
+
+  const click = (name: string) => userEvent.click(screen.getByRole("button", { name }));
+
+  it("creates a file at the top of the project and reads the folder again", async () => {
+    render(<FileTree root="/code/api" />);
+    await button("src");
+    ipc.fsReadDir.mockClear();
+
+    await click("New file");
+    await userEvent.type(screen.getByRole("textbox", { name: "New file in api" }), "notes.txt{Enter}");
+
+    expect(ipc.fsCreateFile).toHaveBeenCalledWith("/code/api", "notes.txt");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(ipc.fsReadDir).toHaveBeenCalledWith("/code/api");
+  });
+
+  it("creates inside the folder last opened, or beside the file last clicked", async () => {
+    render(<FileTree root="/code/api" />);
+    await userEvent.click(await button("src"));
+
+    await click("New folder");
+    await userEvent.type(screen.getByRole("textbox", { name: "New folder in src" }), "util{Enter}");
+    expect(ipc.projectCreate).toHaveBeenCalledWith("/code/api/src", "util");
+
+    await click("mi año.md");
+    await click("New file");
+    expect(screen.getByRole("textbox", { name: "New file in api" })).toBeInTheDocument();
+  });
+
+  it("goes back to the folder above when the chosen one is closed", async () => {
+    render(<FileTree root="/code/api" />);
+    await userEvent.click(await button("src"));
+    await click("src");
+
+    await click("New file");
+
+    expect(screen.getByRole("textbox", { name: "New file in api" })).toBeInTheDocument();
+  });
+
+  it("says why nothing was created, keeping what was written", async () => {
+    ipc.fsCreateFile.mockRejectedValueOnce("cannot create a: File exists");
+    render(<FileTree root="/code/api" />);
+    await button("src");
+
+    await click("New file");
+    await userEvent.type(screen.getByRole("textbox"), "a{Enter}");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("File exists");
+    expect(screen.getByRole("textbox")).toHaveValue("a");
+  });
+
+  it("drops the new name on Escape or when it is left empty", async () => {
+    render(<FileTree root="/code/api" />);
+    await button("src");
+
+    await click("New file");
+    await userEvent.keyboard("draft{Escape}");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+    await click("New file");
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(ipc.fsCreateFile).not.toHaveBeenCalled();
+  });
+
+  it("hides and shows hidden files", async () => {
+    ipc.fsReadDir.mockResolvedValue([file("/code/api/.env.example"), file("/code/api/a.ts")]);
+    render(<FileTree root="/code/api" />);
+    await button(".env.example");
+    const eye = screen.getByRole("button", { name: "Show hidden files" });
+    expect(eye).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.click(eye);
+    expect(screen.queryByRole("button", { name: ".env.example" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "a.ts" })).toBeInTheDocument();
+
+    await userEvent.click(eye);
+    expect(screen.getByRole("button", { name: ".env.example" })).toBeInTheDocument();
   });
 
   it("opens a file in the preferred editor", async () => {

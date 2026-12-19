@@ -8,6 +8,12 @@
   --color-fg: #e6e8ee;
   --color-muted: #9aa1ad;
   --color-accent: #6ea8fe;
+  --color-icon-blue: #6cb6ff;
+  --color-icon-green: #7ec96f;
+  --color-icon-orange: #f0883e;
+  --color-icon-purple: #b392f0;
+  --color-icon-red: #f4786e;
+  --color-icon-yellow: #e5b567;
 }
 
 @layer base {
@@ -24,6 +30,26 @@
     font-family: system-ui, sans-serif;
     user-select: none;
     -webkit-user-select: none;
+  }
+
+  /* The system's scrollbars are too heavy for narrow panels. */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--color-muted) 35%, transparent);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--color-muted) 65%, transparent);
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
   }
 
   :focus-visible {

@@ -1,114 +1,57 @@
-import { ChevronDown, ChevronRight, ChevronsDownUp, Folder as FolderIcon, FolderOpen, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
-import { fileIcon } from "../../lib/fileIcons";
-import { type FileNode, fsReadDir } from "../../lib/tauri";
+import { useState } from "react";
 import { useOpenInIde } from "../../lib/useOpenInIde";
+import { useAppStore } from "../../store/useAppStore";
+import { FileSearch } from "./FileSearch";
+import { FileToolbar } from "./FileToolbar";
+import { NOTE, TreeFolder } from "./TreeFolder";
 
-interface TreeState {
-  expanded: ReadonlySet<string>;
-  /** Raised by a refresh so that every open folder is read again. */
-  version: number;
-  toggle: (path: string) => void;
-  open: (path: string) => void;
+const parentOf = (path: string): string => path.slice(0, path.lastIndexOf("/"));
+
+/** The open folders, and the one that a new file or folder goes into. */
+function useFolders(root: string) {
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [target, setTarget] = useState(root);
+
+  const toggle = (path: string): void => {
+    const next = new Set(expanded);
+    const closing = next.delete(path);
+    if (!closing) next.add(path);
+    setExpanded(next);
+    setTarget(closing ? parentOf(path) : path);
+  };
+  const collapse = (): void => {
+    setExpanded(new Set());
+    setTarget(root);
+  };
+
+  return { expanded, target, setTarget, toggle, collapse };
 }
 
-const NOTE = "px-1 py-0.5 text-xs";
-
 export function FileTree({ root }: { root: string }) {
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const { expanded, target, setTarget, toggle, collapse } = useFolders(root);
   const [version, setVersion] = useState(0);
+  const showHidden = useAppStore((state) => state.showHidden);
   const { error, open } = useOpenInIde();
-
-  const toggle = (path: string): void =>
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (!next.delete(path)) next.add(path);
-      return next;
-    });
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex justify-end gap-1 px-2">
-        <button type="button" className="icon-button" aria-label="Refresh" title="Refresh" onClick={() => setVersion(version + 1)}>
-          <RefreshCw size={14} aria-hidden />
-        </button>
-        <button type="button" className="icon-button" aria-label="Collapse all" title="Collapse all" onClick={() => setExpanded(new Set())}>
-          <ChevronsDownUp size={14} aria-hidden />
-        </button>
-      </div>
+  const openFile = (path: string): void => {
+    setTarget(parentOf(path));
+    void open(path);
+  };
+  const header = (
+    <>
+      <FileToolbar folder={target} onRefresh={() => setVersion((current) => current + 1)} onCollapse={collapse} />
       {error && (
         <p role="alert" className={`${NOTE} px-3 text-red-400`}>
           {error}
         </p>
       )}
+    </>
+  );
+
+  return (
+    <FileSearch root={root} toolbar={header}>
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
-        <Folder path={root} tree={{ expanded, version, toggle, open: (path) => void open(path) }} />
+        <TreeFolder path={root} tree={{ expanded, version, showHidden, toggle, open: openFile }} />
       </div>
-    </div>
-  );
-}
-
-function Folder({ path, tree }: { path: string; tree: TreeState }) {
-  const [nodes, setNodes] = useState<FileNode[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    fsReadDir(path)
-      .then((found) => {
-        if (!current) return;
-        setNodes(found);
-        setError(null);
-      })
-      .catch((failure: unknown) => {
-        if (current) setError(String(failure));
-      });
-    return () => {
-      current = false;
-    };
-  }, [path, tree.version]);
-
-  if (error) {
-    return (
-      <p role="alert" className={`${NOTE} break-words text-red-400`}>
-        {error}
-      </p>
-    );
-  }
-  if (!nodes) return null;
-  if (nodes.length === 0) return <p className={`${NOTE} text-muted`}>Empty folder</p>;
-
-  return (
-    <ul>
-      {nodes.map((node) => (
-        <li key={node.path}>
-          <Row node={node} tree={tree} />
-          {node.isDir && tree.expanded.has(node.path) && (
-            <div className="pl-3">
-              <Folder path={node.path} tree={tree} />
-            </div>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
-  const expanded = node.isDir && tree.expanded.has(node.path);
-  const Chevron = expanded ? ChevronDown : ChevronRight;
-  const Icon = node.isDir ? (expanded ? FolderOpen : FolderIcon) : fileIcon(node.name);
-
-  return (
-    <button
-      type="button"
-      className="flex w-full items-center gap-1 rounded-md px-1 py-0.5 text-left text-sm hover:bg-hover"
-      aria-expanded={node.isDir ? expanded : undefined}
-      onClick={() => (node.isDir ? tree.toggle(node.path) : tree.open(node.path))}
-    >
-      {node.isDir ? <Chevron size={12} aria-hidden className="shrink-0 text-muted" /> : <span className="w-3 shrink-0" />}
-      <Icon size={14} aria-hidden className="shrink-0 text-muted" />
-      <span className="truncate">{node.name}</span>
-    </button>
+    </FileSearch>
   );
 }

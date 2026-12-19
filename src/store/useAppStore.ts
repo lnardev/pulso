@@ -24,6 +24,9 @@ interface AppState extends AppConfig {
   notice: string | null;
   applyConfig: (config: AppConfig) => void;
   setNotice: (notice: string) => void;
+  /** Whether the file tree lists names that start with a dot. */
+  showHidden: boolean;
+  toggleHidden: () => void;
   appearance: Appearance;
   setAppearance: (change: Partial<Appearance>) => void;
   /** Whether the Add project window is open. */
@@ -80,6 +83,8 @@ export const useAppStore = create<AppState>()((set) => ({
   applyConfig: (config) => set({ ...config, appearance: parseAppearance(config.appearance) }),
   setAppearance: (change) => set((state) => ({ appearance: parseAppearance({ ...state.appearance, ...change }) })),
   setNotice: (notice) => set({ notice }),
+  showHidden: true,
+  toggleHidden: () => set((state) => ({ showHidden: !state.showHidden })),
   addingProject: false,
   setAddingProject: (addingProject) => set({ addingProject }),
   setIde: (ide) => set({ ide }),
