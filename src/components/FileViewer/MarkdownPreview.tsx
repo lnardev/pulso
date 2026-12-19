@@ -1,3 +1,4 @@
+import { memo } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -11,7 +12,8 @@ const NAMED_ONLY: Components = {
   img: ({ alt }) => <span className="text-muted">[image: {alt}]</span>,
 };
 
-export function MarkdownPreview({ text }: { text: string }) {
+/** Parsing a large page takes seconds, so it happens only when the text changes. */
+export const MarkdownPreview = memo(function MarkdownPreview({ text }: { text: string }) {
   return (
     <div className="min-h-0 flex-1 select-text overflow-auto px-6 py-4">
       <div className="markdown mx-auto max-w-3xl">
@@ -21,4 +23,4 @@ export function MarkdownPreview({ text }: { text: string }) {
       </div>
     </div>
   );
-}
+});

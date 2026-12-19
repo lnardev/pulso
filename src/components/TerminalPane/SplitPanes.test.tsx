@@ -1,0 +1,152 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../../store/useAppStore";
+import { FakeTerminal, ipc, resetTerminalMocks } from "../../test/terminalMocks";
+import { TerminalPane } from "./TerminalPane";
+
+vi.mock("../../lib/tauri", async () => (await import("../../test/terminalMocks")).ipc);
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("../../test/terminalMocks")).FakeTerminal }));
+vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("../../test/terminalMocks")).FakeFitAddon }));
+vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("../../test/terminalMocks")).FakeAddon }));
+vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("../../test/terminalMocks")).FakeAddon }));
+
+const markdown = vi.hoisted(() => vi.fn(() => "parsed page"));
+vi.mock("react-markdown", () => ({ default: markdown }));
+
+const spawned = (times: number) => waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalledTimes(times));
+const panes = () => screen.getAllByRole("group", { name: /^Pane / });
+const button = (name: string) => screen.queryByRole("button", { name });
+
+describe("TerminalPane split", () => {
+  beforeEach(() => {
+    resetTerminalMocks();
+    useAppStore.setState(useAppStore.getInitialState());
+    useAppStore.getState().addTab();
+  });
+
+  it.each(["Split pane right", "Split pane down"])("%s from the pane menu, without restarting the first shell", async (entry) => {
+    const user = userEvent.setup();
+    render(<TerminalPane />);
+    await spawned(1);
+    expect(button("Maximize pane")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Pane actions" }));
+    await user.click(screen.getByRole("menuitem", { name: new RegExp(entry) }));
+
+    await spawned(2);
+    expect(ipc.ptyKill).not.toHaveBeenCalled();
+    expect(panes()).toHaveLength(2);
+    expect(within(panes()[0]).getByRole("tab")).toHaveTextContent("Terminal 1");
+    expect(within(panes()[1]).getByRole("tab")).toHaveTextContent("Terminal 2");
+  });
+
+  it("opens the pane menu leftwards, so it does not cover the panel beside it", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(220);
+    render(<TerminalPane />);
+    const actions = screen.getByRole("button", { name: "Pane actions" });
+    vi.spyOn(actions, "getBoundingClientRect").mockReturnValue({ right: 600, bottom: 36 } as DOMRect);
+
+    await userEvent.click(actions);
+
+    expect(screen.getByRole("menu")).toHaveStyle({ left: "380px", top: "36px" });
+    vi.restoreAllMocks();
+  });
+
+  it("maximizes a pane and restores it, keeping every shell", async () => {
+    const user = userEvent.setup();
+    render(<TerminalPane />);
+    act(() => useAppStore.getState().splitPane("right"));
+    await spawned(2);
+
+    await user.click(within(panes()[1]).getByRole("button", { name: "Maximize pane" }));
+    expect(panes()).toHaveLength(1);
+    expect(screen.getByRole("tab")).toHaveTextContent("Terminal 2");
+
+    await user.click(screen.getByRole("button", { name: "Restore pane" }));
+    expect(panes()).toHaveLength(2);
+    expect(ipc.ptyKill).not.toHaveBeenCalled();
+    expect(ipc.ptySpawn).toHaveBeenCalledTimes(2);
+  });
+
+  // jsdom is not a Mac, so these are the Linux keys.
+  it.each([
+    ["right", { shiftKey: true }, "vertical"],
+    ["down", { altKey: true }, "horizontal"],
+  ])("splits to the %s with the keys", async (_direction, modifiers, orientation) => {
+    render(<TerminalPane />);
+    await spawned(1);
+
+    fireEvent.keyDown(window, { key: "|", code: "Backslash", ctrlKey: true, ...modifiers });
+
+    await spawned(2);
+    expect(screen.getByRole("separator")).toHaveAttribute("aria-orientation", orientation);
+  });
+
+  it("leaves Ctrl+\\ to the terminal, which stops its program with it", async () => {
+    render(<TerminalPane />);
+    await spawned(1);
+
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true });
+
+    expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  });
+
+  it("does not parse an open preview again when the disk changes or a border moves", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addTab();
+    render(<TerminalPane />);
+    act(() => useAppStore.getState().splitPane("right"));
+    act(() => useAppStore.getState().openFile("/code/api/README.md"));
+    expect(await screen.findByText("parsed page")).toBeInTheDocument();
+    markdown.mockClear();
+
+    act(() => useAppStore.getState().diskChanged());
+    fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowLeft" });
+
+    expect(markdown).not.toHaveBeenCalled();
+  });
+
+  it("keeps the keyboard where it is when a pane's bar is pressed", async () => {
+    render(<TerminalPane />);
+    act(() => useAppStore.getState().splitPane("right"));
+    const [first] = panes();
+
+    // `false` is a press whose default, moving the focus, was cancelled.
+    expect(fireEvent.mouseDown(within(first).getByRole("tab"))).toBe(false);
+    expect(fireEvent.mouseDown(within(first).getByRole("button", { name: "Maximize pane" }))).toBe(false);
+    expect(fireEvent.mouseDown(within(first).getByRole("tablist"))).toBe(false);
+  });
+
+  it("leaves the press to the field where a tab is being renamed", async () => {
+    render(<TerminalPane />);
+    await userEvent.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab") });
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+
+    expect(fireEvent.mouseDown(screen.getByRole("textbox", { name: "Tab name" }))).toBe(true);
+  });
+
+  it("takes the keyboard from a terminal that a file covers", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addTab();
+    render(<TerminalPane />);
+    // The Home terminal and the workspace one, which is the second.
+    await spawned(2);
+    const blur = FakeTerminal.instances[1].blur;
+    blur.mockClear();
+
+    act(() => useAppStore.getState().openFile("/code/api/a.ts"));
+
+    expect(blur).toHaveBeenCalled();
+  });
+
+  it("moves the border with the arrows", async () => {
+    render(<TerminalPane />);
+    act(() => useAppStore.getState().splitPane("right"));
+    const border = screen.getByRole("separator");
+
+    fireEvent.keyDown(border, { key: "ArrowLeft" });
+
+    expect(border).toHaveAttribute("aria-valuenow", "48");
+  });
+});

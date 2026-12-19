@@ -1,3 +1,4 @@
+import { isOnScreen } from "../store/arrange";
 import { useAppStore } from "../store/useAppStore";
 import { type Chime, playSound } from "./sounds";
 import type { Agent } from "./tauri";
@@ -6,11 +7,12 @@ import type { Agent } from "./tauri";
 const SETTLE_MS = 3000;
 
 function announce(agent: Agent, chime: Chime): void {
-  const { tabs, activeTabId, shownFile, workspaces, preferences, pushAlert } = useAppStore.getState();
+  const state = useAppStore.getState();
+  const { tabs, workspaces, preferences, pushAlert } = state;
   const tab = tabs.find((candidate) => candidate.sessionId === agent.sessionId);
   if (!tab) return;
   // Finishing in front of you needs no word; waiting for you does.
-  if (chime === "done" && tab.id === activeTabId && shownFile === null && document.hasFocus()) return;
+  if (chime === "done" && isOnScreen(state, tab.id) && document.hasFocus()) return;
   const workspace = workspaces.find((entry) => entry.id === tab.workspaceId)?.name ?? "Home";
   pushAlert(tab.id, `${workspace} · ${agent.agent} ${chime === "needs" ? "needs you" : "finished"}`);
   if (preferences.playSounds) playSound(chime);

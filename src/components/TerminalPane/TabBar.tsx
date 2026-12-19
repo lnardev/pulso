@@ -1,8 +1,10 @@
 import { Plus, X } from "lucide-react";
 import { useContextMenu } from "../../lib/useContextMenu";
+import { FIRST_PANE } from "../../store/arrange";
 import { useAppStore } from "../../store/useAppStore";
 import { NameField } from "../NameField";
 import { TabMenu } from "./TabMenu";
+import { PaneActions } from "./PaneActions";
 import { type BarTab, useBarTabs } from "./useBarTabs";
 
 interface TabProps {
@@ -18,8 +20,6 @@ function Tab({ tab, renaming, onMenu, onNamed }: TabProps) {
   return (
     <div
       className={`group flex h-7 w-44 min-w-24 items-center rounded-md pr-1 ${selected ? "bg-hover text-fg" : "text-muted"}`}
-      // A right click must not move the focus: it returns there when the menu closes.
-      onMouseDown={(event) => event.button === 2 && event.preventDefault()}
       onContextMenu={(event) => {
         // The name field keeps the system's menu, to paste into it.
         if (renaming) return;
@@ -43,29 +43,40 @@ function Tab({ tab, renaming, onMenu, onNamed }: TabProps) {
   );
 }
 
-export function TabBar() {
-  const tabs = useBarTabs();
-  const addTab = useAppStore((state) => state.addTab);
+export function TabBar({ pane = FIRST_PANE, split = false }: { pane?: string; split?: boolean }) {
+  const tabs = useBarTabs(pane);
+  const addTab = (): void => {
+    const store = useAppStore.getState();
+    store.focusPane(pane);
+    store.addTab();
+  };
   const { menu, renaming, open, close, rename, endRename } = useContextMenu();
   const chosen = tabs.findIndex((tab) => tab.key === menu?.key);
 
   return (
-    <div role="tablist" className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-2">
-      {tabs.map((tab) => (
-        <Tab
-          key={tab.key}
-          tab={tab}
-          renaming={renaming === tab.key}
-          onMenu={(x, y) => open(tab.key, x, y)}
-          onNamed={(name, byKey) => {
-            if (name !== null) tab.rename?.(name);
-            endRename(byKey);
-          }}
-        />
-      ))}
-      <button type="button" className="icon-button" aria-label="New terminal" title="New terminal" onClick={addTab}>
-        <Plus size={16} aria-hidden />
-      </button>
+    <div
+      className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2"
+      // A press on the bar leaves the keyboard in the terminal; the name field needs its own.
+      onMouseDown={(event) => event.target instanceof HTMLInputElement || event.preventDefault()}
+    >
+      <div role="tablist" className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+        {tabs.map((tab) => (
+          <Tab
+            key={tab.key}
+            tab={tab}
+            renaming={renaming === tab.key}
+            onMenu={(x, y) => open(tab.key, x, y)}
+            onNamed={(name, byKey) => {
+              if (name !== null) tab.rename?.(name);
+              endRename(byKey);
+            }}
+          />
+        ))}
+        <button type="button" className="icon-button" aria-label="New terminal" title="New terminal" onClick={addTab}>
+          <Plus size={16} aria-hidden />
+        </button>
+      </div>
+      <PaneActions pane={pane} split={split} />
       {menu && chosen >= 0 && <TabMenu at={menu} tabs={tabs} index={chosen} onRename={() => rename(menu.key)} onClose={close} />}
     </div>
   );

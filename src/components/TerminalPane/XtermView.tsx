@@ -85,6 +85,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
 
   return {
     focus: () => terminal.focus(),
+    blur: () => terminal.blur(),
     restyle: (options: ITerminalOptions) => {
       terminal.options = options;
       // Another font changes how many cells fit.
@@ -101,7 +102,16 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
   };
 }
 
-export function XtermView({ tabId, cwd, active }: { tabId: string; cwd: string | null; active: boolean }) {
+interface Props {
+  tabId: string;
+  cwd: string | null;
+  /** Whether it takes the keyboard. */
+  active: boolean;
+  /** Whether it is on screen, as the front one of a pane without the focus is. */
+  visible?: boolean;
+}
+
+export function XtermView({ tabId, cwd, active, visible = active }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   // Only the folder at creation matters; a later change must not restart the shell.
   const folderRef = useRef(cwd);
@@ -122,11 +132,13 @@ export function XtermView({ tabId, cwd, active }: { tabId: string; cwd: string |
   useEffect(() => sessionRef.current?.restyle(options), [options, tabId]);
 
   useEffect(() => {
+    // Behind a file or another tab it must not go on reading what is typed.
     if (active) sessionRef.current?.focus();
+    else sessionRef.current?.blur();
   }, [active]);
 
   return (
-    <div className={active ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+    <div className={visible ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
       {error && (
         <p role="alert" className="select-text px-3 py-2 text-sm text-red-400">
           Could not start the terminal: {error}

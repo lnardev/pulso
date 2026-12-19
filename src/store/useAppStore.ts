@@ -1,7 +1,9 @@
 import { type Appearance, DEFAULT_APPEARANCE, parseAppearance } from "../lib/appearance";
 import { create } from "zustand";
 import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from "../lib/preferences";
+import { type Direction, paneIds, resizeSplit, splitPane } from "../lib/panes";
 import type { Agent, AppConfig, Workspace } from "../lib/tauri";
+import { arrange, type Panes, paneOf, panesOf, withPanes } from "./arrange";
 
 export type PanelSide = "left" | "right";
 
@@ -26,6 +28,8 @@ export interface TerminalTab {
   sessionId: string | null;
   /** When the terminal was opened, in milliseconds since the epoch. */
   openedAt: number;
+  /** The pane that holds it; unset is the first one. */
+  paneId?: string;
 }
 
 export const tabLabel = (tab: TerminalTab): string => tab.name || `Terminal ${tab.number}`;
@@ -35,11 +39,8 @@ export interface FileTab {
   workspaceId: string;
   /** Whether a markdown file is shown as written rather than rendered. */
   source: boolean;
+  paneId?: string;
 }
-
-/** The file in front of the terminals in the current workspace, if any. */
-export const shownFileTab = (state: Pick<AppState, "files" | "shownFile" | "activeWorkspaceId">): FileTab | undefined =>
-  state.files.find((file) => file.path === state.shownFile && file.workspaceId === state.activeWorkspaceId);
 
 interface AppState extends AppConfig {
   activeWorkspaceId: string | null;
@@ -82,6 +83,14 @@ interface AppState extends AppConfig {
   /** Ticks or unticks a project, starting the selection with it. */
   toggleSelected: (id: string) => void;
   endSelection: () => void;
+  /** By project: how the centre area is divided. */
+  panes: Readonly<Record<string, Panes>>;
+  /** Opens a new terminal beside or below the focused pane. */
+  splitPane: (direction: Direction) => void;
+  focusPane: (pane: string) => void;
+  /** Shows one pane alone, or all of them again. */
+  toggleMaximized: (pane: string) => void;
+  resizePane: (split: string, ratio: number) => void;
   tabs: TerminalTab[];
   activeTabId: string | null;
   nextTabNumber: number;
@@ -126,11 +135,36 @@ const seen = (workspaces: Workspace[], id: string | null): Workspace[] => {
 
 const toggled = (list: string[], item: string): string[] => (list.includes(item) ? list.filter((other) => other !== item) : [...list, item]);
 
-const activate = (tabs: TerminalTab[], workspaceId: string | null) => ({
-  activeWorkspaceId: workspaceId,
-  activeTabId: inWorkspace(tabs, workspaceId).at(-1)?.id ?? null,
-  shownFile: null,
+/** The last terminal of the pane that had the focus there. */
+const activate = (state: AppState, tabs: TerminalTab[], workspaceId: string | null) => {
+  const { focused } = panesOf(state, workspaceId);
+  const own = inWorkspace(tabs, workspaceId);
+  const tab = own.filter((entry) => paneOf(entry) === focused).at(-1) ?? own.at(-1);
+  return { activeWorkspaceId: workspaceId, activeTabId: tab?.id ?? null, shownFile: null };
+};
+
+/** Siblings share a project and a pane. */
+const neighbourOf = <T extends { workspaceId: string | null; paneId?: string }>(list: T[], item: T): T | undefined => {
+  const siblings = list.filter((other) => other.workspaceId === item.workspaceId && paneOf(other) === paneOf(item));
+  const index = siblings.indexOf(item);
+  return siblings[index - 1] ?? siblings[index + 1];
+};
+
+const newTab = (state: AppState, paneId: string): TerminalTab => ({
+  id: crypto.randomUUID(),
+  number: state.nextTabNumber,
+  name: "",
+  exited: false,
+  workspaceId: state.activeWorkspaceId,
+  sessionId: null,
+  openedAt: Date.now(),
+  paneId,
 });
+
+const addedTab = (state: AppState, paneId: string) => {
+  const tab = newTab(state, paneId);
+  return { tabs: [...state.tabs, tab], activeTabId: tab.id, shownFile: null, nextTabNumber: state.nextTabNumber + 1 };
+};
 
 const isFile =
   (path: string, workspaceId: string | null) =>
@@ -142,12 +176,14 @@ const withoutFile = (state: AppState, path: string) => {
   if (!closing) return {};
   const files = state.files.filter((file) => file !== closing);
   if (state.shownFile !== path) return { files };
-  const siblings = state.files.filter((file) => file.workspaceId === closing.workspaceId);
-  const index = siblings.indexOf(closing);
-  return { files, shownFile: (siblings[index - 1] ?? siblings[index + 1])?.path ?? null };
+  return { files, shownFile: neighbourOf(state.files, closing)?.path ?? null };
 };
 
-export const useAppStore = create<AppState>()((set) => ({
+export const useAppStore = create<AppState>()((set) => {
+  /** For what changes the tabs or the focus: the panes are put in order after it. */
+  const move = (change: (state: AppState) => Partial<AppState>): void => set((state) => arrange(state, change(state)));
+
+  return {
   workspaces: [],
   ide: null,
   shell: null,
@@ -173,25 +209,25 @@ export const useAppStore = create<AppState>()((set) => ({
   setIde: (ide) => set({ ide }),
   setShell: (shell) => set({ shell }),
   addWorkspace: (path) =>
-    set((state) => {
+    move((state) => {
       const known = state.workspaces.find((workspace) => workspace.path === path);
-      if (known?.archived) return { workspaces: updateWorkspace(state.workspaces, known.id, { archived: false }), ...activate(state.tabs, known.id) };
-      if (known) return activate(state.tabs, known.id);
+      if (known?.archived) return { workspaces: updateWorkspace(state.workspaces, known.id, { archived: false }), ...activate(state, state.tabs, known.id) };
+      if (known) return activate(state, state.tabs, known.id);
       const workspace: Workspace = { id: crypto.randomUUID(), name: folderName(path), path, archived: false };
-      return { workspaces: [...state.workspaces, workspace], ...activate(state.tabs, workspace.id) };
+      return { workspaces: [...state.workspaces, workspace], ...activate(state, state.tabs, workspace.id) };
     }),
-  selectWorkspace: (id) => set((state) => ({ workspaces: seen(state.workspaces, id), ...activate(state.tabs, id) })),
+  selectWorkspace: (id) => move((state) => ({ workspaces: seen(state.workspaces, id), ...activate(state, state.tabs, id) })),
   archiveWorkspace: (id) =>
-    set((state) => {
+    move((state) => {
       const workspaces = updateWorkspace(state.workspaces, id, { archived: true });
       const tabs = state.tabs.filter((tab) => tab.workspaceId !== id);
       const files = state.files.filter((file) => file.workspaceId !== id);
       if (state.activeWorkspaceId !== id) return { workspaces, tabs, files };
       const next = workspaces.find((workspace) => !workspace.archived)?.id ?? null;
-      return { workspaces, tabs, files, ...activate(tabs, next) };
+      return { workspaces, tabs, files, ...activate(state, tabs, next) };
     }),
   restoreWorkspace: (id) =>
-    set((state) => ({ workspaces: updateWorkspace(state.workspaces, id, { archived: false }), ...activate(state.tabs, id) })),
+    move((state) => ({ workspaces: updateWorkspace(state.workspaces, id, { archived: false }), ...activate(state, state.tabs, id) })),
   renameWorkspace: (id, name) =>
     set((state) => (name.trim() === "" ? {} : { workspaces: updateWorkspace(state.workspaces, id, { name: name.trim() }) })),
   togglePinned: (id) =>
@@ -211,33 +247,42 @@ export const useAppStore = create<AppState>()((set) => ({
   tabs: [],
   activeTabId: null,
   nextTabNumber: 1,
-  addTab: () =>
-    set((state) => {
-      const tab: TerminalTab = {
-        id: crypto.randomUUID(),
-        number: state.nextTabNumber,
-        name: "",
-        exited: false,
-        workspaceId: state.activeWorkspaceId,
-        sessionId: null,
-        openedAt: Date.now(),
-      };
-      return { tabs: [...state.tabs, tab], activeTabId: tab.id, shownFile: null, nextTabNumber: state.nextTabNumber + 1 };
+  panes: {},
+  addTab: () => move((state) => addedTab(state, panesOf(state).focused)),
+  splitPane: (direction) =>
+    move((state) => {
+      const { layout, focused } = panesOf(state);
+      const added = crypto.randomUUID();
+      const panes = withPanes(state, { layout: splitPane(layout, focused, added, direction), focused: added, maximized: false });
+      return { ...addedTab(state, added), panes };
     }),
-  selectTab: (id) =>
+  focusPane: (pane) =>
+    set((state) => (panesOf(state).focused === pane ? {} : arrange(state, { activeTabId: null, shownFile: null, panes: withPanes(state, { focused: pane }) }))),
+  toggleMaximized: (pane) => {
+    useAppStore.getState().focusPane(pane);
     set((state) => {
+      const { layout, maximized } = panesOf(state);
+      return { panes: withPanes(state, { maximized: !maximized && paneIds(layout).length > 1 }) };
+    });
+  },
+  resizePane: (split, ratio) => set((state) => ({ panes: withPanes(state, { layout: resizeSplit(panesOf(state).layout, split, ratio) }) })),
+  selectTab: (id) =>
+    move((state) => {
       const workspaceId = state.tabs.find((tab) => tab.id === id)?.workspaceId ?? null;
       return { activeTabId: id, activeWorkspaceId: workspaceId, shownFile: null, workspaces: seen(state.workspaces, workspaceId) };
     }),
   closeTab: (id) =>
-    set((state) => {
+    move((state) => {
       const closing = state.tabs.find((tab) => tab.id === id);
       const tabs = state.tabs.filter((tab) => tab.id !== id);
-      if (!closing || state.activeTabId !== id) return { tabs };
-      const siblings = inWorkspace(state.tabs, closing.workspaceId);
-      const index = siblings.indexOf(closing);
-      const neighbour = siblings[index - 1] ?? siblings[index + 1];
-      return { tabs, activeTabId: neighbour?.id ?? null };
+      if (!closing) return { tabs };
+      const next = neighbourOf(state.tabs, closing)?.id ?? null;
+      if (state.activeTabId === id) return { tabs, activeTabId: next };
+      // Its pane, without the focus, keeps what it had unless that is what closes.
+      const { front } = panesOf(state, closing.workspaceId);
+      const pane = paneOf(closing);
+      if (front[pane]?.tab !== id) return { tabs };
+      return { tabs, panes: withPanes(state, { front: { ...front, [pane]: { tab: next, file: front[pane].file } } }) };
     }),
   renameTab: (id, name) => set((state) => ({ tabs: updateTab(state.tabs, id, { name }) })),
   setSession: (id, sessionId) => set((state) => ({ tabs: updateTab(state.tabs, id, { sessionId }) })),
@@ -247,13 +292,13 @@ export const useAppStore = create<AppState>()((set) => ({
   files: [],
   shownFile: null,
   openFile: (path) =>
-    set((state) => {
+    move((state) => {
       const workspaceId = state.activeWorkspaceId;
       if (workspaceId === null) return {};
       if (state.files.some(isFile(path, workspaceId))) return { shownFile: path };
-      return { shownFile: path, files: [...state.files, { path, workspaceId, source: false }] };
+      return { shownFile: path, files: [...state.files, { path, workspaceId, source: false, paneId: panesOf(state).focused }] };
     }),
-  closeFile: (path) => set((state) => withoutFile(state, path)),
+  closeFile: (path) => move((state) => withoutFile(state, path)),
   setFileSource: (path, source) =>
     set((state) => ({
       files: state.files.map((file) => (isFile(path, state.activeWorkspaceId)(file) ? { ...file, source } : file)),
@@ -262,4 +307,5 @@ export const useAppStore = create<AppState>()((set) => ({
   toggleRightPanel: () => set((state) => ({ rightCollapsed: !state.rightCollapsed })),
   setPanelCollapsed: (side, collapsed) =>
     set(side === "left" ? { leftCollapsed: collapsed } : { rightCollapsed: collapsed }),
-}));
+};
+});

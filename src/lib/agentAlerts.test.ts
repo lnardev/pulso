@@ -53,6 +53,17 @@ describe("agent alerts", () => {
     expect(sounds.playSound.mock.calls).toEqual([["done"]]);
   });
 
+  it("says nothing about a terminal on screen in a pane without the focus", () => {
+    useAppStore.getState().selectTab(watched);
+    useAppStore.getState().splitPane("right");
+
+    report("working");
+    report("idle");
+    settle();
+
+    expect(alerts()).toEqual([]);
+  });
+
   it("says nothing when the pause was only a pause", () => {
     report("working");
     report("idle");

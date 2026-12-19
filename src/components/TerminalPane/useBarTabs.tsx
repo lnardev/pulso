@@ -1,6 +1,7 @@
 import { SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
 import { fileIcon } from "../../lib/fileIcons";
+import { paneOf, shownIn } from "../../store/arrange";
 import { type FileTab, type TerminalTab, tabLabel, useAppStore } from "../../store/useAppStore";
 
 /** One tab of the bar, whatever it shows. */
@@ -23,12 +24,13 @@ export interface BarTab {
 type State = ReturnType<typeof useAppStore.getState>;
 
 function terminalTab(tab: TerminalTab, state: State): BarTab {
+  const shown = shownIn(state, paneOf(tab));
   const { id, sessionId } = tab;
   return {
     key: id,
     label: tabLabel(tab),
     title: tabLabel(tab),
-    selected: state.shownFile === null && state.activeTabId === id,
+    selected: shown.file === null && shown.tab === id,
     icon: <SquareTerminal size={14} className="shrink-0" aria-hidden />,
     mark: tab.exited && <span role="img" aria-label="Process exited" className="size-1.5 shrink-0 rounded-full bg-muted" />,
     select: () => state.selectTab(id),
@@ -38,14 +40,15 @@ function terminalTab(tab: TerminalTab, state: State): BarTab {
   };
 }
 
-function fileTab({ path }: FileTab, state: State): BarTab {
+function fileTab(file: FileTab, state: State): BarTab {
+  const { path } = file;
   const name = path.slice(path.lastIndexOf("/") + 1);
   const { Icon, color } = fileIcon(name);
   return {
     key: path,
     label: name,
     title: path,
-    selected: state.shownFile === path,
+    selected: shownIn(state, paneOf(file)).file === path,
     icon: <Icon size={14} className={`shrink-0 ${color}`} aria-hidden />,
     select: () => state.openFile(path),
     close: () => state.closeFile(path),
@@ -53,10 +56,10 @@ function fileTab({ path }: FileTab, state: State): BarTab {
   };
 }
 
-/** The terminals of the current workspace, then its open files. */
-export function useBarTabs(): BarTab[] {
+/** The terminals of a pane of the current workspace, then its open files. */
+export function useBarTabs(pane: string): BarTab[] {
   const state = useAppStore();
-  const here = ({ workspaceId }: { workspaceId: string | null }): boolean => workspaceId === state.activeWorkspaceId;
+  const here = (item: { workspaceId: string | null; paneId?: string }): boolean => item.workspaceId === state.activeWorkspaceId && paneOf(item) === pane;
 
   return [...state.tabs.filter(here).map((tab) => terminalTab(tab, state)), ...state.files.filter(here).map((file) => fileTab(file, state))];
 }

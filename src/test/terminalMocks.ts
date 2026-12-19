@@ -43,6 +43,7 @@ export class FakeTerminal {
     this.pendingWrites.push(processed);
   }
   focus(): void {}
+  blur = vi.fn();
   dispose(): void {}
   keyHandler: (event: KeyboardEvent) => boolean = () => true;
   attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void {

@@ -32,12 +32,14 @@ interface Props {
   label: string;
   /** Where the pointer was. */
   at: { x: number; y: number };
+  /** `end` puts the menu's right edge there, so it opens leftwards. */
+  align?: "start" | "end";
   onClose: () => void;
   children: ReactNode;
 }
 
 /** A menu at the pointer, closed by Escape or a click elsewhere. */
-export function ContextMenu({ label, at, onClose, children }: Props) {
+export function ContextMenu({ label, at, align = "start", onClose, children }: Props) {
   const menu = useRef<HTMLDivElement>(null);
   useDismiss(menu, true, onClose);
 
@@ -45,11 +47,12 @@ export function ContextMenu({ label, at, onClose, children }: Props) {
     const box = menu.current;
     if (!box) return;
     // Inside the window, however large the text makes it.
-    box.style.left = `${Math.max(0, Math.min(at.x, window.innerWidth - box.offsetWidth - MARGIN))}px`;
+    const left = align === "end" ? at.x - box.offsetWidth : at.x;
+    box.style.left = `${Math.max(0, Math.min(left, window.innerWidth - box.offsetWidth - MARGIN))}px`;
     box.style.top = `${Math.max(0, Math.min(at.y, window.innerHeight - box.offsetHeight - MARGIN))}px`;
     // Keys must reach the menu, not the terminal that had the focus.
     box.focus();
-  }, [at.x, at.y]);
+  }, [at.x, at.y, align]);
 
   return (
     <div ref={menu} role="menu" tabIndex={-1} aria-label={label} className="fixed z-30 min-w-56 whitespace-nowrap rounded-lg border border-border bg-surface p-1 font-normal text-fg shadow-lg outline-none">
