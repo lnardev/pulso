@@ -1,111 +1,111 @@
 # Pulso
 
-Aplicación de escritorio para trabajar con terminales por proyecto, con terminales en otras máquinas que siguen corriendo aunque cierres la app o se corte la conexión.
+A desktop app for working with terminals by project, including terminals on other machines that keep running when you close the app or lose the connection.
 
-Hecha con Tauri 2, Rust, React y xterm.js.
+Built with Tauri 2, Rust, React and xterm.js.
 
-## Qué hace
+## Features
 
-- **Workspaces:** cada carpeta agrupa sus terminales. Se pueden fijar, etiquetar, renombrar y archivar.
-- **Paneles:** divide la zona central a la derecha o hacia abajo, y maximiza un panel.
-- **Archivos y Git:** árbol y búsqueda de archivos, visor con resaltado y Markdown, cambios y diffs, ramas, commit, push, pull, merge y creación de Pull Requests.
-- **Editor externo:** abre el proyecto en VS Code, Cursor o Zed.
-- **Agentes:** detecta Claude Code, Codex, Gemini y OpenCode en las terminales locales y avisa de su estado.
-- **Máquinas remotas:** terminales persistentes en otros equipos por SSH.
-- **Apariencia:** temas, fuentes y tamaños configurables.
+- **Workspaces:** each folder groups its terminals. Pin, label, rename and archive them.
+- **Panes:** split the centre area to the right or downwards, and maximize a pane.
+- **Files and Git:** file tree and search, viewer with highlighting and Markdown, changes and diffs, branches, commit, push, pull, merge and pull request creation.
+- **External editor:** open the project in VS Code, Cursor or Zed.
+- **Agents:** detects Claude Code, Codex, Gemini and OpenCode in local terminals and reports their status.
+- **Remote machines:** persistent terminals on other computers over SSH.
+- **Appearance:** configurable themes, fonts and sizes.
 
-## Sistemas compatibles
+## Supported systems
 
-| Sistema | Como app | Como máquina remota |
+| System | As the app | As a remote machine |
 | :--- | :--- | :--- |
-| macOS | Sí | El daemon compila; la instalación remota en un Mac no se ha probado |
-| Linux (x86_64, aarch64) | Sin comprobar | Sí |
+| macOS | Yes | The daemon builds; installing it on a remote Mac has not been tested |
+| Linux (x86_64, aarch64) | Untested | Yes |
 | Windows | No | No |
 
-## Requisitos
+## Requirements
 
-- Node.js 24 y Rust estable (desarrollado con Rust 1.100).
-- Los [requisitos de Tauri](https://tauri.app/start/prerequisites/) de tu sistema.
-- `git`. Para crear Pull Requests, también [`gh`](https://cli.github.com/).
-- Para máquinas remotas, el cliente `ssh` del sistema.
+- Node.js 24 and stable Rust (developed with Rust 1.100).
+- The [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
+- `git`. To create pull requests, also [`gh`](https://cli.github.com/).
+- For remote machines, the system's `ssh` client.
 
-## Empezar
+## Getting started
 
 ```sh
 npm ci
 npm run tauri dev
 ```
 
-Para generar el instalador:
+To build the installer:
 
 ```sh
 npm run tauri build
 ```
 
-Antes de instalar el daemon en otras máquinas, lee la sección siguiente: sus binarios no están en el repositorio.
+Before installing the daemon on other machines, read the next section: its binaries are not in the repository.
 
-## Binarios del daemon
+## Daemon binaries
 
-El botón `Install` envía a la otra máquina un binario incluido en la app. El workflow [`daemon`](.github/workflows/daemon.yml) los compila para Linux y macOS. Descárgalos antes de compilar la app:
+The `Install` button sends the other machine a binary bundled with the app. The [`daemon`](.github/workflows/daemon.yml) workflow builds them for Linux and macOS. Download them before building the app:
 
 ```sh
 gh run list --workflow daemon --limit 5
-gh run download <id-de-la-ejecución> -D src-tauri/daemon-bin
+gh run download <run-id> -D src-tauri/daemon-bin
 ```
 
-Cada binario queda en `src-tauri/daemon-bin/<sistema>/pulso-daemon`.
+Each binary ends up in `src-tauri/daemon-bin/<system>/pulso-daemon`.
 
-## Máquinas remotas
+## Remote machines
 
-1. En `Settings → Machines`, pulsa `Add a machine`. Elige un alias de `~/.ssh/config` o escribe `usuario@host` y el puerto.
-2. Pulsa `Install` en la tarjeta de la máquina.
-3. En la barra lateral, abre una terminal con el `+` de la máquina.
+1. In `Settings → Machines`, press `Add a machine`. Pick an alias from `~/.ssh/config`, or type `user@host` and the port.
+2. Press `Install` on the machine's card.
+3. In the sidebar, open a terminal with the machine's `+`.
 
-Cerrar la app o perder la red solo desconecta: la sesión sigue en la máquina y vuelve con su salida reciente (hasta 1 MiB). Cerrar la pestaña termina la sesión.
+Closing the app or losing the network only disconnects: the session stays on the machine and comes back with its recent output (up to 1 MiB). Closing the tab ends the session.
 
-El clic derecho sobre una máquina ofrece:
+A right click on a machine offers:
 
-| Opción | Efecto |
+| Option | Effect |
 | :--- | :--- |
-| `Disconnect` | Quita sus terminales de la vista; siguen corriendo |
-| `Refresh terminals` | Las vuelve a traer |
-| `Details` | Destino, puerto, estado, sistema y daemon |
-| `Stop…` | Termina todas sus terminales y el daemon |
-| `Remove…` | Quita la máquina de Pulso |
+| `Disconnect` | Takes its terminals off the screen; they keep running |
+| `Refresh terminals` | Brings them back |
+| `Details` | Destination, port, status, system and daemon |
+| `Stop…` | Ends all its terminals and the daemon |
+| `Remove…` | Removes the machine from Pulso |
 
-### Acceso SSH
+### SSH access
 
-Pulso nunca pide ni guarda contraseñas. La conexión tiene que funcionar sin preguntas:
+Pulso never asks for or stores passwords. The connection has to work without prompts:
 
-- Usa una llave, cargada en `ssh-agent` si tiene frase de paso.
-- Conéctate una vez desde una terminal para aceptar la llave del host.
+- Use a key, loaded in `ssh-agent` if it has a passphrase.
+- Connect once from a terminal to accept the host key.
 
-En la máquina remota, el daemon vive en `~/.pulso`. `Uninstall`, en `Settings → Machines`, lo detiene y borra esa carpeta.
+On the remote machine, the daemon lives in `~/.pulso`. `Uninstall`, in `Settings → Machines`, stops it and deletes that folder.
 
-Limitación conocida: si cierras una pestaña mientras la máquina no responde y luego sales de la app, la sesión sigue viva allí.
+Known limitation: if you close a tab while the machine is unreachable and then quit the app, the session keeps running there.
 
-## Atajos
+## Shortcuts
 
-| Acción | macOS | Linux |
+| Action | macOS | Linux |
 | :--- | :--- | :--- |
-| Dividir a la derecha | `⌘\` | `Ctrl+⇧+\` |
-| Dividir abajo | `⇧⌘\` | `Ctrl+Alt+\` |
-| Archivar el workspace | `⇧⌘⌫` | `Ctrl+⇧+⌫` |
+| Split to the right | `⌘\` | `Ctrl+⇧+\` |
+| Split downwards | `⇧⌘\` | `Ctrl+Alt+\` |
+| Archive the workspace | `⇧⌘⌫` | `Ctrl+⇧+⌫` |
 
-## Desarrollo
+## Development
 
 ```sh
-npm run test                                                  # interfaz
-npm run build                                                 # tipos y bundle
-cargo test --manifest-path src-tauri/Cargo.toml --workspace   # app y daemon
+npm run test                                                  # interface
+npm run build                                                 # types and bundle
+cargo test --manifest-path src-tauri/Cargo.toml --workspace   # app and daemon
 ```
 
-| Carpeta | Contenido |
+| Folder | Contents |
 | :--- | :--- |
-| `src/` | Interfaz en React |
-| `src-tauri/src/` | Backend de la app |
-| `src-tauri/daemon/` | `pulso-daemon`: terminales, historial, protocolo y cliente |
+| `src/` | React interface |
+| `src-tauri/src/` | App backend |
+| `src-tauri/daemon/` | `pulso-daemon`: terminals, history, protocol and client |
 
-## Licencia
+## License
 
 [GPL 3.0](LICENSE) (`GPL-3.0-only`).
