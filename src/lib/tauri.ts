@@ -17,7 +17,12 @@ export interface AppConfig {
   shell: string | null;
   /** As saved on disk; `parseAppearance` turns it into valid choices. */
   appearance?: unknown;
+  /** As saved on disk; `parsePreferences` turns it into valid choices. */
+  preferences?: unknown;
 }
+
+/** The macOS input source of the keyboard; `null` elsewhere or if unknown. */
+export const keyboardLayout = (): Promise<string | null> => invoke("keyboard_layout");
 
 export const configLoad = (): Promise<AppConfig> => invoke("config_load");
 

@@ -38,6 +38,10 @@ export class FakeTerminal {
   }
   focus(): void {}
   dispose(): void {}
+  keyHandler: (event: KeyboardEvent) => boolean = () => true;
+  attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void {
+    this.keyHandler = handler;
+  }
   onData(): void {}
   onTitleChange(handler: (title: string) => void): void {
     this.titleHandler = handler;

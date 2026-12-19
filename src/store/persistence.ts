@@ -14,10 +14,10 @@ export async function startConfigSync(): Promise<() => void> {
     return () => {};
   }
   return useAppStore.subscribe((state, previous) => {
-    const { workspaces, ide, shell, appearance } = state;
-    const unchanged = workspaces === previous.workspaces && ide === previous.ide && shell === previous.shell && appearance === previous.appearance;
-    if (unchanged) return;
-    configSave({ workspaces, ide, shell, appearance }).catch((error: unknown) => {
+    const saved = ["workspaces", "ide", "shell", "appearance", "preferences"] as const;
+    if (saved.every((key) => state[key] === previous[key])) return;
+    const { workspaces, ide, shell, appearance, preferences } = state;
+    configSave({ workspaces, ide, shell, appearance, preferences }).catch((error: unknown) => {
       setNotice(`Settings could not be saved. ${String(error)}`);
     });
   });

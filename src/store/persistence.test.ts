@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_APPEARANCE } from "../lib/appearance";
+import { DEFAULT_PREFERENCES } from "../lib/preferences";
 import { openFirstSession, startConfigSync } from "./persistence";
 import { useAppStore } from "./useAppStore";
 
@@ -26,6 +27,7 @@ describe("config sync", () => {
       ide: "zed",
       shell: null,
       appearance: DEFAULT_APPEARANCE,
+      preferences: DEFAULT_PREFERENCES,
     });
     stop();
   });
@@ -38,6 +40,17 @@ describe("config sync", () => {
     useAppStore.getState().setAppearance({ darkTheme: "ink", zoom: 10 });
 
     expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ appearance: { ...DEFAULT_APPEARANCE, mode: "light", fontSize: 32, darkTheme: "ink", zoom: 50 } }));
+    stop();
+  });
+
+  it("reads the saved preferences and writes their changes", async () => {
+    configLoad.mockResolvedValue({ ...saved, preferences: { optionKey: "alt" } });
+    const stop = await startConfigSync();
+    expect(useAppStore.getState().preferences).toEqual({ optionKey: "alt", playSounds: true });
+
+    useAppStore.getState().setPreferences({ playSounds: false });
+
+    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ preferences: { optionKey: "alt", playSounds: false } }));
     stop();
   });
 

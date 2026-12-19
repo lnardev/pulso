@@ -87,6 +87,17 @@ describe("XtermView appearance", () => {
     useAppStore.setState(useAppStore.getInitialState());
   });
 
+  it("lets the Option key act as chosen, also after the terminal opened", async () => {
+    render(<XtermView tabId="t1" cwd={null} active />);
+    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
+    const terminal = FakeTerminal.instances[0];
+
+    act(() => useAppStore.getState().setPreferences({ optionKey: "alt" }));
+    terminal.keyHandler(new KeyboardEvent("keydown", { code: "KeyB", altKey: true }));
+
+    expect(terminal.options.macOptionIsMeta).toBe(true);
+  });
+
   it("opens with the chosen font and theme", async () => {
     useAppStore.getState().setAppearance({ fontSize: 16, darkTheme: "moss" });
     render(<XtermView tabId="t1" cwd={null} active />);

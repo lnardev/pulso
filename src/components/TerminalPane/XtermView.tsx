@@ -5,6 +5,7 @@ import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { homeDir, onPtyExit, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../../lib/tauri";
+import { optionKeyHandler } from "../../lib/optionKey";
 import { terminalOptions } from "../../lib/themes";
 import { useTheme } from "../../lib/useAppearance";
 import { useAppStore } from "../../store/useAppStore";
@@ -31,6 +32,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
   terminal.loadAddon(fitAddon);
   terminal.loadAddon(new WebLinksAddon());
   terminal.open(container);
+  terminal.attachCustomKeyEventHandler(optionKeyHandler(terminal));
   loadWebgl(terminal);
 
   let disposed = false;

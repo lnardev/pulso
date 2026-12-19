@@ -108,6 +108,26 @@ describe("SettingsDialog", () => {
     expect(appearance().fontFamily).toBe("Hack");
   });
 
+  const section = (name: string) => userEvent.click(screen.getByRole("tab", { name }));
+
+  it("offers no keyboard section where there is no Option key", () => {
+    expect(screen.queryByRole("tab", { name: "Keyboard" })).not.toBeInTheDocument();
+  });
+
+  it("chooses on a Mac what the Option key does", async () => {
+    cleanup();
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X)");
+    render(<SettingsDialog onClose={onClose} />);
+    await section("Keyboard");
+    expect(screen.getByRole("radio", { name: "Automatic (Alt on US keyboards)" })).toBeChecked();
+
+    await userEvent.click(screen.getByRole("radio", { name: "Left Option is Alt" }));
+
+    expect(useAppStore.getState().preferences.optionKey).toBe("left");
+    expect(screen.getAllByRole("radio")).toHaveLength(5);
+    agent.mockRestore();
+  });
+
   it("closes with its button and with Escape", async () => {
     await click("Close");
     await userEvent.keyboard("{Escape}");

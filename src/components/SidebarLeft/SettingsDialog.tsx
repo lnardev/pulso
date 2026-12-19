@@ -1,25 +1,41 @@
-import { Palette, SlidersHorizontal, X } from "lucide-react";
-import { useState } from "react";
+import { Keyboard, Palette, SlidersHorizontal, X } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
+import { isMac } from "../../lib/optionKey";
 import { useEscape } from "../../lib/useEscape";
 import { FontSection } from "./Settings/FontSection";
 import { GeneralSettings } from "./Settings/GeneralSettings";
+import { KeyboardSettings } from "./Settings/KeyboardSettings";
 import { SyntaxSection } from "./Settings/SyntaxSection";
 import { ThemeSection } from "./Settings/ThemeSection";
 
 const TABS = [
   { id: "look", label: "Look", icon: Palette },
+  { id: "keyboard", label: "Keyboard", icon: Keyboard },
   { id: "general", label: "General", icon: SlidersHorizontal },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
+
+const PANELS: Record<TabId, () => ReactNode> = {
+  look: () => (
+    <>
+      <ThemeSection />
+      <FontSection />
+      <SyntaxSection />
+    </>
+  ),
+  keyboard: () => <KeyboardSettings />,
+  general: () => <GeneralSettings />,
+};
 
 function Sidebar({ active, onSelect }: { active: TabId; onSelect: (tab: TabId) => void }) {
   return (
     <div className="flex w-44 shrink-0 flex-col gap-3 border-r border-border p-3">
       <h2 className="px-2 text-base font-medium text-fg">Settings</h2>
       <div role="tablist" aria-label="Settings sections" aria-orientation="vertical" className="flex flex-col gap-1">
-        {TABS.map(({ id, label, icon: Icon }) => (
+        {/* The Option key only exists on a Mac. */}
+        {TABS.filter((tab) => tab.id !== "keyboard" || isMac()).map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
@@ -52,15 +68,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div role="dialog" aria-modal="true" aria-label="Settings" className="relative flex h-[38rem] max-h-full w-[54rem] max-w-full overflow-hidden rounded-2xl border border-border bg-bg shadow-2xl">
         <Sidebar active={tab} onSelect={setTab} />
         <div role="tabpanel" className="min-w-0 flex-1 overflow-y-auto px-6 pb-2 pt-12">
-          {tab === "look" ? (
-            <>
-              <ThemeSection />
-              <FontSection />
-              <SyntaxSection />
-            </>
-          ) : (
-            <GeneralSettings />
-          )}
+          {PANELS[tab]()}
         </div>
         <button type="button" autoFocus className="icon-button absolute right-3 top-3" aria-label="Close" onClick={onClose}>
           <X size={16} aria-hidden />

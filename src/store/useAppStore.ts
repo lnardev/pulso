@@ -1,5 +1,6 @@
 import { type Appearance, DEFAULT_APPEARANCE, parseAppearance } from "../lib/appearance";
 import { create } from "zustand";
+import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from "../lib/preferences";
 import type { Agent, AppConfig, Workspace } from "../lib/tauri";
 
 export type PanelSide = "left" | "right";
@@ -24,6 +25,11 @@ interface AppState extends AppConfig {
   notice: string | null;
   applyConfig: (config: AppConfig) => void;
   setNotice: (notice: string) => void;
+  preferences: Preferences;
+  setPreferences: (change: Partial<Preferences>) => void;
+  /** Whether the keyboard in use is a US one, on a Mac. */
+  usLayout: boolean;
+  setUsLayout: (usLayout: boolean) => void;
   /** Whether the file tree lists names that start with a dot. */
   showHidden: boolean;
   toggleHidden: () => void;
@@ -80,7 +86,11 @@ export const useAppStore = create<AppState>()((set) => ({
   activeWorkspaceId: null,
   notice: null,
   appearance: DEFAULT_APPEARANCE,
-  applyConfig: (config) => set({ ...config, appearance: parseAppearance(config.appearance) }),
+  preferences: DEFAULT_PREFERENCES,
+  usLayout: false,
+  applyConfig: (config) => set({ ...config, appearance: parseAppearance(config.appearance), preferences: parsePreferences(config.preferences) }),
+  setPreferences: (change) => set((state) => ({ preferences: parsePreferences({ ...state.preferences, ...change }) })),
+  setUsLayout: (usLayout) => set({ usLayout }),
   setAppearance: (change) => set((state) => ({ appearance: parseAppearance({ ...state.appearance, ...change }) })),
   setNotice: (notice) => set({ notice }),
   showHidden: true,

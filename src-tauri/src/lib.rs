@@ -1,6 +1,7 @@
 mod agents;
 mod config;
 mod files;
+mod keyboard;
 mod git;
 mod hooks;
 mod ide;
@@ -33,6 +34,7 @@ pub fn run() {
             ide::open_in_ide,
             files::fs_read_dir,
             files::fs_search_files,
+            keyboard::keyboard_layout,
             files::fs_create_file,
             project::project_folders,
             project::project_create,
