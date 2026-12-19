@@ -1,6 +1,7 @@
 import { Plus, RotateCw, Trash2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { confirmDisconnect, confirmUninstall, type Machine, machineCheck, machineInstall, type MachineProbe, machineUninstall } from "../../../lib/tauri";
+import { confirmUninstall, type Machine, machineCheck, machineInstall, type MachineProbe, machineUninstall } from "../../../lib/tauri";
+import { removeMachine } from "../../../lib/machineActions";
 import { useAppStore } from "../../../store/useAppStore";
 import { AddMachineDialog } from "./AddMachineDialog";
 import { BUTTON, Section } from "./controls";
@@ -125,13 +126,6 @@ function DaemonSetup({ name, daemon, actions }: { name: string; daemon: MachineP
   );
 }
 
-/** Asks first when it has terminals open. */
-async function remove({ id, name }: Machine): Promise<void> {
-  const { tabs, removeMachine } = useAppStore.getState();
-  const inUse = tabs.some((tab) => tab.workspaceId === id && !tab.exited);
-  if (!inUse || (await confirmDisconnect(name))) removeMachine(id);
-}
-
 function RemoteCard({ machine }: { machine: Machine }) {
   const reconnecting = useAppStore((state) => state.tabs.some((tab) => tab.workspaceId === machine.id && state.links[tab.id]?.state === "reconnecting"));
   const { reach, recheck } = useReach(machine);
@@ -143,7 +137,7 @@ function RemoteCard({ machine }: { machine: Machine }) {
       <button type="button" className="icon-button" aria-label={`Check ${machine.name} again`} disabled={reach.state === "checking"} onClick={recheck}>
         <RotateCw size={14} aria-hidden />
       </button>
-      <button type="button" className="icon-button" aria-label={`Remove ${machine.name}`} disabled={actions.busy !== null} onClick={() => void remove(machine)}>
+      <button type="button" className="icon-button" aria-label={`Remove ${machine.name}`} disabled={actions.busy !== null} onClick={() => void removeMachine(machine)}>
         <Trash2 size={14} aria-hidden />
       </button>
       <div className="basis-full">

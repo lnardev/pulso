@@ -16,6 +16,9 @@ export const ipc = {
   ptyDetach: vi.fn(async () => {}),
   machineSessions: vi.fn(async (): Promise<string[]> => []),
   confirmDisconnect: vi.fn(async () => true),
+  confirmStop: vi.fn(async () => true),
+  machineStop: vi.fn(async () => {}),
+  machineCheck: vi.fn(async (): Promise<{ platform: string | null; daemon: string }> => ({ platform: null, daemon: "missing" })),
   linkHandlers: [] as Array<(link: { state: string; reason?: string }) => void>,
   onPtyLink: vi.fn(async (_sessionId: string, handler: (link: { state: string; reason?: string }) => void) => {
     ipc.linkHandlers.push(handler);
