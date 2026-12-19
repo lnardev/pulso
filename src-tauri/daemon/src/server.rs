@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::protocol::{
     receive, send, Answer, Call, Message, Notice, Request, SessionInfo, VERSION,
@@ -17,6 +18,9 @@ use crate::session::{resolve_shell, Launch, PtySink, Sessions};
 /// Output kept per session for whoever attaches next.
 const HISTORY: usize = 1024 * 1024;
 const HISTORY_CHUNK: usize = 64 * 1024;
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+/// Names the file a Pulso terminal's agent hooks report to.
+pub const AGENT_FILE_VARIABLE: &str = "PULSO_AGENT_FILE";
 
 type Outbox = Sender<Message<Notice>>;
 
@@ -38,6 +42,8 @@ struct HubState {
     /// An ended session is kept until a client kills it: a notice that was
     /// queued may never arrive.
     exited: bool,
+    /// Its shell has been waited for.
+    reaped: bool,
 }
 
 /// Where one session's output goes: its history, and the client attached to it.
@@ -54,6 +60,7 @@ impl Hub {
                 history: Ring::new(HISTORY),
                 client: None,
                 exited: false,
+                reaped: false,
             }),
         }
     }
@@ -146,6 +153,7 @@ impl PtySink for HubSink {
     }
 
     fn exit(&self) {
+        self.0.state().reaped = true;
         self.0.end();
     }
 }
@@ -185,7 +193,12 @@ impl Server {
     }
 
     /// Serves one client until it closes or sends nonsense. Its sessions stay.
-    pub fn connection(&self, mut reader: impl Read, mut writer: impl Write + Send + 'static) {
+    /// Returns whether it asked the daemon to stop.
+    pub fn connection(
+        &self,
+        mut reader: impl Read,
+        mut writer: impl Write + Send + 'static,
+    ) -> bool {
         let (outbox, pending) = channel::<Message<Notice>>();
         let sending = thread::spawn(move || {
             for message in pending {
@@ -196,13 +209,7 @@ impl Server {
         });
         let connection = self.shared.next_connection.fetch_add(1, Ordering::Relaxed);
 
-        if greet(&mut reader, &outbox) {
-            while let Ok(Some(message)) = receive::<Call>(&mut reader) {
-                if !self.handle(message, connection, &outbox) {
-                    break;
-                }
-            }
-        }
+        let stop = greet(&mut reader, &outbox) && self.listen(&mut reader, connection, &outbox);
 
         for hub in self.hubs().values() {
             hub.detach(connection, &self.shared.sessions);
@@ -210,6 +217,40 @@ impl Server {
         drop(outbox);
         // The writer ends once every queued message is out or cannot be.
         let _ = sending.join();
+        stop
+    }
+
+    /// Answers requests until there are none left, or one is to stop.
+    fn listen(&self, reader: &mut impl Read, connection: u64, outbox: &Outbox) -> bool {
+        while let Ok(Some(message)) = receive::<Call>(reader) {
+            let stop = matches!(
+                message,
+                Message::Control(Call {
+                    request: Request::Stop,
+                    ..
+                })
+            );
+            if !self.handle(message, connection, outbox) {
+                break;
+            }
+            if stop {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Kills every session and waits, briefly, for the shells to be gone.
+    pub fn shutdown(&self) {
+        let hubs: Vec<Arc<Hub>> = self.hubs().values().cloned().collect();
+        for hub in &hubs {
+            // Another client may have killed it meanwhile.
+            let _ = self.kill(&hub.id);
+        }
+        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        while Instant::now() < deadline && !hubs.iter().all(|hub| hub.state().reaped) {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     fn hubs(&self) -> MutexGuard<'_, HashMap<String, Arc<Hub>>> {
@@ -246,7 +287,8 @@ impl Server {
     fn answer(&self, request: Request, connection: u64, outbox: &Outbox) -> Result<Answer, String> {
         let sessions = &self.shared.sessions;
         match request {
-            Request::Hello { .. } => {}
+            // `listen` does the stopping, once the reply is on its way.
+            Request::Hello { .. } | Request::Stop => {}
             Request::Create {
                 id,
                 cwd,
@@ -306,7 +348,8 @@ impl Server {
             cols,
             rows,
             notice: None,
-            env: Vec::new(),
+            // A daemon started from a Pulso terminal must not pass its report on.
+            env: vec![(AGENT_FILE_VARIABLE, None)],
         };
         let hub = Arc::new(Hub::new(id));
         self.shared
@@ -363,7 +406,6 @@ mod tests {
     use std::io::{ErrorKind, Write};
     use std::os::unix::net::UnixStream;
     use std::thread;
-    use std::time::{Duration, Instant};
 
     const TIMEOUT: Duration = Duration::from_secs(10);
 

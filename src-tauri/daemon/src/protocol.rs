@@ -61,6 +61,8 @@ pub enum Request {
         rows: u16,
     },
     List,
+    /// Ends every session and the daemon itself.
+    Stop,
     Kill {
         id: String,
     },
