@@ -1,18 +1,11 @@
 import { ArrowLeft } from "lucide-react";
-import { useEffect, useState } from "react";
-import { type ChangeFilter, type DiffLineKind, parseDiff } from "../../../lib/changes";
+import { useEffect, useMemo, useState } from "react";
+import { type ChangeFilter, parseDiff } from "../../../lib/changes";
 import { type ChangedFile, gitDiff } from "../../../lib/tauri";
+import { DiffCode } from "./DiffCode";
 
 /** Rendering a whole 2 MiB diff would freeze the panel. */
 const MAX_LINES = 5000;
-
-const LINE_STYLES: Record<DiffLineKind, string> = {
-  add: "bg-green-950 text-green-300",
-  del: "bg-red-950 text-red-300",
-  hunk: "text-accent",
-  context: "",
-  meta: "text-muted",
-};
 
 interface Side {
   staged: boolean;
@@ -46,20 +39,15 @@ function useDiffs(root: string, file: ChangedFile, filter: ChangeFilter): { side
   return { sides, error };
 }
 
-function Lines({ diff }: { diff: string }) {
-  const lines = parseDiff(diff);
+function Lines({ diff, path }: { diff: string; path: string }) {
+  const lines = useMemo(() => parseDiff(diff), [diff]);
+  const shown = useMemo(() => lines.slice(0, MAX_LINES), [lines]);
   if (lines.some((line) => line.kind === "meta" && line.text.startsWith("Binary files"))) {
     return <p className="px-3 py-1 text-xs text-muted">Binary file</p>;
   }
   return (
     <>
-      <pre className="w-max min-w-full select-text font-mono text-xs">
-        {lines.slice(0, MAX_LINES).map((line, index) => (
-          <div key={index} data-line={line.kind} className={`px-3 ${LINE_STYLES[line.kind]}`}>
-            {line.text || " "}
-          </div>
-        ))}
-      </pre>
+      <DiffCode lines={shown} path={path} />
       {lines.length > MAX_LINES && <p className="px-3 py-1 text-xs text-muted">Showing the first {MAX_LINES} lines</p>}
     </>
   );
@@ -88,7 +76,7 @@ export function DiffView({ root, file, filter, onBack }: { root: string; file: C
         {sides?.map((side) => (
           <div key={String(side.staged)}>
             {sides.length > 1 && <h3 className="px-3 py-1 text-xs text-muted">{side.staged ? "Staged" : "Unstaged"}</h3>}
-            <Lines diff={side.text} />
+            <Lines diff={side.text} path={file.path} />
           </div>
         ))}
       </div>

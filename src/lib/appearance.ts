@@ -1,6 +1,9 @@
 export const MODES = ["system", "light", "dark"] as const;
 export const DARK_THEMES = ["graphite", "ink", "moss", "atom"] as const;
 
+export const SYNTAX_THEMES = ["github", "catppuccin", "dracula", "tokyo-night", "one", "nord", "gruvbox", "solarized"] as const;
+
+export type SyntaxTheme = (typeof SYNTAX_THEMES)[number];
 export type Mode = (typeof MODES)[number];
 export type DarkTheme = (typeof DARK_THEMES)[number];
 
@@ -15,6 +18,8 @@ export interface Appearance {
   fontWeight: number;
   /** Percentage of the font's own line height. */
   lineHeight: number;
+  /** The colours of code, whatever the app's theme. */
+  syntaxTheme: SyntaxTheme;
 }
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -25,6 +30,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   fontSize: 13,
   fontWeight: 400,
   lineHeight: 100,
+  syntaxTheme: "github",
 };
 
 export const LIMITS = {
@@ -54,5 +60,6 @@ export function parseAppearance(saved: unknown): Appearance {
     fontSize: within(fields.fontSize, "fontSize"),
     fontWeight: within(fields.fontWeight, "fontWeight"),
     lineHeight: within(fields.lineHeight, "lineHeight"),
+    syntaxTheme: oneOf(fields.syntaxTheme, SYNTAX_THEMES, DEFAULT_APPEARANCE.syntaxTheme),
   };
 }

@@ -5,6 +5,8 @@ import { DiffView } from "./DiffView";
 
 const ipc = vi.hoisted(() => ({ gitDiff: vi.fn() }));
 vi.mock("../../../lib/tauri", () => ipc);
+// Colouring is `DiffCode`'s subject; here each line stays in one piece.
+vi.mock("../../../lib/highlight", () => ({ colorDiff: () => new Promise(() => {}) }));
 
 const both: ChangedFile = { path: "a.ts", oldPath: null, kind: "modified", staged: { added: 1, removed: 0 }, unstaged: { added: 0, removed: 1 } };
 const show = (file: ChangedFile, filter: "all" | "staged" | "unstaged" = "all") =>

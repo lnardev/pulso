@@ -52,6 +52,18 @@ describe("SettingsDialog", () => {
     expect(appearance()).toMatchObject({ mode: "system", darkTheme: "moss" });
   });
 
+  it("chooses the highlight theme, with a sample of code to judge it by", async () => {
+    const select = screen.getByRole("combobox", { name: "Highlight theme" });
+    expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "GitHub", "Catppuccin", "Dracula", "Tokyo Night", "One", "Nord", "Gruvbox", "Solarized",
+    ]);
+    expect(screen.getByRole("dialog")).toHaveTextContent("export function formatPrice");
+
+    await userEvent.selectOptions(select, "Tokyo Night");
+
+    expect(appearance().syntaxTheme).toBe("tokyo-night");
+  });
+
   it("steps the zoom up to its limit and resets it", async () => {
     await click("Increase zoom");
     expect(appearance().zoom).toBe(110);

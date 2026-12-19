@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { useEscape } from "../../lib/useEscape";
 import { FontSection } from "./Settings/FontSection";
 import { GeneralSettings } from "./Settings/GeneralSettings";
+import { SyntaxSection } from "./Settings/SyntaxSection";
 import { ThemeSection } from "./Settings/ThemeSection";
 
 const TABS = [
@@ -55,6 +56,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             <>
               <ThemeSection />
               <FontSection />
+              <SyntaxSection />
             </>
           ) : (
             <GeneralSettings />
