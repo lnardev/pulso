@@ -24,6 +24,14 @@ Built with Tauri 2, Rust, React and xterm.js.
 | Linux (x86_64, aarch64) | Untested | Yes |
 | Windows | No | No |
 
+## Download
+
+macOS installers are on the [releases page](https://github.com/lnardev/pulso/releases): `aarch64` for Apple Silicon, `x64` for Intel.
+
+The app is not signed with an Apple developer certificate, so macOS blocks it the first time. Open it once, then go to `System Settings → Privacy & Security` and press `Open Anyway`.
+
+To publish a release, set the version in `src-tauri/tauri.conf.json` and push a matching tag, such as `v0.1.0`. The [`release`](.github/workflows/release.yml) workflow builds the installers and leaves a draft release to review.
+
 ## Requirements
 
 - Node.js 24 and stable Rust (developed with Rust 1.100).
