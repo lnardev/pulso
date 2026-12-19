@@ -127,13 +127,14 @@ function useProjectMenu(id: string | null) {
 
 /** The button at the end of a row: a new terminal on a machine, or archiving a project. */
 function RowAction({ id, name, remote }: { id: string; name: string; remote?: boolean }) {
+  const stopping = useAppStore((state) => state.stopping.has(id));
   if (remote) {
     const openTerminal = (): void => {
       useAppStore.getState().selectWorkspace(id);
       useAppStore.getState().addTab();
     };
     return (
-      <button type="button" className="icon-button" aria-label={`New terminal on ${name}`} title="New terminal" onClick={openTerminal}>
+      <button type="button" className="icon-button disabled:opacity-40" aria-label={`New terminal on ${name}`} title="New terminal" disabled={stopping} onClick={openTerminal}>
         <Plus size={14} aria-hidden />
       </button>
     );
@@ -149,6 +150,7 @@ function ProjectRow({ id, name, path, remote, open, onFold }: RowProps) {
   const { workspace, machine, row, named, menu, renaming, close, rename } = useProjectMenu(id);
   const selecting = useAppStore((state) => state.selection !== null);
   const [details, setDetails] = useState(false);
+  const stopping = useAppStore((state) => id !== null && state.stopping.has(id));
   const Chevron = open ? ChevronDown : ChevronRight;
   const title = (): ReactNode => {
     if (selecting && id !== null && !remote) return <PickName id={id} name={name} />;
@@ -165,6 +167,11 @@ function ProjectRow({ id, name, path, remote, open, onFold }: RowProps) {
           <Chevron size={14} aria-hidden />
         </button>
       </div>
+      {stopping && (
+        <p role="status" className="px-7 pb-1 text-xs text-muted">
+          Stopping…
+        </p>
+      )}
       {/* Beside the row, so a right click on the menu does not open it again. */}
       {menu && workspace && <WorkspaceMenu workspace={workspace} at={menu} onRename={() => rename(menu.key)} onClose={close} />}
       {menu && machine && <MachineMenu machine={machine} at={menu} onDetails={() => setDetails(true)} onClose={close} />}

@@ -12,8 +12,11 @@ export async function removeMachine({ id, name }: Machine): Promise<void> {
 /** Ends every terminal there and the daemon, after asking. */
 export async function stopMachine({ id, name, destination, port }: Machine): Promise<void> {
   if (!(await confirmStop(name))) return;
-  const { disconnectMachine, setNotice } = useAppStore.getState();
+  const { disconnectMachine, setStopping, setNotice } = useAppStore.getState();
   // Let go first: a terminal that lost its daemon would start another to get back.
   disconnectMachine(id);
-  await machineStop(destination, port).catch((error: unknown) => setNotice(`${name} could not be stopped. ${String(error)}`));
+  setStopping(id, true);
+  await machineStop(destination, port)
+    .catch((error: unknown) => setNotice(`${name} could not be stopped. ${String(error)}`))
+    .finally(() => setStopping(id, false));
 }

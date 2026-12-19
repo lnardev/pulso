@@ -3,8 +3,12 @@ import { useAppStore } from "../store/useAppStore";
 import { type Machine, machineSessions } from "./tauri";
 
 export async function restoreSessions({ id, destination, port }: Machine): Promise<void> {
+  const before = useAppStore.getState();
+  if (before.stopping.has(id)) return;
   const sessionIds = await machineSessions(destination, port);
-  useAppStore.getState().resumeSessions(id, sessionIds);
+  const { releases, resumeSessions } = useAppStore.getState();
+  // Disconnected or stopped meanwhile: the answer is about what was let go.
+  if (releases[id] === before.releases[id]) resumeSessions(id, sessionIds);
 }
 
 /**

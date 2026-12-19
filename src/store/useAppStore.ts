@@ -59,6 +59,11 @@ interface AppState extends AppConfig {
   disconnectMachine: (id: string) => void;
   /** Sessions whose tab went without being closed, so they are not to be ended. */
   released: ReadonlySet<string>;
+  /** By machine: how often its tabs have been let go, so that an older answer about it is dropped. */
+  releases: Readonly<Record<string, number>>;
+  /** The machines being stopped, on which nothing is opened or recovered. */
+  stopping: ReadonlySet<string>;
+  setStopping: (machineId: string, stopping: boolean) => void;
   /** By tab: how the remote ones are connected. */
   links: Readonly<Record<string, PtyLink>>;
   setLink: (tabId: string, link: PtyLink) => void;
@@ -187,6 +192,8 @@ const newTab = (state: AppState, paneId: string): TerminalTab => ({
   paneId,
 });
 
+const onStoppingMachine = (state: AppState): boolean => state.activeWorkspaceId !== null && state.stopping.has(state.activeWorkspaceId);
+
 const addedTab = (state: AppState, paneId: string) => {
   const tab = newTab(state, paneId);
   return { tabs: [...state.tabs, tab], activeTabId: tab.id, shownFile: null, nextTabNumber: state.nextTabNumber + 1 };
@@ -213,6 +220,7 @@ const withoutTabsOf = (state: AppState, machineId: string) => {
     tabs: state.tabs.filter((tab) => tab.workspaceId !== machineId),
     seenSessions: new Set([...state.seenSessions].filter((sessionId) => !left.has(sessionId))),
     released: new Set([...state.released, ...left]),
+    releases: { ...state.releases, [machineId]: (state.releases[machineId] ?? 0) + 1 },
   };
 };
 
@@ -248,6 +256,15 @@ export const useAppStore = create<AppState>()((set) => {
   removeMachine: (id) => move((state) => withoutMachine(state, id)),
   disconnectMachine: (id) => move((state) => withoutTabsOf(state, id)),
   released: new Set(),
+  releases: {},
+  stopping: new Set(),
+  setStopping: (machineId, stopping) =>
+    set((state) => {
+      const next = new Set(state.stopping);
+      if (stopping) next.add(machineId);
+      else next.delete(machineId);
+      return { stopping: next };
+    }),
   links: {},
   setLink: (tabId, link) => set((state) => ({ links: { ...state.links, [tabId]: link } })),
   seenSessions: new Set(),
@@ -317,9 +334,10 @@ export const useAppStore = create<AppState>()((set) => {
   activeTabId: null,
   nextTabNumber: 1,
   panes: {},
-  addTab: () => move((state) => addedTab(state, panesOf(state).focused)),
+  addTab: () => move((state) => (onStoppingMachine(state) ? {} : addedTab(state, panesOf(state).focused))),
   splitPane: (direction) =>
     move((state) => {
+      if (onStoppingMachine(state)) return {};
       const { layout, focused } = panesOf(state);
       const added = crypto.randomUUID();
       const panes = withPanes(state, { layout: splitPane(layout, focused, added, direction), focused: added, maximized: false });

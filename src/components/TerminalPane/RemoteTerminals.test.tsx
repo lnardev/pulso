@@ -181,6 +181,63 @@ describe("the menu of a machine", () => {
     expect(await within(screen.getByRole("dialog", { name: "nas" })).findByText("connection refused")).toBeInTheDocument();
   });
 
+  /** A call that answers when the test says so. */
+  function deferred<T>() {
+    let resolve: (value: T) => void = () => {};
+    const promise = new Promise<T>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  it.each(["Disconnect", "Stop…"])("does not bring tabs back from a listing asked before %s", async (item) => {
+    ipc.confirmStop.mockResolvedValue(true);
+    const listing = deferred<string[]>();
+    ipc.machineSessions.mockReturnValueOnce(listing.promise);
+    open();
+    await userEvent.click(within(group()).getByRole("button", { name: "nas" }));
+
+    await pick(item);
+    await act(async () => listing.resolve(["s1"]));
+
+    expect(state().tabs).toEqual([]);
+  });
+
+  it("opens and recovers nothing on a machine that is stopping", async () => {
+    ipc.confirmStop.mockResolvedValue(true);
+    const stopping = deferred<void>();
+    ipc.machineStop.mockReturnValueOnce(stopping.promise);
+    ipc.machineSessions.mockResolvedValue(["s1"]);
+    open();
+    await pick("Stop…");
+
+    expect(within(group()).getByRole("status")).toHaveTextContent("Stopping…");
+    expect(screen.getByRole("button", { name: "New terminal on nas" })).toBeDisabled();
+    await userEvent.click(within(group()).getByRole("button", { name: "nas" }));
+    act(() => state().addTab());
+    act(() => state().splitPane("right"));
+    expect(state().tabs).toEqual([]);
+    expect(ipc.machineSessions).not.toHaveBeenCalled();
+
+    await act(async () => stopping.resolve());
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New terminal on nas" })).toBeEnabled();
+  });
+
+  it("takes the keyboard from the terminal while its details are open, and gives it back", async () => {
+    const terminal = document.body.appendChild(document.createElement("textarea"));
+    open();
+    terminal.focus();
+
+    await pick("Details");
+    expect(screen.getByRole("dialog", { name: "nas" })).toContainElement(document.activeElement as HTMLElement);
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(terminal).toHaveFocus();
+    terminal.remove();
+  });
+
   it("removes it", async () => {
     open();
 
