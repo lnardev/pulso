@@ -1,8 +1,17 @@
 mod agents;
 mod config;
+mod files;
+mod fonts;
+mod keyboard;
+mod git;
+mod git_actions;
 mod hooks;
+mod hosting;
 mod ide;
+mod process;
+mod project;
 mod pty;
+mod watch;
 
 use tauri::Manager;
 
@@ -10,6 +19,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::PtyManager::default())
+        .manage(process::Running::default())
+        .manage(watch::Watch::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 app.state::<pty::PtyManager>()
@@ -19,6 +30,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            watch::watch_workspace,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_ack,
@@ -27,10 +39,40 @@ pub fn run() {
             config::config_load,
             config::config_save,
             ide::open_in_ide,
+            ide::open_in_file_manager,
+            files::fs_read_dir,
+            files::fs_read_file,
+            files::fs_search_files,
+            fonts::system_fonts,
+            keyboard::keyboard_layout,
+            files::fs_create_file,
+            project::project_folders,
+            project::project_create,
+            project::project_clone,
+            git::git_status,
+            git::git_diff,
+            git::git_branches,
+            git::git_checkout_branch,
+            git_actions::git_commit,
+            git_actions::git_push,
+            git_actions::git_pull,
+            git_actions::git_pull_and_push,
+            git_actions::git_update_from_main,
+            git_actions::git_merge_locally,
+            hosting::pr_prefill,
+            hosting::pr_create,
+            hosting::integration_status,
+            hosting::open_install_page,
             hooks::hooks_installed,
             hooks::hooks_install,
             hooks::hooks_uninstall
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Pulso");
+        .build(tauri::generate_context!())
+        .expect("error while running Pulso")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<process::Running>().stop_all();
+                app.state::<watch::Watch>().stop();
+            }
+        });
 }

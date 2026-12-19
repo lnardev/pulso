@@ -1,3 +1,4 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
@@ -8,23 +9,40 @@ export interface Workspace {
   name: string;
   path: string;
   archived: boolean;
+  /** Listed above the rest. */
+  pinned?: boolean;
+  /** Marked by hand to come back to it; choosing it clears the mark. */
+  unread?: boolean;
+  /** Ids from `LABELS`. */
+  labels?: string[];
 }
 
 export interface AppConfig {
   workspaces: Workspace[];
   ide: string | null;
   shell: string | null;
+  /** As saved on disk; `parseAppearance` turns it into valid choices. */
+  appearance?: unknown;
+  /** As saved on disk; `parsePreferences` turns it into valid choices. */
+  preferences?: unknown;
 }
+
+/** The macOS input source of the keyboard; `null` elsewhere or if unknown. */
+export const keyboardLayout = (): Promise<string | null> => invoke("keyboard_layout");
 
 export const configLoad = (): Promise<AppConfig> => invoke("config_load");
 
 export const configSave = (config: AppConfig): Promise<void> => invoke("config_save", { config });
+
+export const setZoom = async (factor: number): Promise<void> => getCurrentWebview().setZoom(factor);
 
 /** Asks for a folder; `null` when the dialog is cancelled. */
 export const pickDirectory = (): Promise<string | null> => open({ directory: true, title: "Add workspace" });
 
 export const confirmArchive = (name: string): Promise<boolean> =>
   confirm(`Archive ${name}? Its running terminals will be closed.`, { title: "Archive workspace", kind: "warning" });
+
+export const openInFileManager = (path: string): Promise<void> => invoke("open_in_file_manager", { path });
 
 export const openInIde = (path: string, ide: string): Promise<void> => invoke("open_in_ide", { path, ide });
 
@@ -40,11 +58,145 @@ export interface Agent {
 export const onAgentsChanged = (handler: (agents: Agent[]) => void): Promise<UnlistenFn> =>
   listen<Agent[]>("agents-changed", (event) => handler(event.payload));
 
+/** Watches one workspace folder at a time; `null` watches none. */
+export const watchWorkspace = (path: string | null): Promise<void> => invoke("watch_workspace", { path });
+
+/** Called with the watched folder when something in it changes. */
+export const onFsChanged = (handler: (root: string) => void): Promise<UnlistenFn> =>
+  listen<string>("fs-changed", (event) => handler(event.payload));
+
 export const hooksInstalled = (): Promise<boolean> => invoke("hooks_installed");
 
 export const hooksInstall = (): Promise<void> => invoke("hooks_install");
 
 export const hooksUninstall = (): Promise<void> => invoke("hooks_uninstall");
+
+export interface FileNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+}
+
+export const fsReadDir = (path: string): Promise<FileNode[]> => invoke("fs_read_dir", { path });
+
+export interface FileText {
+  text: string;
+  /** In bytes, as it is on disk. */
+  size: number;
+}
+
+export const fsReadFile = (path: string): Promise<FileText> => invoke("fs_read_file", { path });
+
+/** The families installed on this computer; `mono` are those of fixed width. */
+export interface SystemFonts {
+  all: string[];
+  mono: string[];
+}
+
+export const systemFonts = (): Promise<SystemFonts> => invoke("system_fonts");
+
+/** Creates an empty file; fails if the name is taken. */
+export const fsCreateFile = (parent: string, name: string): Promise<void> => invoke("fs_create_file", { parent, name });
+
+/** Files below `root` whose relative path contains `query`. */
+export const fsSearchFiles = (root: string, query: string): Promise<string[]> => invoke("fs_search_files", { root, query });
+
+/** Lines added and removed; `null` when they cannot be counted. */
+export interface LineStat {
+  added: number | null;
+  removed: number | null;
+}
+
+export type ChangeKind = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
+
+export interface ChangedFile {
+  /** Relative to the repository root. */
+  path: string;
+  oldPath: string | null;
+  kind: ChangeKind;
+  staged: LineStat | null;
+  unstaged: LineStat | null;
+}
+
+export interface GitStatus {
+  branch: string;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  files: ChangedFile[];
+}
+
+/** `null` when the folder is not inside a repository. */
+export const gitStatus = (cwd: string): Promise<GitStatus | null> => invoke("git_status", { cwd });
+
+export const gitDiff = (cwd: string, filePath: string, staged: boolean): Promise<string> => invoke("git_diff", { cwd, filePath, staged });
+
+export interface BranchList {
+  current: string;
+  local: string[];
+  /** Named with their remote, as in `origin/main`. */
+  remote: string[];
+}
+
+export const gitBranches = (cwd: string): Promise<BranchList> => invoke("git_branches", { cwd });
+
+/** Switches to a branch, or creates it from the current commit. Local changes are never discarded. */
+export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean): Promise<void> =>
+  invoke("git_checkout_branch", { cwd, branch, create });
+
+/** Git actions answer with what git printed. The user's hooks run and nothing is forced. */
+/** Commits those files and no others; `message` is kept as written. */
+export const gitCommit = (cwd: string, paths: string[], message: string): Promise<string> =>
+  invoke("git_commit", { cwd, paths, message });
+
+export const gitPush = (cwd: string): Promise<string> => invoke("git_push", { cwd });
+
+export const gitPull = (cwd: string): Promise<string> => invoke("git_pull", { cwd });
+
+export const gitPullAndPush = (cwd: string): Promise<string> => invoke("git_pull_and_push", { cwd });
+
+/** The services that host code, each reached through its own command line tool. */
+export type Provider = "github" | "gitlab";
+
+export type Connection = { state: "connected" } | { state: "notConnected"; reason: string } | { state: "notInstalled" };
+
+export const integrationStatus = (provider: Provider): Promise<Connection> => invoke("integration_status", { provider });
+
+export const openInstallPage = (provider: Provider): Promise<void> => invoke("open_install_page", { provider });
+
+/** What the form of a new pull or merge request starts with. */
+export interface PrPrefill {
+  title: string;
+  base: string | null;
+  provider: Provider;
+}
+
+export const prPrefill = (cwd: string): Promise<PrPrefill> => invoke("pr_prefill", { cwd });
+
+/** Resolves with what the tool says, the new request's address included. */
+export const prCreate = (cwd: string, title: string, body: string, draft: boolean): Promise<string> =>
+  invoke("pr_create", { cwd, title, body, draft });
+
+export const gitUpdateFromMain = (cwd: string): Promise<string> => invoke("git_update_from_main", { cwd });
+
+export const gitMergeLocally = (cwd: string, sourceBranch: string): Promise<string> =>
+  invoke("git_merge_locally", { cwd, sourceBranch });
+
+export interface Folder {
+  name: string;
+  path: string;
+  /** The path with the home directory written as `~`. */
+  label: string;
+}
+
+/** Folders to open as projects: completions of a typed path, or those matching `query` near `roots`. */
+export const projectFolders = (query: string, roots: string[]): Promise<Folder[]> => invoke("project_folders", { query, roots });
+
+/** Creates a folder inside `parent` and returns its path. */
+export const projectCreate = (parent: string, name: string): Promise<string> => invoke("project_create", { parent, name });
+
+/** Clones into a folder of `parent` and returns its path. */
+export const projectClone = (url: string, parent: string): Promise<string> => invoke("project_clone", { url, parent });
 
 export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number): Promise<void> =>
   invoke("pty_spawn", { sessionId, cwd, cols, rows });

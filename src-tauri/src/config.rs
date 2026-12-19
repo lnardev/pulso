@@ -12,6 +12,12 @@ pub struct Workspace {
     pub path: String,
     #[serde(default)]
     pub archived: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub unread: bool,
+    #[serde(default)]
+    pub labels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -20,6 +26,11 @@ pub struct AppConfig {
     pub workspaces: Vec<Workspace>,
     pub ide: Option<String>,
     pub shell: Option<String>,
+    /// Kept as written: the interface validates it, so a bad value here never
+    /// stops the workspaces from loading.
+    pub appearance: Option<serde_json::Value>,
+    /// Keyboard and alert choices, kept as written like `appearance`.
+    pub preferences: Option<serde_json::Value>,
 }
 
 /// A missing file is a first run; a file that cannot be read is an error, so it
@@ -80,9 +91,14 @@ mod tests {
                 name: "api".into(),
                 path: "/code/my api".into(),
                 archived: true,
+                pinned: false,
+                unread: false,
+                labels: Vec::new(),
             }],
             ide: Some("zed".into()),
             shell: Some("/bin/zsh".into()),
+            appearance: Some(serde_json::json!({ "mode": "light", "fontSize": 15 })),
+            preferences: Some(serde_json::json!({ "optionKey": "alt" })),
         }
     }
 
@@ -91,6 +107,22 @@ mod tests {
         let path = temp_dir("roundtrip").join("config.json");
         save(&path, &sample()).expect("save");
         assert_eq!(load(&path), Ok(sample()));
+    }
+
+    #[test]
+    fn pinned_and_unread_are_kept_and_off_in_a_file_that_does_not_say() {
+        let path = temp_dir("marks").join("config.json");
+        let mut marked = sample();
+        marked.workspaces[0].pinned = true;
+        marked.workspaces[0].unread = true;
+        marked.workspaces[0].labels = vec!["red".into()];
+        save(&path, &marked).expect("save");
+        assert_eq!(load(&path), Ok(marked));
+
+        fs::write(&path, r#"{"workspaces":[{"id":"w1","name":"api","path":"/a"}]}"#).expect("write");
+        let old = load(&path).expect("load");
+        assert_eq!((old.workspaces[0].pinned, old.workspaces[0].unread), (false, false));
+        assert!(old.workspaces[0].labels.is_empty());
     }
 
     #[test]
@@ -115,6 +147,7 @@ mod tests {
         let config = load(&path).expect("load");
         assert!(!config.workspaces[0].archived);
         assert_eq!((config.ide, config.shell), (None, None));
+        assert_eq!((config.appearance, config.preferences), (None, None));
     }
 
     #[test]

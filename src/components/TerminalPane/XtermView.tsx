@@ -1,14 +1,14 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal } from "@xterm/xterm";
+import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { homeDir, onPtyExit, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "../../lib/tauri";
+import { optionKeyHandler } from "../../lib/optionKey";
+import { terminalOptions } from "../../lib/themes";
+import { useTheme } from "../../lib/useAppearance";
 import { useAppStore } from "../../store/useAppStore";
-
-const FONT_FAMILY =
-  '"JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Hack Nerd Font", "MesloLGS NF", ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace';
 
 /** Input, resize and acks can race the session ending; the exit event reports that. */
 const ignoreClosedSession = (): void => {};
@@ -27,16 +27,12 @@ function loadWebgl(terminal: Terminal): void {
 function startSession(container: HTMLElement, tabId: string, folder: string | null, onError: (message: string) => void) {
   const sessionId = crypto.randomUUID();
   useAppStore.getState().setSession(tabId, sessionId);
-  const terminal = new Terminal({
-    fontFamily: FONT_FAMILY,
-    fontSize: 13,
-    cursorBlink: true,
-    theme: { background: "#16181d", foreground: "#e6e8ee" },
-  });
+  const terminal = new Terminal({ cursorBlink: true });
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
   terminal.loadAddon(new WebLinksAddon());
   terminal.open(container);
+  terminal.attachCustomKeyEventHandler(optionKeyHandler(terminal));
   loadWebgl(terminal);
 
   let disposed = false;
@@ -52,7 +48,6 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
   };
 
   terminal.onData((data) => void ptyWrite(sessionId, data).catch(ignoreClosedSession));
-  terminal.onTitleChange((title) => useAppStore.getState().setTabTitle(tabId, title));
 
   const write = (bytes: Uint8Array): void =>
     terminal.write(bytes, () => void ptyAck(sessionId, bytes.length).catch(ignoreClosedSession));
@@ -90,6 +85,12 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
 
   return {
     focus: () => terminal.focus(),
+    blur: () => terminal.blur(),
+    restyle: (options: ITerminalOptions) => {
+      terminal.options = options;
+      // Another font changes how many cells fit.
+      resize();
+    },
     dispose: () => {
       disposed = true;
       cancelAnimationFrame(frame);
@@ -101,12 +102,24 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
   };
 }
 
-export function XtermView({ tabId, cwd, active }: { tabId: string; cwd: string | null; active: boolean }) {
+interface Props {
+  tabId: string;
+  cwd: string | null;
+  /** Whether it takes the keyboard. */
+  active: boolean;
+  /** Whether it is on screen, as the front one of a pane without the focus is. */
+  visible?: boolean;
+}
+
+export function XtermView({ tabId, cwd, active, visible = active }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   // Only the folder at creation matters; a later change must not restart the shell.
   const folderRef = useRef(cwd);
   const sessionRef = useRef<ReturnType<typeof startSession>>(null);
   const [error, setError] = useState<string | null>(null);
+  const appearance = useAppStore((state) => state.appearance);
+  const theme = useTheme();
+  const options = useMemo(() => terminalOptions(appearance, theme), [appearance, theme]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -115,12 +128,17 @@ export function XtermView({ tabId, cwd, active }: { tabId: string; cwd: string |
     return session.dispose;
   }, [tabId]);
 
+  // After the session is created, so it also styles a new terminal.
+  useEffect(() => sessionRef.current?.restyle(options), [options, tabId]);
+
   useEffect(() => {
+    // Behind a file or another tab it must not go on reading what is typed.
     if (active) sessionRef.current?.focus();
+    else sessionRef.current?.blur();
   }, [active]);
 
   return (
-    <div className={active ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+    <div className={visible ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
       {error && (
         <p role="alert" className="select-text px-3 py-2 text-sm text-red-400">
           Could not start the terminal: {error}

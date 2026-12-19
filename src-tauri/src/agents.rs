@@ -20,7 +20,7 @@ const AGENTS: [&str; 8] = [
     "aider",
     "amp",
 ];
-/// Programs whose first argument is what actually runs.
+/// Programs whose first argument that is not an option is what actually runs.
 const INTERPRETERS: [&str; 6] = ["node", "bun", "python", "sh", "bash", "zsh"];
 /// An agent that printed something this recently is taken to be working.
 const QUIET_AFTER: Duration = Duration::from_secs(2);
@@ -61,13 +61,22 @@ pub fn identify(command: &str) -> Option<&'static str> {
     if let Some(agent) = known(program) {
         return Some(agent);
     }
-    let interpreter = Path::new(program).file_name()?.to_str()?.to_ascii_lowercase();
+    let interpreter = Path::new(program)
+        .file_name()?
+        .to_str()?
+        .to_ascii_lowercase();
     // macOS names it `Python`, and versioned binaries end in something like `3.12`.
     let family = interpreter.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     if !INTERPRETERS.contains(&family) {
         return None;
     }
-    known(words.next()?)
+    // `python -m <module>` runs the module; other options are skipped.
+    let script = words.find(|word| *word == "-m" || !word.starts_with('-'))?;
+    known(if script == "-m" {
+        words.next()?
+    } else {
+        script
+    })
 }
 
 fn activity_state(quiet: Option<Duration>) -> AgentState {
@@ -108,41 +117,51 @@ pub fn answered(file: &Path, input: &str) {
     }
 }
 
-fn parse_processes(listing: &str) -> HashMap<i32, String> {
-    listing
+/// Command lines by process group, oldest process first.
+fn parse_processes(listing: &str) -> HashMap<i32, Vec<String>> {
+    let mut processes: Vec<(i32, i32, &str)> = listing
         .lines()
         .filter_map(|line| {
-            let (pid, command) = line.trim().split_once(' ')?;
-            Some((pid.parse().ok()?, command.trim().to_string()))
+            let (pid, rest) = line.trim().split_once(' ')?;
+            let (group, command) = rest.trim_start().split_once(' ')?;
+            Some((pid.parse().ok()?, group.parse().ok()?, command.trim()))
         })
-        .collect()
+        .collect();
+    processes.sort_unstable_by_key(|(pid, ..)| *pid);
+    let mut groups: HashMap<i32, Vec<String>> = HashMap::new();
+    for (_, group, command) in processes {
+        groups.entry(group).or_default().push(command.to_string());
+    }
+    groups
 }
 
 /// `None` when the process list could not be read, which says nothing about the agents.
-fn command_lines(ps: &str, pids: &[i32]) -> Option<HashMap<i32, String>> {
-    if pids.is_empty() {
+/// Every process is listed, because a group outlives the leader it is named after.
+fn command_lines(ps: &str, groups: &[i32]) -> Option<HashMap<i32, Vec<String>>> {
+    if groups.is_empty() {
         return Some(HashMap::new());
     }
-    let list: Vec<String> = pids.iter().map(i32::to_string).collect();
     let output = Command::new(ps)
-        .args(["-o", "pid=,command=", "-p", &list.join(",")])
+        .args(["-ax", "-o", "pid=,pgid=,command="])
         .output()
         .ok()?;
     let listing = String::from_utf8_lossy(&output.stdout);
-    (output.status.success() || !listing.is_empty()).then(|| parse_processes(&listing))
+    output.status.success().then(|| parse_processes(&listing))
 }
 
 /// Also forgets the reports of agents that are gone, so the next one starts clean.
 fn collect(
     sessions: Vec<Foreground>,
-    commands: &HashMap<i32, String>,
+    commands: &HashMap<i32, Vec<String>>,
     report_file: impl Fn(&str) -> Option<PathBuf>,
 ) -> Vec<Agent> {
     let mut agents: Vec<Agent> = sessions
         .into_iter()
         .filter_map(|session| {
             let file = report_file(&session.session_id);
-            let Some(agent) = commands.get(&session.pid).and_then(|line| identify(line)) else {
+            let in_front = commands.get(&session.pid);
+            let Some(agent) = in_front.and_then(|lines| lines.iter().find_map(|l| identify(l)))
+            else {
                 if let Some(file) = file {
                     // Usually there is no report to remove.
                     let _ = fs::remove_file(file);
@@ -222,6 +241,11 @@ mod tests {
             ("/bin/sh /tmp/x/claude", Some("claude")),
             ("/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python /opt/homebrew/bin/aider", Some("aider")),
             ("/usr/bin/python3.12 /usr/local/bin/aider", Some("aider")),
+            ("node --no-warnings /opt/gemini/gemini.js", Some("gemini")),
+            ("python3 -u -m aider --yes", Some("aider")),
+            ("python -m", None),
+            ("node --inspect", None),
+            ("/bin/sh -c vim claude", None),
             ("vim claude", None),
             ("-zsh", None),
             ("/bin/sh -l", None),
@@ -260,7 +284,7 @@ mod tests {
         assert_eq!(command_lines("pulso-no-such-ps", &[]), Some(HashMap::new()));
     }
 
-    /// A scan is empty-handed when the leader it asks about has just exited, so it is retried.
+    /// Retries, since a single `ps` may fail.
     fn wait_until(manager: &PtyManager, wanted: impl Fn(&[Agent]) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
@@ -275,17 +299,65 @@ mod tests {
 
     fn wait_for(manager: &PtyManager, names: &[&str]) {
         wait_until(manager, |found| {
-            found.iter().map(|entry| entry.agent).eq(names.iter().copied())
+            found
+                .iter()
+                .map(|entry| entry.agent)
+                .eq(names.iter().copied())
         });
+    }
+
+    /// An executable named `claude` in its own folder.
+    fn fake_claude(label: &str, body: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("pulso-{label}-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("dir");
+        let script = dir.join("claude");
+        fs::write(&script, format!("#!/bin/sh\n{body}\n")).expect("script");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod");
+        (dir, script)
+    }
+
+    #[test]
+    fn processes_are_grouped_with_the_oldest_first() {
+        let listing = "  12  10 /bin/claude --resume\n    9   10 tee log\n  30  30 -zsh\ngarbage\n";
+        let groups = parse_processes(listing);
+        assert_eq!(groups[&10], ["tee log", "/bin/claude --resume"]);
+        assert_eq!(groups[&30], ["-zsh"]);
+        assert_eq!(groups.len(), 2);
+    }
+
+    #[test]
+    fn a_group_is_named_by_its_oldest_agent() {
+        let session = Foreground {
+            session_id: "a".into(),
+            pid: 10,
+            quiet: None,
+        };
+        let groups = parse_processes("12 10 codex\n11 10 claude\n9 10 tee log\n");
+        let found = collect(vec![session], &groups, |_| None);
+        assert_eq!(found.first().map(|entry| entry.agent), Some("claude"));
+    }
+
+    #[test]
+    fn an_agent_anywhere_in_a_pipeline_is_listed() {
+        let (dir, script) = fake_claude("pipeline", "sleep 2");
+        let manager = PtyManager::with_shell("/bin/sh");
+        manager
+            .spawn("a", &dir, 80, 24, None, Silent)
+            .expect("spawn");
+        for pipeline in [
+            format!("true | {}", script.display()),
+            format!("{} | cat", script.display()),
+        ] {
+            manager.write("a", &format!("{pipeline}\n")).expect("write");
+            wait_for(&manager, &["claude"]);
+            wait_for(&manager, &[]);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_running_agent_is_listed_until_it_ends() {
-        let dir = std::env::temp_dir().join(format!("pulso-agent-{}", std::process::id()));
-        fs::create_dir_all(&dir).expect("dir");
-        let script = dir.join("claude");
-        fs::write(&script, "#!/bin/sh\nsleep 2\n").expect("script");
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let (dir, script) = fake_claude("agent", "sleep 2");
         let manager = PtyManager::with_shell("/bin/sh");
         manager
             .spawn("a", &dir, 80, 24, None, Silent)
@@ -313,7 +385,11 @@ mod tests {
             (None, 60, Idle),
         ] {
             let quiet = Some(Duration::from_secs(quiet_secs));
-            assert_eq!(effective_state(reported, quiet), expected, "{reported:?} {quiet_secs}");
+            assert_eq!(
+                effective_state(reported, quiet),
+                expected,
+                "{reported:?} {quiet_secs}"
+            );
         }
     }
 
@@ -330,19 +406,19 @@ mod tests {
         ] {
             fs::write(&file, before).expect("write");
             answered(&file, input);
-            assert_eq!(fs::read_to_string(&file).expect("read"), after, "{before} {input:?}");
+            assert_eq!(
+                fs::read_to_string(&file).expect("read"),
+                after,
+                "{before} {input:?}"
+            );
         }
         let _ = fs::remove_file(&file);
     }
 
     #[test]
     fn a_claude_session_that_reports_blocked_is_listed_as_blocked() {
-        let dir = std::env::temp_dir().join(format!("pulso-blocked-{}", std::process::id()));
-        fs::create_dir_all(&dir).expect("dir");
-        let script = dir.join("claude");
-        let body = "#!/bin/sh\nprintf blocked > \"$PULSO_AGENT_FILE\"\nsleep 3\n";
-        fs::write(&script, body).expect("script");
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let body = "printf blocked > \"$PULSO_AGENT_FILE\"\nsleep 3";
+        let (dir, script) = fake_claude("blocked", body);
         let manager = PtyManager::with_shell("/bin/sh");
         manager.report_agents_to(dir.join("state"));
         manager
@@ -357,7 +433,10 @@ mod tests {
         });
         let file = manager.agent_file("a").expect("file");
         wait_for(&manager, &[]);
-        assert!(!file.exists(), "a finished agent must not leave its state behind");
+        assert!(
+            !file.exists(),
+            "a finished agent must not leave its state behind"
+        );
 
         manager.write("a", "exit\n").expect("exit");
         let _ = fs::remove_dir_all(&dir);

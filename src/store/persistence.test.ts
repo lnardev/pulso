@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_APPEARANCE } from "../lib/appearance";
+import { DEFAULT_PREFERENCES } from "../lib/preferences";
 import { openFirstSession, startConfigSync } from "./persistence";
 import { useAppStore } from "./useAppStore";
 
@@ -24,7 +26,43 @@ describe("config sync", () => {
       workspaces: [saved.workspaces[0], expect.objectContaining({ name: "web", path: "/code/web" })],
       ide: "zed",
       shell: null,
+      appearance: DEFAULT_APPEARANCE,
+      preferences: DEFAULT_PREFERENCES,
     });
+    stop();
+  });
+
+  it("keeps the unread mark of the project it opens a terminal in at start", async () => {
+    configLoad.mockResolvedValue({ ...saved, workspaces: [{ ...saved.workspaces[0], unread: true }] });
+    const stop = await startConfigSync();
+
+    openFirstSession();
+
+    expect(useAppStore.getState().tabs).toEqual([expect.objectContaining({ workspaceId: "w1" })]);
+    expect(useAppStore.getState().workspaces[0].unread).toBe(true);
+    expect(configSave).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("reads the saved appearance and writes its changes", async () => {
+    configLoad.mockResolvedValue({ ...saved, appearance: { mode: "light", fontSize: 99 } });
+    const stop = await startConfigSync();
+    expect(useAppStore.getState().appearance).toEqual({ ...DEFAULT_APPEARANCE, theme: "light", fontSize: 32 });
+
+    useAppStore.getState().setAppearance({ theme: "zinc", zoom: 10 });
+
+    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ appearance: { ...DEFAULT_APPEARANCE, theme: "zinc", fontSize: 32, zoom: 50 } }));
+    stop();
+  });
+
+  it("reads the saved preferences and writes their changes", async () => {
+    configLoad.mockResolvedValue({ ...saved, preferences: { optionKey: "alt" } });
+    const stop = await startConfigSync();
+    expect(useAppStore.getState().preferences).toEqual({ optionKey: "alt", playSounds: true, filesInPulso: true });
+
+    useAppStore.getState().setPreferences({ playSounds: false });
+
+    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ preferences: { optionKey: "alt", playSounds: false, filesInPulso: true } }));
     stop();
   });
 

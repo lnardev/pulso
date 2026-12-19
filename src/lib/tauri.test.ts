@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configLoad, configSave, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyOutput, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
+import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitCheckoutBranch, gitDiff, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyOutput, projectClone, projectCreate, projectFolders, ptyAck, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
 
 const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -15,6 +15,15 @@ describe("PTY IPC contract", () => {
     [() => ptyKill("s1"), "pty_kill", { sessionId: "s1" }],
     [() => ptyAck("s1", 4096), "pty_ack", { sessionId: "s1", bytes: 4096 }],
     [() => openInIde("/code/api", "zed"), "open_in_ide", { path: "/code/api", ide: "zed" }],
+    [() => fsReadDir("/code/api"), "fs_read_dir", { path: "/code/api" }],
+    [() => fsSearchFiles("/code/api", "main"), "fs_search_files", { root: "/code/api", query: "main" }],
+    [() => projectFolders("we", ["/code"]), "project_folders", { query: "we", roots: ["/code"] }],
+    [() => projectCreate("~/code", "app"), "project_create", { parent: "~/code", name: "app" }],
+    [() => projectClone("https://host/o/r.git", "~/code"), "project_clone", { url: "https://host/o/r.git", parent: "~/code" }],
+    [() => gitStatus("/code/api"), "git_status", { cwd: "/code/api" }],
+    [() => gitDiff("/code/api", "src/a.ts", true), "git_diff", { cwd: "/code/api", filePath: "src/a.ts", staged: true }],
+    [() => gitBranches("/code/api"), "git_branches", { cwd: "/code/api" }],
+    [() => gitCheckoutBranch("/code/api", "feature/y", true), "git_checkout_branch", { cwd: "/code/api", branch: "feature/y", create: true }],
   ])("invokes the backend command %#", async (call, command, args) => {
     await call();
     expect(invoke).toHaveBeenCalledWith(command, args);

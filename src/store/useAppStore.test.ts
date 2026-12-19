@@ -148,3 +148,72 @@ describe("archived workspaces", () => {
     expect(state().workspaces).toEqual([expect.objectContaining({ archived: false })]);
   });
 });
+
+describe("file tabs", () => {
+  const state = () => useAppStore.getState();
+  const open = (...paths: string[]) => paths.forEach((path) => state().openFile(path));
+  const paths = () => state().files.map((file) => file.path);
+
+  beforeEach(() => {
+    useAppStore.setState(useAppStore.getInitialState());
+    state().addWorkspace("/code/api");
+    state().addTab();
+  });
+
+  it("opens a file once in front of the terminals, and a terminal takes its place back", () => {
+    open("/code/api/a.md", "/code/api/b.ts", "/code/api/a.md");
+    expect(paths()).toEqual(["/code/api/a.md", "/code/api/b.ts"]);
+    expect(state().shownFile).toBe("/code/api/a.md");
+
+    state().selectTab(state().tabs[0].id);
+    expect(state().shownFile).toBeNull();
+    expect(paths()).toHaveLength(2);
+
+    open("/code/api/a.md");
+    state().addTab();
+    expect(state().shownFile).toBeNull();
+  });
+
+  it("shows the neighbour when the file in front is closed, then the terminal", () => {
+    open("a", "b", "c", "b");
+
+    state().closeFile("b");
+    expect(state().shownFile).toBe("a");
+    state().closeFile("c");
+    expect(state().shownFile).toBe("a");
+    state().closeFile("a");
+
+    expect(state().shownFile).toBeNull();
+    expect(paths()).toEqual([]);
+  });
+
+  it("keeps the files of each workspace apart, and drops those of an archived one", () => {
+    open("/code/api/a");
+    state().addWorkspace("/code/web");
+    expect(state().shownFile).toBeNull();
+    open("/code/web/b");
+
+    state().selectWorkspace(state().workspaces[0].id);
+    expect(state().shownFile).toBeNull();
+    state().archiveWorkspace(state().workspaces[1].id);
+
+    expect(paths()).toEqual(["/code/api/a"]);
+  });
+
+  it("remembers which markdown file is shown as source", () => {
+    open("a.md", "b.md");
+
+    state().setFileSource("a.md", true);
+
+    expect(state().files.map((file) => file.source)).toEqual([true, false]);
+  });
+
+  it("opens no file at Home", () => {
+    state().selectWorkspace(null);
+
+    open("/etc/hosts");
+
+    expect(state().files).toEqual([]);
+    expect(state().shownFile).toBeNull();
+  });
+});

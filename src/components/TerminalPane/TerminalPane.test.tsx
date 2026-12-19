@@ -43,11 +43,12 @@ describe("TerminalPane", () => {
     expect(screen.getByRole("tab")).toHaveTextContent("Terminal 2");
   });
 
-  it("shows the shell title in the header", async () => {
+  it.each(["~/Projects/pulso", "vim plan.md"])("keeps the terminal's own name when the shell sends the title %s", async (title) => {
     render(<TerminalPane />);
     await spawned();
-    act(() => FakeTerminal.instances[0].titleHandler("vim plan.md"));
-    expect(screen.getByRole("heading")).toHaveTextContent("vim plan.md");
+    act(() => FakeTerminal.instances[0].titleHandler(title));
+    expect(screen.getByRole("heading")).toHaveTextContent("Terminal 1");
+    expect(screen.getByRole("tab")).toHaveTextContent("Terminal 1");
     expect(screen.queryByRole("button", { name: /^Open in/ })).not.toBeInTheDocument();
   });
 
@@ -92,5 +93,20 @@ describe("TerminalPane with workspaces", () => {
     expect(screen.getByText("No open terminals")).toBeInTheDocument();
     expect(ipc.ptyKill).not.toHaveBeenCalled();
     expect(ipc.ptySpawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the chosen file in place of the terminal, whose session stays", async () => {
+    useAppStore.setState(useAppStore.getInitialState());
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addTab();
+    render(<TerminalPane />);
+    await spawned();
+
+    act(() => useAppStore.getState().openFile("/code/api/a.ts"));
+
+    expect(await screen.findByText("1 line")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "false");
+    act(() => useAppStore.getState().closeTab(useAppStore.getState().tabs[0].id));
+    expect(screen.queryByText("No open terminals")).not.toBeInTheDocument();
   });
 });

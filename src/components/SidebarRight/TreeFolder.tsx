@@ -1,0 +1,90 @@
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { useEffect, useState } from "react";
+import { fileIcon } from "../../lib/fileIcons";
+import { type FileNode, fsReadDir } from "../../lib/tauri";
+
+export interface TreeState {
+  expanded: ReadonlySet<string>;
+  /** Raised by a refresh so that every open folder is read again. */
+  version: number;
+  showHidden: boolean;
+  /** The file that is open in front, to mark it in the tree. */
+  shown: string | null;
+  toggle: (path: string) => void;
+  open: (path: string) => void;
+}
+
+export const NOTE = "px-2 py-0.5 text-xs";
+
+function useEntries(path: string, version: number) {
+  const [nodes, setNodes] = useState<FileNode[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    fsReadDir(path)
+      .then((found) => {
+        if (!current) return;
+        setNodes(found);
+        setError(null);
+      })
+      .catch((failure: unknown) => {
+        if (current) setError(String(failure));
+      });
+    return () => {
+      current = false;
+    };
+  }, [path, version]);
+
+  return { nodes, error };
+}
+
+export function TreeFolder({ path, tree }: { path: string; tree: TreeState }) {
+  const { nodes, error } = useEntries(path, tree.version);
+
+  if (error) {
+    return (
+      <p role="alert" className={`${NOTE} break-words text-red-400`}>
+        {error}
+      </p>
+    );
+  }
+  if (!nodes) return null;
+  const shown = tree.showHidden ? nodes : nodes.filter((node) => !node.name.startsWith("."));
+  if (shown.length === 0) return <p className={`${NOTE} text-muted`}>{nodes.length === 0 ? "Empty folder" : "Only hidden files"}</p>;
+
+  return (
+    <ul>
+      {shown.map((node) => (
+        <li key={node.path}>
+          <Row node={node} tree={tree} />
+          {node.isDir && tree.expanded.has(node.path) && (
+            <div className="pl-3">
+              <TreeFolder path={node.path} tree={tree} />
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A folder shows only its arrow; a file, the icon of its kind in the same place. */
+function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
+  const expanded = node.isDir && tree.expanded.has(node.path);
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  const { Icon, color } = fileIcon(node.name);
+
+  return (
+    <button
+      type="button"
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-hover ${tree.shown === node.path ? "bg-hover" : ""}`}
+      aria-current={tree.shown === node.path ? "true" : undefined}
+      aria-expanded={node.isDir ? expanded : undefined}
+      onClick={() => (node.isDir ? tree.toggle(node.path) : tree.open(node.path))}
+    >
+      {node.isDir ? <Chevron size={14} aria-hidden className="shrink-0 text-muted" /> : <Icon size={14} aria-hidden className={`shrink-0 ${color}`} />}
+      <span className="truncate">{node.name}</span>
+    </button>
+  );
+}

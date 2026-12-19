@@ -2,6 +2,12 @@ import { vi } from "vitest";
 
 export const ipc = {
   homeDir: vi.fn(async () => "/home/user"),
+  fsReadFile: vi.fn(async () => ({ text: "x", size: 1 })),
+  gitStatus: vi.fn(async () => null),
+  gitPull: vi.fn(async () => ""),
+  gitPullAndPush: vi.fn(async () => ""),
+  gitPush: vi.fn(async () => ""),
+  gitUpdateFromMain: vi.fn(async () => ""),
   ptySpawn: vi.fn(async () => {}),
   ptyWrite: vi.fn(async () => {}),
   ptyResize: vi.fn(async () => {}),
@@ -25,7 +31,9 @@ export class FakeTerminal {
   cols = 80;
   rows = 24;
   titleHandler: (title: string) => void = () => {};
-  constructor() {
+  options: Record<string, unknown>;
+  constructor(options: Record<string, unknown> = {}) {
+    this.options = { ...options };
     FakeTerminal.instances.push(this);
   }
   loadAddon(): void {}
@@ -35,7 +43,12 @@ export class FakeTerminal {
     this.pendingWrites.push(processed);
   }
   focus(): void {}
+  blur = vi.fn();
   dispose(): void {}
+  keyHandler: (event: KeyboardEvent) => boolean = () => true;
+  attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void {
+    this.keyHandler = handler;
+  }
   onData(): void {}
   onTitleChange(handler: (title: string) => void): void {
     this.titleHandler = handler;

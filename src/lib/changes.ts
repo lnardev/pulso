@@ -1,0 +1,85 @@
+import type { ChangedFile, ChangeKind, LineStat } from "./tauri";
+
+export type ChangeFilter = "all" | "staged" | "unstaged";
+
+export const CHANGE_MARKS: Record<ChangeKind, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U", conflicted: "C" };
+
+/** The same set with `item` put in, or taken out. */
+export function toggled<T>(set: ReadonlySet<T>, item: T): ReadonlySet<T> {
+  const next = new Set(set);
+  if (!next.delete(item)) next.add(item);
+  return next;
+}
+
+export interface Change {
+  file: ChangedFile;
+  added: number;
+  removed: number;
+  /** False for binary and oversized files, whose lines are unknown. */
+  counted: boolean;
+}
+
+export interface LineTotals {
+  added: number;
+  removed: number;
+}
+
+export type ChangeNode =
+  | ({ kind: "folder"; name: string; path: string; children: ChangeNode[] } & LineTotals)
+  | { kind: "file"; name: string; change: Change };
+
+export type DiffLineKind = "add" | "del" | "hunk" | "context" | "meta";
+
+export interface DiffLine {
+  kind: DiffLineKind;
+  text: string;
+}
+
+export const totals = (changes: readonly LineTotals[]): LineTotals =>
+  changes.reduce((sum, change) => ({ added: sum.added + change.added, removed: sum.removed + change.removed }), { added: 0, removed: 0 });
+
+export function visibleChanges(files: readonly ChangedFile[], filter: ChangeFilter): Change[] {
+  return files.flatMap((file) => {
+    const sides = [filter === "unstaged" ? null : file.staged, filter === "staged" ? null : file.unstaged].filter(
+      (side): side is LineStat => side !== null,
+    );
+    if (sides.length === 0) return [];
+    const sum = totals(sides.map((side) => ({ added: side.added ?? 0, removed: side.removed ?? 0 })));
+    return [{ file, ...sum, counted: sides.some((side) => side.added !== null) }];
+  });
+}
+
+/** Folders first, then files, each ordered by name. */
+export function buildChangeTree(changes: readonly Change[], folder = ""): ChangeNode[] {
+  const subfolders = new Map<string, Change[]>();
+  const leaves: ChangeNode[] = [];
+  for (const change of changes) {
+    const [name, ...deeper] = change.file.path.slice(folder.length).split("/");
+    // An untracked repository is reported as `name/`, which is a leaf.
+    if (deeper.join("") === "") leaves.push({ kind: "file", name, change });
+    else subfolders.set(name, [...(subfolders.get(name) ?? []), change]);
+  }
+  const folders = [...subfolders].map(([name, inside]): ChangeNode => {
+    const path = `${folder}${name}`;
+    return { kind: "folder", name, path, ...totals(inside), children: buildChangeTree(inside, `${path}/`) };
+  });
+  const byName = (a: ChangeNode, b: ChangeNode): number => a.name.localeCompare(b.name);
+  return [...folders.sort(byName), ...leaves.sort(byName)];
+}
+
+const LINE_KINDS: Record<string, DiffLineKind> = { "+": "add", "-": "del", " ": "context" };
+
+/** Classifies each line of a unified diff. Outside a hunk, everything is a header. */
+export function parseDiff(diff: string): DiffLine[] {
+  const lines = diff.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  let inHunk = false;
+  return lines.map((text) => {
+    if (text.startsWith("@@")) {
+      inHunk = true;
+      return { kind: "hunk", text };
+    }
+    if (text.startsWith("diff ")) inHunk = false;
+    return { kind: (inHunk ? LINE_KINDS[text.charAt(0)] : undefined) ?? "meta", text };
+  });
+}
