@@ -15,11 +15,12 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize}
 const FALLBACK_SHELL: &str = "/bin/sh";
 const CHILD_POLL: Duration = Duration::from_millis(50);
 const OUTPUT_DRAIN: Duration = Duration::from_millis(500);
-pub const READ_SIZE: usize = 8 * 1024;
+const READ_SIZE: usize = 8 * 1024;
 const QUEUED_READS: usize = 64;
-pub const MAX_BATCH: usize = 64 * 1024;
+const MAX_ID: usize = 64;
+const MAX_BATCH: usize = 64 * 1024;
 /// Unacknowledged output above this pauses the session, until it falls below the low mark.
-pub const HIGH_WATERMARK: usize = 512 * 1024;
+const HIGH_WATERMARK: usize = 512 * 1024;
 const LOW_WATERMARK: usize = 128 * 1024;
 
 pub trait PtySink: Send + Sync + 'static {
@@ -41,6 +42,8 @@ struct FlowState {
     paused: bool,
     mode: Mode,
     last_output: Option<Instant>,
+    /// Nobody reads the output, so there is nothing to wait for.
+    unwatched: bool,
 }
 
 /// Holds output back while the frontend is behind, so it cannot pile up in memory.
@@ -66,8 +69,10 @@ impl Flow {
 
     fn sent(&self, bytes: usize) {
         let mut state = self.state();
-        state.unacked += bytes;
-        state.paused |= state.unacked >= HIGH_WATERMARK;
+        if !state.unwatched {
+            state.unacked += bytes;
+            state.paused |= state.unacked >= HIGH_WATERMARK;
+        }
         state.last_output = Some(Instant::now());
     }
 
@@ -75,6 +80,15 @@ impl Flow {
         let mut state = self.state();
         state.unacked = state.unacked.saturating_sub(bytes);
         state.paused &= state.unacked > LOW_WATERMARK;
+        self.changed.notify_all();
+    }
+
+    /// Starts counting from nothing, whoever was reading before.
+    fn watch(&self, watched: bool) {
+        let mut state = self.state();
+        state.unwatched = !watched;
+        state.unacked = 0;
+        state.paused = false;
         self.changed.notify_all();
     }
 
@@ -223,12 +237,12 @@ impl Sessions {
         Ok(())
     }
 
-    pub fn write(&self, id: &str, data: &str) -> Result<(), String> {
+    pub fn write(&self, id: &str, data: impl AsRef<[u8]>) -> Result<(), String> {
         lock(&self.open)
             .get(id)
             .ok_or("unknown session")?
             .input
-            .send(data.as_bytes().to_vec())
+            .send(data.as_ref().to_vec())
             .map_err(|_| "session is closed".to_string())
     }
 
@@ -239,6 +253,17 @@ impl Sessions {
             .ok_or("unknown session")?
             .flow
             .ack(bytes);
+        Ok(())
+    }
+
+    /// Whether someone is reading the output. A new session is watched; an
+    /// unwatched one never pauses.
+    pub fn watch(&self, id: &str, watched: bool) -> Result<(), String> {
+        lock(&self.open)
+            .get(id)
+            .ok_or("unknown session")?
+            .flow
+            .watch(watched);
         Ok(())
     }
 
@@ -270,9 +295,10 @@ fn lock(sessions: &Registry) -> MutexGuard<'_, HashMap<String, Session>> {
     sessions.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Ids become part of event names, which Tauri restricts to these characters.
+/// Ids become part of event names, which Tauri restricts to these characters,
+/// and of output frames, which give their length one byte.
 pub fn is_valid_id(id: &str) -> bool {
-    !id.is_empty()
+    (1..=MAX_ID).contains(&id.len())
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -404,7 +430,7 @@ fn supervise(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc::{channel, Sender};
+    use std::sync::mpsc::{channel, Receiver, Sender};
     use std::time::{Duration, Instant};
 
     const TIMEOUT: Duration = Duration::from_secs(5);
@@ -468,5 +494,112 @@ mod tests {
             assert!(seen.contains(expected), "no {expected:?} in {seen:?}");
         }
         assert_eq!(sessions.write("a", "x"), Err("unknown session".to_string()));
+    }
+
+    fn start(sessions: &Sessions, id: &str) -> Receiver<Event> {
+        let (sink, events) = channel();
+        let launch = Launch {
+            shell: "/bin/sh",
+            cwd: &std::env::temp_dir(),
+            cols: 80,
+            rows: 24,
+            notice: None,
+            env: Vec::new(),
+        };
+        sessions.spawn(id, launch, sink).expect("spawn");
+        events
+    }
+
+    fn wait_for_exit(events: &Receiver<Event>) {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match events.recv_timeout(left) {
+                Ok(Event::Exit) => return,
+                Ok(Event::Output(_)) => {}
+                Err(error) => panic!("no exit event: {error}"),
+            }
+        }
+    }
+
+    /// Reads output without acknowledging it until none arrives for a while.
+    fn read_until_quiet(events: &Receiver<Event>) -> usize {
+        let deadline = Instant::now() + TIMEOUT;
+        let mut total = 0;
+        while Instant::now() < deadline && total < 4 * 1024 * 1024 {
+            match events.recv_timeout(Duration::from_millis(500)) {
+                Ok(Event::Output(bytes)) => total += bytes.len(),
+                _ => return total,
+            }
+        }
+        panic!("output never paused, got {total} bytes");
+    }
+
+    /// The sink is dropped once the emitting thread and the supervisor both end.
+    fn wait_for_threads_to_end(events: &Receiver<Event>) {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match events.recv_timeout(left) {
+                Ok(_) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(error) => panic!("output thread still alive: {error}"),
+            }
+        }
+    }
+
+    #[test]
+    fn output_pauses_while_unacknowledged() {
+        let sessions = Sessions::default();
+        let events = start(&sessions, "a");
+        sessions.write("a", "yes\n").expect("write");
+        let total = read_until_quiet(&events);
+        assert!(total >= HIGH_WATERMARK, "paused too early at {total} bytes");
+        assert!(total <= HIGH_WATERMARK + MAX_BATCH + READ_SIZE, "{total}");
+
+        sessions.ack("a", total).expect("ack");
+        let resumed = events.recv_timeout(TIMEOUT);
+        assert!(
+            matches!(resumed, Ok(Event::Output(_))),
+            "no output after ack"
+        );
+    }
+
+    #[test]
+    fn kill_wakes_a_paused_session() {
+        let sessions = Sessions::default();
+        let events = start(&sessions, "a");
+        sessions.write("a", "yes\n").expect("write");
+        read_until_quiet(&events);
+        sessions.kill("a").expect("kill");
+        wait_for_exit(&events);
+        wait_for_threads_to_end(&events);
+    }
+
+    /// A shell cannot finish exiting while its output is unread (macOS holds the
+    /// session leader), so cleanup follows once the frontend catches up.
+    #[test]
+    fn shell_ending_while_paused_is_cleaned_up_after_acks() {
+        for ending in ["kill %1; exit", "kill -9 $$"] {
+            let sessions = Sessions::default();
+            let events = start(&sessions, "a");
+            sessions
+                .write("a", &format!("yes & sleep 2; {ending}\n"))
+                .expect("write");
+            let mut pending = read_until_quiet(&events);
+            assert!(pending >= HIGH_WATERMARK, "{ending}: not paused");
+
+            loop {
+                // Fails once the session is gone, which is what this waits for.
+                let _ = sessions.ack("a", pending);
+                match events.recv_timeout(TIMEOUT) {
+                    Ok(Event::Output(bytes)) => pending = bytes.len(),
+                    Ok(Event::Exit) => break,
+                    Err(error) => panic!("{ending}: no exit event: {error}"),
+                }
+            }
+            assert_eq!(sessions.write("a", "x"), Err("unknown session".into()));
+            wait_for_threads_to_end(&events);
+        }
     }
 }

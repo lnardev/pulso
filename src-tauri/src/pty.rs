@@ -210,7 +210,6 @@ pub fn pty_kill(manager: State<'_, PtyManager>, session_id: String) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pulso_daemon::{HIGH_WATERMARK, MAX_BATCH, READ_SIZE};
     use std::sync::mpsc::{Receiver, Sender};
     use std::time::{Duration, Instant};
 
@@ -401,87 +400,6 @@ mod tests {
         let bytes = std::fs::read(&received).unwrap_or_default();
         let _ = std::fs::remove_file(&received);
         assert_eq!(bytes, b"", "the program received input on kill");
-    }
-
-    /// Reads output without acknowledging it until none arrives for a while.
-    fn read_until_quiet(events: &Receiver<Event>) -> usize {
-        let deadline = Instant::now() + TIMEOUT;
-        let mut total = 0;
-        while Instant::now() < deadline && total < 4 * 1024 * 1024 {
-            match events.recv_timeout(Duration::from_millis(500)) {
-                Ok(Event::Output(bytes)) => total += bytes.len(),
-                _ => return total,
-            }
-        }
-        panic!("output never paused, got {total} bytes");
-    }
-
-    /// The sink is dropped once the emitting thread and the supervisor both end.
-    fn wait_for_threads_to_end(events: &Receiver<Event>) {
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match events.recv_timeout(left) {
-                Ok(_) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
-                Err(error) => panic!("output thread still alive: {error}"),
-            }
-        }
-    }
-
-    #[test]
-    fn output_pauses_while_unacknowledged() {
-        let manager = manager();
-        let events = start(&manager, "a");
-        manager.write("a", "yes\n").expect("write");
-        let total = read_until_quiet(&events);
-        assert!(total >= HIGH_WATERMARK, "paused too early at {total} bytes");
-        assert!(total <= HIGH_WATERMARK + MAX_BATCH + READ_SIZE, "{total}");
-
-        manager.ack("a", total).expect("ack");
-        let resumed = events.recv_timeout(TIMEOUT);
-        assert!(
-            matches!(resumed, Ok(Event::Output(_))),
-            "no output after ack"
-        );
-    }
-
-    #[test]
-    fn kill_wakes_a_paused_session() {
-        let manager = manager();
-        let events = start(&manager, "a");
-        manager.write("a", "yes\n").expect("write");
-        read_until_quiet(&events);
-        manager.kill("a").expect("kill");
-        wait_for_exit(&events);
-        wait_for_threads_to_end(&events);
-    }
-
-    /// A shell cannot finish exiting while its output is unread (macOS holds the
-    /// session leader), so cleanup follows once the frontend catches up.
-    #[test]
-    fn shell_ending_while_paused_is_cleaned_up_after_acks() {
-        for ending in ["kill %1; exit", "kill -9 $$"] {
-            let manager = manager();
-            let events = start(&manager, "a");
-            manager
-                .write("a", &format!("yes & sleep 2; {ending}\n"))
-                .expect("write");
-            let mut pending = read_until_quiet(&events);
-            assert!(pending >= HIGH_WATERMARK, "{ending}: not paused");
-
-            loop {
-                // Fails once the session is gone, which is what this waits for.
-                let _ = manager.ack("a", pending);
-                match events.recv_timeout(TIMEOUT) {
-                    Ok(Event::Output(bytes)) => pending = bytes.len(),
-                    Ok(Event::Exit) => break,
-                    Err(error) => panic!("{ending}: no exit event: {error}"),
-                }
-            }
-            assert_eq!(manager.write("a", "x"), Err("unknown session".into()));
-            wait_for_threads_to_end(&events);
-        }
     }
 
     fn start_with_shell(manager: &PtyManager, shell: &str) -> Receiver<Event> {

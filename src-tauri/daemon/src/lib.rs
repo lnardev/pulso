@@ -1,5 +1,12 @@
 //! Terminals that do not depend on the window showing them.
 
+mod protocol;
+mod ring;
+mod server;
 mod session;
 
-pub use session::*;
+pub use protocol::{
+    receive, send, Answer, Call, Message, Notice, Request, SessionInfo, MAX_FRAME, VERSION,
+};
+pub use server::Server;
+pub use session::{is_valid_id, resolve_shell, Foreground, Launch, PtySink, Sessions};

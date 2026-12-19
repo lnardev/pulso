@@ -5,6 +5,7 @@ edition = "2021"
 
 [workspace]
 members = ["daemon"]
+default-members = [".", "daemon"]
 
 [lib]
 name = "pulso_lib"
