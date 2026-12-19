@@ -12,6 +12,17 @@ const LAST_WORDS: Duration = Duration::from_secs(2);
 /// Only the end of a very long output is kept.
 const KEPT_OUTPUT: usize = 64 * 1024;
 
+/// A windowed app on Windows would open a console for every program it starts.
+pub fn hide_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 #[cfg(unix)]
 fn signal_group(group: u32, signal: &str) {
     let group = format!("-{group}");
@@ -23,7 +34,9 @@ fn signal_group(group: u32, signal: &str) {
 #[cfg(windows)]
 fn signal_group(group: u32, _signal: &str) {
     let group = group.to_string();
-    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &group]).status();
+    let mut command = Command::new("taskkill");
+    hide_window(&mut command);
+    let _ = command.args(["/T", "/F", "/PID", &group]).status();
 }
 
 /// Stops the command and whatever it started.
@@ -87,6 +100,7 @@ fn start(mut command: Command, input: Option<Vec<u8>>) -> io::Result<(Child, Pip
         .stderr(writer);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    hide_window(&mut command);
     let mut child = command.spawn()?;
     if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
         // On its own thread: the command may print before it has read it all.

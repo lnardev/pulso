@@ -174,7 +174,7 @@ fn connection(provider: Provider, search_path: &OsStr, running: &Running) -> Con
         return Connection::NotInstalled;
     };
     // Away from any repository, so the tool checks the account it uses by default.
-    if let Some(home) = std::env::var_os("HOME") {
+    if let Some(home) = std::env::home_dir() {
         command.current_dir(home);
     }
     command.args(["auth", "status"]);

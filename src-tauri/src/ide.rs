@@ -7,16 +7,42 @@ use tauri::State;
 use crate::pty::PtyManager;
 
 const EDITORS: [&str; 3] = ["code", "cursor", "zed"];
+#[cfg(unix)]
 /// The shell's exit status for a command it cannot find.
 const NOT_FOUND: i32 = 127;
 #[cfg(target_os = "macos")]
 pub(crate) const SYSTEM_OPENER: &str = "/usr/bin/open";
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) const SYSTEM_OPENER: &str = "/usr/bin/xdg-open";
+#[cfg(windows)]
+pub(crate) const SYSTEM_OPENER: &str = "explorer.exe";
+#[cfg(unix)]
 /// Values travel as environment variables, so nothing is spliced into the script.
 const LAUNCH: &str = r#"command -v "$PULSO_IDE" >/dev/null || exit 127; exec "$PULSO_IDE" "$PULSO_IDE_PATH""#;
 
+/// Editors install a `.cmd` or `.exe` on the PATH, which the app inherits.
+#[cfg(windows)]
+fn launch(_shell: &str, program: &str, path: &Path) -> Result<(), String> {
+    let search_path = std::env::var_os("PATH").unwrap_or_default();
+    let found = std::env::split_paths(&search_path)
+        .filter(|folder| folder.is_absolute())
+        .flat_map(|folder| ["cmd", "exe"].map(|kind| folder.join(format!("{program}.{kind}"))))
+        .find(|found| found.is_file())
+        .ok_or_else(|| format!("{program} is not installed or not on your PATH"))?;
+    let mut command = Command::new(found);
+    crate::process::hide_window(&mut command);
+    command
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|error| format!("cannot run {program}: {error}"))
+}
+
 /// Runs through a login shell, which knows the user's PATH.
+#[cfg(unix)]
 fn launch(shell: &str, program: &str, path: &Path) -> Result<(), String> {
     // No pipes: an editor that stays running would otherwise keep them open.
     let status = Command::new(shell)
@@ -55,7 +81,8 @@ pub(crate) fn hand_to_system(opener: &Path, target: &OsStr) -> Result<(), String
         .stderr(Stdio::null())
         .status()
         .map_err(|error| format!("cannot run {}: {error}", opener.display()))?;
-    if !status.success() {
+    // Explorer ends with 1 even when it opened what it was given.
+    if cfg!(unix) && !status.success() {
         return Err(format!("{} failed: {status}", opener.display()));
     }
     Ok(())
