@@ -21,17 +21,6 @@ describe("TabBar", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(1);
   });
 
-  it("shows the shell title and falls back to the tab number when it is empty", () => {
-    const [{ id }] = useAppStore.getState().tabs;
-    useAppStore.getState().setTabTitle(id, "~/Projects/pulso");
-    const { rerender } = render(<TabBar />);
-    expect(screen.getByRole("tab")).toHaveTextContent("~/Projects/pulso");
-
-    useAppStore.getState().setTabTitle(id, "");
-    rerender(<TabBar />);
-    expect(screen.getByRole("tab")).toHaveTextContent("Terminal 1");
-  });
-
   it("flags an exited session", () => {
     useAppStore.getState().markExited(useAppStore.getState().tabs[0].id);
     render(<TabBar />);

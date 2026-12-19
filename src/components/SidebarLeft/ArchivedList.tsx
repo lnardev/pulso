@@ -11,7 +11,7 @@ export function ArchivedList({ onClose }: { onClose: () => void }) {
   useEscape(onClose);
 
   return (
-    <div role="dialog" aria-label="Archived workspaces" className="absolute bottom-11 left-2 right-2 z-10 max-h-64 overflow-y-auto rounded-md border border-border bg-bg p-2 text-sm text-muted">
+    <div role="dialog" aria-label="Archived workspaces" className="absolute bottom-11 left-2 right-2 z-10 max-h-64 overflow-y-auto rounded-md border border-border bg-surface p-2 text-sm text-muted shadow-lg">
       {archived.length === 0 && <p className="px-1 text-xs">No archived workspaces</p>}
       <ul>
         {archived.map((workspace) => (

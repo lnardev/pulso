@@ -8,7 +8,7 @@ import { WorkspaceList } from "./WorkspaceList";
 export function SidebarLeft() {
   const adding = useAppStore((state) => state.addingProject);
   return (
-    <section aria-label="Workspaces" className="flex h-full flex-col bg-surface">
+    <section aria-label="Workspaces" className="flex h-full flex-col bg-bg">
       {/* The toggle sits on the right, clear of the macOS window buttons. */}
       <div data-tauri-drag-region className="flex h-9 shrink-0 items-center justify-end px-2">
         <PanelToggle side="left" />

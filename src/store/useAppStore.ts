@@ -17,7 +17,8 @@ export interface AgentAlert {
 export interface TerminalTab {
   id: string;
   number: number;
-  title: string;
+  /** What the user called it; empty to show its number. Titles sent by programs are not used. */
+  name: string;
   exited: boolean;
   /** `null` is the Home group, for terminals outside any workspace. */
   workspaceId: string | null;
@@ -27,7 +28,7 @@ export interface TerminalTab {
   openedAt: number;
 }
 
-export const tabLabel = (tab: TerminalTab): string => tab.title || `Terminal ${tab.number}`;
+export const tabLabel = (tab: TerminalTab): string => tab.name || `Terminal ${tab.number}`;
 
 export interface FileTab {
   path: string;
@@ -74,7 +75,7 @@ interface AppState extends AppConfig {
   addTab: () => void;
   selectTab: (id: string) => void;
   closeTab: (id: string) => void;
-  setTabTitle: (id: string, title: string) => void;
+  renameTab: (id: string, name: string) => void;
   setSession: (id: string, sessionId: string) => void;
   agents: Agent[];
   setAgents: (agents: Agent[]) => void;
@@ -178,7 +179,7 @@ export const useAppStore = create<AppState>()((set) => ({
       const tab: TerminalTab = {
         id: crypto.randomUUID(),
         number: state.nextTabNumber,
-        title: "",
+        name: "",
         exited: false,
         workspaceId: state.activeWorkspaceId,
         sessionId: null,
@@ -202,7 +203,7 @@ export const useAppStore = create<AppState>()((set) => ({
       const neighbour = siblings[index - 1] ?? siblings[index + 1];
       return { tabs, activeTabId: neighbour?.id ?? null };
     }),
-  setTabTitle: (id, title) => set((state) => ({ tabs: updateTab(state.tabs, id, { title }) })),
+  renameTab: (id, name) => set((state) => ({ tabs: updateTab(state.tabs, id, { name }) })),
   setSession: (id, sessionId) => set((state) => ({ tabs: updateTab(state.tabs, id, { sessionId }) })),
   agents: [],
   setAgents: (agents) => set({ agents }),

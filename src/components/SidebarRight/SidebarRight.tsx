@@ -12,7 +12,7 @@ export function SidebarRight() {
   const [opened, setOpened] = useState<OpenedDiff | null>(null);
 
   return (
-    <section aria-label="Inspector" className="flex h-full flex-col bg-surface">
+    <section aria-label="Inspector" className="flex h-full flex-col bg-bg">
       <div data-tauri-drag-region className="@container flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-2">
         <InspectorTabs active={view} onSelect={setView} />
         <PanelToggle side="right" />

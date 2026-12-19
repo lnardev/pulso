@@ -43,11 +43,12 @@ describe("TerminalPane", () => {
     expect(screen.getByRole("tab")).toHaveTextContent("Terminal 2");
   });
 
-  it("shows the shell title in the header", async () => {
+  it.each(["~/Projects/pulso", "vim plan.md"])("keeps the terminal's own name when the shell sends the title %s", async (title) => {
     render(<TerminalPane />);
     await spawned();
-    act(() => FakeTerminal.instances[0].titleHandler("vim plan.md"));
-    expect(screen.getByRole("heading")).toHaveTextContent("vim plan.md");
+    act(() => FakeTerminal.instances[0].titleHandler(title));
+    expect(screen.getByRole("heading")).toHaveTextContent("Terminal 1");
+    expect(screen.getByRole("tab")).toHaveTextContent("Terminal 1");
     expect(screen.queryByRole("button", { name: /^Open in/ })).not.toBeInTheDocument();
   });
 

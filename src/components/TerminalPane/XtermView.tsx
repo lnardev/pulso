@@ -48,7 +48,6 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
   };
 
   terminal.onData((data) => void ptyWrite(sessionId, data).catch(ignoreClosedSession));
-  terminal.onTitleChange((title) => useAppStore.getState().setTabTitle(tabId, title));
 
   const write = (bytes: Uint8Array): void =>
     terminal.write(bytes, () => void ptyAck(sessionId, bytes.length).catch(ignoreClosedSession));

@@ -56,7 +56,7 @@ function Changes({ status, onOpen }: { status: GitStatus; onOpen: Open }) {
   return (
     <>
       <div role="group" aria-label="Summary" className="flex shrink-0 items-center justify-between gap-2 px-3 py-1">
-        <select aria-label="Filter changes" className="rounded-md bg-bg text-xs" value={filter} onChange={(event) => setFilter(event.target.value as ChangeFilter)}>
+        <select aria-label="Filter changes" className="rounded-md border border-border bg-bg text-xs" value={filter} onChange={(event) => setFilter(event.target.value as ChangeFilter)}>
           {Object.entries(FILTERS).map(([value, label]) => (
             <option key={value} value={value}>
               {label}
