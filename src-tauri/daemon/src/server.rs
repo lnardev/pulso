@@ -75,6 +75,16 @@ impl Hub {
         })
     }
 
+    /// Tells whoever is attached that there is nothing more to come. Holding on
+    /// to them would keep their connection open with nothing to say.
+    fn end(&self) {
+        let mut state = self.state();
+        state.exited = true;
+        if let Some(client) = state.client.take() {
+            client.tell(self.exit_notice());
+        }
+    }
+
     /// Makes `client` the session's only one. The history goes out under the
     /// lock, so no output can fall between it and what follows.
     fn attach(&self, client: Client, sessions: &Sessions) {
@@ -136,12 +146,7 @@ impl PtySink for HubSink {
     }
 
     fn exit(&self) {
-        let mut state = self.0.state();
-        state.exited = true;
-        // Holding on to it would keep its connection open with nothing to say.
-        if let Some(client) = state.client.take() {
-            client.tell(self.0.exit_notice());
-        }
+        self.0.end();
     }
 }
 
@@ -271,7 +276,8 @@ impl Server {
     fn kill(&self, id: &str) -> Result<(), String> {
         // Held to the end, so no new session can take the id and be killed.
         let mut hubs = self.hubs();
-        hubs.remove(id).ok_or("unknown session")?;
+        // Ended now: the shell's own end may arrive once the id is in use again.
+        hubs.remove(id).ok_or("unknown session")?.end();
         // Fails when the shell had already ended by itself.
         let _ = self.shared.sessions.kill(id);
         Ok(())
@@ -750,6 +756,23 @@ mod tests {
         let unknown = Err("unknown session".to_string());
         assert_eq!(client.call(Request::Kill { id: "a".into() }), unknown);
         assert_eq!(client.attach("a"), unknown);
+    }
+
+    #[test]
+    fn a_killed_session_says_nothing_to_its_successor() {
+        let server = Server::with_shell("/bin/sh");
+        let mut client = Client::connect(&server);
+        client.open("a");
+        assert_eq!(
+            client.call(Request::Kill { id: "a".into() }),
+            Ok(Answer::Done)
+        );
+        client.open("a");
+        // Long enough for the first shell to be reaped.
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(client.sessions(), [info("a", false)]);
+        let ended = Notice::Exit { id: "a".into() };
+        assert_eq!(client.notices, [attached("a", 0), ended, attached("a", 0)]);
     }
 
     fn closed(client: &mut Client) -> bool {
