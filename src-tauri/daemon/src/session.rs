@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::BorrowedFd;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender};
@@ -12,7 +10,10 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
+#[cfg(unix)]
 const FALLBACK_SHELL: &str = "/bin/sh";
+#[cfg(windows)]
+const FALLBACK_SHELL: &str = "cmd.exe";
 const CHILD_POLL: Duration = Duration::from_millis(50);
 const OUTPUT_DRAIN: Duration = Duration::from_millis(500);
 const READ_SIZE: usize = 8 * 1024;
@@ -163,7 +164,7 @@ impl Sessions {
             .filter_map(|(id, session)| {
                 Some(Foreground {
                     session_id: id.clone(),
-                    pid: session.master.process_group_leader()?,
+                    pid: foreground_pid(session.master.as_ref())?,
                     quiet: session.flow.quiet_for(),
                 })
             })
@@ -316,6 +317,7 @@ fn size(cols: u16, rows: u16) -> PtySize {
 fn shell_command(launch: &Launch) -> CommandBuilder {
     let mut command = CommandBuilder::new(launch.shell);
     // Login shell: apps launched from the desktop do not inherit the user's PATH.
+    #[cfg(unix)]
     command.arg("-l");
     command.cwd(launch.cwd);
     command.env("TERM", "xterm-256color");
@@ -335,21 +337,38 @@ fn shell_command(launch: &Launch) -> CommandBuilder {
     command
 }
 
+#[cfg(unix)]
+fn foreground_pid(master: &dyn MasterPty) -> Option<i32> {
+    master.process_group_leader()
+}
+
+/// Windows has no foreground process group to ask for.
+#[cfg(windows)]
+fn foreground_pid(_master: &dyn MasterPty) -> Option<i32> {
+    None
+}
+
 /// A plain handle on the master side. portable-pty's own writer types Enter and
 /// Ctrl-D into the terminal when dropped, which a running program would read.
-fn input_handle(master: &dyn MasterPty) -> Result<File, String> {
+#[cfg(unix)]
+fn input_handle(master: &dyn MasterPty) -> Result<std::fs::File, String> {
     let raw = master
         .as_raw_fd()
         .ok_or("terminal has no file descriptor")?;
     // SAFETY: `master` owns `raw` and stays borrowed while it is duplicated.
-    let borrowed = unsafe { BorrowedFd::borrow_raw(raw) };
+    let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(raw) };
     borrowed
         .try_clone_to_owned()
-        .map(File::from)
+        .map(std::fs::File::from)
         .map_err(|error| error.to_string())
 }
 
-fn spawn_writer(mut writer: File) -> Sender<Vec<u8>> {
+#[cfg(windows)]
+fn input_handle(master: &dyn MasterPty) -> Result<Box<dyn std::io::Write + Send>, String> {
+    master.take_writer().map_err(|error| error.to_string())
+}
+
+fn spawn_writer(mut writer: impl Write + Send + 'static) -> Sender<Vec<u8>> {
     let (input, pending) = channel::<Vec<u8>>();
     thread::spawn(move || {
         for data in pending {
@@ -427,7 +446,8 @@ fn supervise(
     });
 }
 
-#[cfg(test)]
+// These drive a POSIX shell.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::sync::mpsc::{channel, Receiver, Sender};
@@ -601,5 +621,51 @@ mod tests {
             assert_eq!(sessions.write("a", "x"), Err("unknown session".into()));
             wait_for_threads_to_end(&events);
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::sync::mpsc::Sender;
+
+    impl PtySink for Sender<Option<Vec<u8>>> {
+        fn output(&self, bytes: Vec<u8>) {
+            let _ = self.send(Some(bytes));
+        }
+        fn exit(&self) {
+            let _ = self.send(None);
+        }
+    }
+
+    #[test]
+    fn a_session_runs_the_default_shell_until_it_exits() {
+        let sessions = Sessions::default();
+        let (sink, events) = channel();
+        let launch = Launch {
+            shell: &resolve_shell(None),
+            cwd: &std::env::temp_dir(),
+            cols: 80,
+            rows: 24,
+            notice: None,
+            env: vec![("PULSO_ADDED", Some("here".into()))],
+        };
+        sessions.spawn("a", launch, sink).expect("spawn");
+        // The console asks where the cursor is and waits for the terminal to say.
+        sessions.write("a", "\x1b[1;1R").expect("answer");
+        sessions
+            .write("a", "echo [%PULSO_ADDED%]\r\nexit\r\n")
+            .expect("write");
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut seen = String::new();
+        loop {
+            match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Some(bytes)) => seen.push_str(&String::from_utf8_lossy(&bytes)),
+                Ok(None) => break,
+                Err(error) => panic!("no exit: {error}, saw {seen:?}"),
+            }
+        }
+        assert!(seen.contains("[here]"), "saw {seen:?}");
     }
 }

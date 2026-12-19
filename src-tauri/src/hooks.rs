@@ -1,7 +1,6 @@
 //! Adds Pulso's hooks to Claude Code's settings, leaving everything else as it was.
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
@@ -125,11 +124,11 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 fn replace(target: &Path, pending: &Path, contents: &[u8]) -> io::Result<()> {
     // A leftover may be read-only, so it is removed rather than reused.
     remove_if_present(pending)?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(pending)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(pending)?;
     file.write_all(contents)?;
     // Applied after writing, because the target's mode may forbid it.
     if let Ok(existing) = fs::metadata(target) {

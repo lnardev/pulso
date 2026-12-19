@@ -1,0 +1,40 @@
+name: app
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "feature/**"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      # Each system says what is wrong with it, whatever the others do.
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-latest, macos-15]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the libraries the window needs
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: npm ci
+      - run: npm run test
+      # The app embeds the built interface, so it comes before the Rust tests.
+      - run: npm run build
+      - if: runner.os != 'Windows'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace --no-fail-fast
+      # The app's own tests drive a POSIX shell, so Windows only builds the app.
+      - if: runner.os == 'Windows'
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --workspace
+      - if: runner.os == 'Windows'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p pulso-daemon --no-fail-fast

@@ -167,9 +167,7 @@ pub fn clone(url: &str, parent: &str, home: &Path, running: &Running) -> Result<
 }
 
 fn user_home() -> Result<PathBuf, String> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or_else(|| "HOME is not set".to_string())
+    std::env::home_dir().ok_or_else(|| "cannot find your home folder".to_string())
 }
 
 #[tauri::command(async)]

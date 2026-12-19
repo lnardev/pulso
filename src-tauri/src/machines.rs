@@ -47,6 +47,7 @@ pub fn ssh_command(ssh: &Path, target: &Target, remote_command: &str) -> Result<
         return Err(format!("invalid destination: {destination:?}"));
     }
     let mut command = Command::new(ssh);
+    crate::process::hide_window(&mut command);
     command.arg("-T");
     for option in OPTIONS {
         command.args(["-o", option]);
@@ -140,12 +141,26 @@ pub fn check(running: &Running, ssh: &Path, target: &Target) -> Result<Probe, St
     })
 }
 
+/// Prints the SHA-256 of what it reads, in hexadecimal, as its first word.
+#[cfg(unix)]
+const SHA256: (&str, [&str; 2]) = (
+    "sh",
+    ["-c", "if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi"],
+);
+#[cfg(windows)]
+const SHA256: (&str, [&str; 3]) = (
+    "powershell.exe",
+    [
+        "-NoProfile",
+        "-Command",
+        "$h = [Security.Cryptography.SHA256]::Create(); -join ($h.ComputeHash([Console]::OpenStandardInput()) | ForEach-Object { $_.ToString('x2') })",
+    ],
+);
+
 fn sha256(running: &Running, bytes: Vec<u8>) -> Result<String, String> {
-    let mut command = Command::new("sh");
-    command.args([
-        "-c",
-        "if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi",
-    ]);
+    let (program, args) = SHA256;
+    let mut command = Command::new(program);
+    command.args(args);
     let said = running.run(command, Some(bytes), RESOLVE_TIMEOUT)?;
     said.split_whitespace()
         .next()
@@ -206,7 +221,7 @@ fn matches(pattern: &[u8], name: &[u8]) -> bool {
 /// The files an `Include` names, taken from the configuration's directory.
 /// Wildcards are only followed in the file name.
 fn included(base: &Path, value: &str) -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::home_dir();
     let path = match (value.strip_prefix("~/"), home) {
         (Some(rest), Some(home)) => home.join(rest),
         _ => base.join(value),
@@ -302,10 +317,10 @@ pub struct Alias {
 
 #[tauri::command(async)]
 pub fn ssh_aliases(running: State<'_, Running>) -> Vec<Alias> {
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(home) = std::env::home_dir() else {
         return Vec::new();
     };
-    aliases(&PathBuf::from(home).join(".ssh/config"))
+    aliases(&home.join(".ssh/config"))
         .into_iter()
         .map(|name| Alias {
             address: address(&running, Path::new("ssh"), &name),

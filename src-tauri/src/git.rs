@@ -62,6 +62,7 @@ pub struct GitStatus {
 
 pub(crate) fn git_command(dir: &Path) -> Command {
     let mut command = Command::new("git");
+    crate::process::hide_window(&mut command);
     command
         // A repository's own settings must not run programs just by being looked at.
         .args(["-c", "core.fsmonitor=false"])

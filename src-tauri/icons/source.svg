@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -32 576 576" width="1024" height="1024" fill="none">
+  <!-- The view box leaves the margin macOS icons keep around their square. -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="#121212" stroke="#242424" stroke-width="4"/>
+  <g transform="translate(256, 256) skewX(-11) translate(-256, -256)">
+    <rect x="176" y="104" width="160" height="304" rx="52" fill="#F74C00"/>
+  </g>
+  <g stroke="#121212" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M214 176 L246 202 L214 228"/>
+    <line x1="268" y1="228" x2="306" y2="228"/>
+  </g>
+</svg>
