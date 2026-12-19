@@ -59,6 +59,9 @@ export interface FileNode {
 
 export const fsReadDir = (path: string): Promise<FileNode[]> => invoke("fs_read_dir", { path });
 
+/** Creates an empty file; fails if the name is taken. */
+export const fsCreateFile = (parent: string, name: string): Promise<void> => invoke("fs_create_file", { parent, name });
+
 /** Files below `root` whose relative path contains `query`. */
 export const fsSearchFiles = (root: string, query: string): Promise<string[]> => invoke("fs_search_files", { root, query });
 

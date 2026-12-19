@@ -33,6 +33,7 @@ pub fn run() {
             ide::open_in_ide,
             files::fs_read_dir,
             files::fs_search_files,
+            files::fs_create_file,
             project::project_folders,
             project::project_create,
             project::project_clone,

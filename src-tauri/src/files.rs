@@ -1,4 +1,4 @@
-//! Read-only listing and search of a workspace folder.
+//! Listing, search and creation of the files of a workspace folder.
 use std::fs;
 use std::path::Path;
 
@@ -35,6 +35,23 @@ pub fn read_dir(dir: &Path) -> Result<Vec<FileNode>, String> {
     }
     nodes.sort_by_cached_key(|node| (!node.is_dir, node.name.to_lowercase()));
     Ok(nodes)
+}
+
+/// The name of one file or folder, never a path.
+pub fn entry_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if matches!(name, "" | "." | "..") || name.contains('/') {
+        return Err(format!("'{name}' is not a valid name"));
+    }
+    Ok(name)
+}
+
+/// Creates an empty file, never replacing what already has the name.
+pub fn create_file(dir: &Path, name: &str) -> Result<(), String> {
+    let name = entry_name(name)?;
+    fs::File::create_new(dir.join(name))
+        .map(drop)
+        .map_err(|error| format!("cannot create {name}: {error}"))
 }
 
 /// Relative paths of every file below `root`. Links to folders are not followed,
@@ -93,6 +110,11 @@ pub fn fs_read_dir(path: String) -> Result<Vec<FileNode>, String> {
 }
 
 #[tauri::command(async)]
+pub fn fs_create_file(parent: String, name: String) -> Result<(), String> {
+    create_file(Path::new(&parent), &name)
+}
+
+#[tauri::command(async)]
 pub fn fs_search_files(root: String, query: String) -> Result<Vec<String>, String> {
     search_files(Path::new(&root), &query)
 }
@@ -113,6 +135,29 @@ mod tests {
             fs::write(path, "x").expect("write");
         }
         root
+    }
+
+    #[test]
+    fn creates_an_empty_file_once() {
+        let root = tree("create", &["taken.txt"]);
+        create_file(&root, " new file.md ").expect("create");
+        assert_eq!(fs::read_to_string(root.join("new file.md")).expect("read"), "");
+
+        let error = create_file(&root, "taken.txt").unwrap_err();
+        assert!(error.contains("taken.txt"), "{error}");
+        assert_eq!(fs::read_to_string(root.join("taken.txt")).expect("read"), "x");
+    }
+
+    #[test]
+    fn a_new_file_stays_in_its_folder() {
+        let root = tree("escape", &["inside/keep"]);
+        for name in ["", "  ", ".", "..", "../out", "inside/deeper", "/etc/out"] {
+            assert!(create_file(&root, name).is_err(), "{name:?}");
+        }
+        // A link that already has the name is not followed to what it points at.
+        symlink(root.join("target"), root.join("link")).expect("link");
+        assert!(create_file(&root, "link").is_err());
+        assert!(!root.join("target").exists());
     }
 
     fn names(dir: &Path) -> Vec<(String, bool)> {

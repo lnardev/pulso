@@ -1,4 +1,5 @@
 //! Finds, creates and clones the folders that are opened as projects.
+use crate::files::entry_name;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
@@ -126,10 +127,7 @@ fn existing_parent(parent: &str, home: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn create(parent: &str, name: &str, home: &Path) -> Result<String, String> {
-    let name = name.trim();
-    if matches!(name, "" | "." | "..") || name.contains('/') {
-        return Err(format!("'{name}' is not a folder name"));
-    }
+    let name = entry_name(name)?;
     let path = existing_parent(parent, home)?.join(name);
     fs::create_dir(&path).map_err(|error| format!("cannot create {name}: {error}"))?;
     Ok(path.to_string_lossy().into_owned())
