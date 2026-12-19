@@ -1,11 +1,13 @@
 //! Runs commands that must end by themselves, within a time limit, and stops
 //! them when the app closes.
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::{self, PipeReader, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use crate::tree::Tree;
 
 /// How long to wait for what a finished command said.
 const LAST_WORDS: Duration = Duration::from_secs(2);
@@ -23,30 +25,19 @@ pub fn hide_window(command: &mut Command) {
     let _ = command;
 }
 
-#[cfg(unix)]
-fn signal_group(group: u32, signal: &str) {
-    let group = format!("-{group}");
-    let _ = Command::new("kill").args([signal, "--", &group]).status();
-}
-
-/// Console programs cannot be asked to end on Windows, so the whole tree is
-/// ended whichever signal is meant.
-#[cfg(windows)]
-fn signal_group(group: u32, _signal: &str) {
-    let group = group.to_string();
-    let mut command = Command::new("taskkill");
-    hide_window(&mut command);
-    let _ = command.args(["/T", "/F", "/PID", &group]).status();
-}
+/// How long a command is given to end once asked.
+const GRACE: Duration = Duration::from_secs(2);
 
 /// Stops the command and whatever it started.
-fn stop_group(child: &mut Child) {
-    signal_group(child.id(), "-TERM");
+fn stop_tree(child: &mut Child, tree: &Tree) {
+    tree.ask();
     let asked = Instant::now();
-    while matches!(child.try_wait(), Ok(None)) && asked.elapsed() < Duration::from_secs(2) {
+    while matches!(child.try_wait(), Ok(None)) && asked.elapsed() < GRACE {
         thread::sleep(Duration::from_millis(50));
     }
-    signal_group(child.id(), "-KILL");
+    tree.end();
+    // In case there was no tree to end.
+    let _ = child.kill();
     let _ = child.wait();
 }
 
@@ -77,14 +68,14 @@ fn collect(chunks: &mpsc::Receiver<Vec<u8>>) -> String {
 }
 
 /// `None` when the time ran out and the command had to be stopped.
-fn wait_for(child: &mut Child, timeout: Duration) -> io::Result<Option<ExitStatus>> {
+fn wait_for(child: &mut Child, tree: &Tree, timeout: Duration) -> io::Result<Option<ExitStatus>> {
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(Some(status));
         }
         if started.elapsed() >= timeout {
-            stop_group(child);
+            stop_tree(child, tree);
             return Ok(None);
         }
         thread::sleep(Duration::from_millis(50));
@@ -109,24 +100,38 @@ fn start(mut command: Command, input: Option<Vec<u8>>) -> io::Result<(Child, Pip
     Ok((child, reader))
 }
 
-/// The process groups of the commands under way, so closing the app can stop them.
+/// The commands under way, so closing the app can stop them.
 #[derive(Debug, Default, Clone)]
-pub struct Running(Arc<Mutex<HashSet<u32>>>);
+pub struct Running(Arc<Mutex<HashMap<u32, Arc<Tree>>>>);
 
 impl Running {
-    fn groups(&self) -> MutexGuard<'_, HashSet<u32>> {
+    fn trees(&self) -> MutexGuard<'_, HashMap<u32, Arc<Tree>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        self.groups().is_empty()
+        self.trees().is_empty()
     }
 
     pub fn stop_all(&self) {
-        for group in self.groups().iter() {
-            // Asked, not killed, so git can clean up after itself.
-            signal_group(*group, "-TERM");
+        // Asked, not killed, so git can clean up after itself.
+        for tree in self.trees().values() {
+            tree.ask();
+        }
+        #[cfg(windows)]
+        self.end_after_grace();
+    }
+
+    /// Windows cannot ask, so commands get a moment to finish before being ended.
+    #[cfg(windows)]
+    fn end_after_grace(&self) {
+        let closing = Instant::now();
+        while !self.trees().is_empty() && closing.elapsed() < GRACE {
+            thread::sleep(Duration::from_millis(50));
+        }
+        for tree in self.trees().values() {
+            tree.end();
         }
     }
 
@@ -136,13 +141,14 @@ impl Running {
         let program = command.get_program().to_string_lossy().into_owned();
         let (mut child, reader) = start(command, input).map_err(|error| format!("cannot run {program}: {error}"))?;
         let chunks = listen(reader);
-        self.groups().insert(child.id());
-        let ended = wait_for(&mut child, timeout);
-        self.groups().remove(&child.id());
+        let tree = Arc::new(Tree::of(&child));
+        self.trees().insert(child.id(), Arc::clone(&tree));
+        let ended = wait_for(&mut child, &tree, timeout);
+        self.trees().remove(&child.id());
         let status = ended.map_err(|error| error.to_string())?;
         if status.is_some_and(|status| !status.success()) {
             // A helper left behind would hold the pipe open, and outlive the command.
-            signal_group(child.id(), "-KILL");
+            tree.end();
         }
         let said = collect(&chunks);
         match status {

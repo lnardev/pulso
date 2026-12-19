@@ -134,7 +134,7 @@ pub fn search_files(root: &Path, query: &str) -> Result<Vec<String>, String> {
         .into_iter()
         .filter(|path| path.to_lowercase().contains(&query))
         .map(|path| {
-            let name = path.rsplit('/').next().unwrap_or_default().to_lowercase();
+            let name = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().to_lowercase();
             (!name.contains(&query), path)
         })
         .collect();
