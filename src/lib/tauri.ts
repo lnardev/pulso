@@ -163,6 +163,17 @@ export const systemFonts = (): Promise<SystemFonts> => invoke("system_fonts");
 /** Creates an empty file; fails if the name is taken. */
 export const fsCreateFile = (parent: string, name: string): Promise<void> => invoke("fs_create_file", { parent, name });
 
+/** `root` is the workspace folder, which the entry must be inside of. */
+export const fsRename = (root: string, path: string, name: string): Promise<void> => invoke("fs_rename", { root, path, name });
+
+/** Resolves to the path of the copy. */
+export const fsDuplicate = (root: string, path: string): Promise<string> => invoke("fs_duplicate", { root, path });
+
+/** Moves to the trash. */
+export const fsDelete = (root: string, path: string): Promise<void> => invoke("fs_delete", { root, path });
+
+export const confirmDelete = (name: string): Promise<boolean> => confirm(`Move ${name} to the Trash?`, { title: "Delete", kind: "warning" });
+
 /** Files below `root` whose relative path contains `query`. */
 export const fsSearchFiles = (root: string, query: string): Promise<string[]> => invoke("fs_search_files", { root, query });
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useContextMenu } from "../../lib/useContextMenu";
 import { useOpenFile } from "../../lib/useOpenFile";
-import type { FileNode } from "../../lib/tauri";
+import { type FileNode, fsRename } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import { EntryMenu } from "./EntryMenu";
 import { FileSearch } from "./FileSearch";
@@ -36,6 +36,7 @@ export function FileTree({ root }: { root: string }) {
   const [creating, setCreating] = useState<EntryKind | null>(null);
   const entryMenu = useContextMenu();
   const [entry, setEntry] = useState<FileNode | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
   const showHidden = useAppStore((state) => state.showHidden);
   const diskVersion = useAppStore((state) => state.diskVersion);
   const shown = useAppStore((state) => state.shownFile);
@@ -47,6 +48,13 @@ export function FileTree({ root }: { root: string }) {
   const showMenu = (node: FileNode, x: number, y: number): void => {
     setEntry(node);
     entryMenu.open(node.path, x, y);
+  };
+  const endRename = (node: FileNode, name: string | null): void => {
+    setRenaming(null);
+    if (!name || name === node.name) return;
+    fsRename(root, node.path, name)
+      .then(() => setVersion((current) => current + 1))
+      .catch((failure: unknown) => useAppStore.getState().setNotice(`Could not rename ${node.name}. ${String(failure)}`));
   };
   const header = (
     <>
@@ -62,7 +70,7 @@ export function FileTree({ root }: { root: string }) {
   return (
     <FileSearch root={root} toolbar={header}>
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
-        <TreeFolder path={root} tree={{ expanded, version: version + diskVersion, showHidden, shown, toggle, open: openFile, menu: showMenu }} />
+        <TreeFolder path={root} tree={{ expanded, version: version + diskVersion, showHidden, shown, toggle, open: openFile, menu: showMenu, renaming, endRename }} />
       </div>
       {entryMenu.menu && entry && (
         <EntryMenu
@@ -73,6 +81,8 @@ export function FileTree({ root }: { root: string }) {
             setTarget(folder);
             setCreating(kind);
           }}
+          onRename={() => setRenaming(entry.path)}
+          onChanged={() => setVersion((current) => current + 1)}
           onClose={entryMenu.close}
         />
       )}

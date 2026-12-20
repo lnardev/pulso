@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fileIcon } from "../../lib/fileIcons";
+import { NameField } from "../NameField";
 import { type FileNode, fsReadDir } from "../../lib/tauri";
 
 export interface TreeState {
@@ -14,6 +15,10 @@ export interface TreeState {
   open: (path: string) => void;
   /** A right click on an entry, at the pointer. */
   menu: (node: FileNode, x: number, y: number) => void;
+  /** The path of the entry whose name is being written. */
+  renaming: string | null;
+  /** `name` is `null` when nothing is to change. */
+  endRename: (node: FileNode, name: string | null) => void;
 }
 
 export const NOTE = "px-2 py-0.5 text-xs";
@@ -76,6 +81,14 @@ function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
   const expanded = node.isDir && tree.expanded.has(node.path);
   const Chevron = expanded ? ChevronDown : ChevronRight;
   const { Icon, color } = fileIcon(node.name);
+
+  if (tree.renaming === node.path) {
+    return (
+      <div className="flex h-8 items-center px-1">
+        <NameField initial={node.name} label={`Rename ${node.name}`} onDone={(name) => tree.endRename(node, name)} />
+      </div>
+    );
+  }
 
   return (
     <button

@@ -1,7 +1,7 @@
 //! Listing, search, reading and creation of the files of a workspace folder.
 use std::fs;
-use std::io::Read;
-use std::path::Path;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -93,6 +93,117 @@ pub fn create_file(dir: &Path, name: &str) -> Result<(), String> {
         .map_err(|error| format!("cannot create {name}: {error}"))
 }
 
+/// Fails unless `path` is an entry below `root`: not the folder itself, and not reached
+/// through a link that leads out of it. The last part may be a link, which is not followed.
+fn inside(root: &Path, path: &Path) -> Result<(), String> {
+    let refuse = || format!("{} is not inside the workspace", path.display());
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("cannot read {}: {error}", root.display()))?;
+    let name = path.file_name().ok_or_else(refuse)?;
+    let parent = path.parent().ok_or_else(refuse)?.canonicalize().map_err(|_| refuse())?;
+    let real = parent.join(name);
+    if real != root && real.starts_with(&root) {
+        Ok(())
+    } else {
+        Err(refuse())
+    }
+}
+
+/// Gives an entry of the workspace another name, never replacing what already has it.
+pub fn rename_entry(root: &Path, path: &Path, name: &str) -> Result<(), String> {
+    inside(root, path)?;
+    let name = entry_name(name)?;
+    let target = path.with_file_name(name);
+    if target == path {
+        return Ok(());
+    }
+    // Where case does not count, a new case for the same name is the same entry.
+    let same_entry = path.file_name().is_some_and(|old| old.to_string_lossy().to_lowercase() == name.to_lowercase());
+    if !same_entry && target.symlink_metadata().is_ok() {
+        return Err(format!("{name} already exists"));
+    }
+    fs::rename(path, &target).map_err(|error| format!("cannot rename to {name}: {error}"))
+}
+
+/// `a.txt` is copied as `a copy.txt`, then `a copy 2.txt`; a folder has no extension.
+fn copy_candidate(path: &Path, number: u32, has_extension: bool) -> PathBuf {
+    let name = path.file_name().unwrap_or_default();
+    let (stem, extension) = if has_extension {
+        (path.file_stem().unwrap_or(name), path.extension())
+    } else {
+        (name, None)
+    };
+    let mut copy = stem.to_os_string();
+    copy.push(" copy");
+    if number > 1 {
+        copy.push(format!(" {number}"));
+    }
+    if let Some(extension) = extension {
+        copy.push(".");
+        copy.push(extension);
+    }
+    path.with_file_name(copy)
+}
+
+#[cfg(unix)]
+fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(fs::read_link(from)?, to)
+}
+
+#[cfg(windows)]
+fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
+    let target = fs::read_link(from)?;
+    if from.is_dir() {
+        std::os::windows::fs::symlink_dir(target, to)
+    } else {
+        std::os::windows::fs::symlink_file(target, to)
+    }
+}
+
+/// Copies a file, a link (as a link) or a folder with everything in it.
+fn copy_entry(from: &Path, to: &Path) -> io::Result<()> {
+    let kind = fs::symlink_metadata(from)?.file_type();
+    if kind.is_symlink() {
+        return copy_link(from, to);
+    }
+    if !kind.is_dir() {
+        return fs::copy(from, to).map(drop);
+    }
+    fs::create_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        copy_entry(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+/// Copies an entry of the workspace next to itself and says where the copy is.
+pub fn duplicate_entry(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    inside(root, path)?;
+    let is_dir = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+    let target = (1..)
+        .map(|number| copy_candidate(path, number, !is_dir))
+        .find(|candidate| candidate.symlink_metadata().is_err())
+        .ok_or("no free name for the copy")?;
+    if let Err(error) = copy_entry(path, &target) {
+        // The copy is ours, so a half-made one goes away.
+        let _ = fs::remove_dir_all(&target).or_else(|_| fs::remove_file(&target));
+        return Err(format!("cannot copy {}: {error}", path.display()));
+    }
+    Ok(target)
+}
+
+/// Hands an entry of the workspace to `remove`, which is the only thing that deletes.
+pub fn delete_entry(
+    root: &Path,
+    path: &Path,
+    remove: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    inside(root, path)?;
+    remove(path)
+}
+
 /// Relative paths of every file below `root`. Links to folders are not followed,
 /// and folders that cannot be read are skipped.
 fn files_below(root: &Path) -> Result<Vec<String>, String> {
@@ -156,6 +267,24 @@ pub fn fs_read_dir(path: String) -> Result<Vec<FileNode>, String> {
 #[tauri::command(async)]
 pub fn fs_create_file(parent: String, name: String) -> Result<(), String> {
     create_file(Path::new(&parent), &name)
+}
+
+#[tauri::command(async)]
+pub fn fs_rename(root: String, path: String, name: String) -> Result<(), String> {
+    rename_entry(Path::new(&root), Path::new(&path), &name)
+}
+
+#[tauri::command(async)]
+pub fn fs_duplicate(root: String, path: String) -> Result<String, String> {
+    duplicate_entry(Path::new(&root), Path::new(&path)).map(|copy| copy.to_string_lossy().into_owned())
+}
+
+/// Moves the entry to the trash, so that it can be put back.
+#[tauri::command(async)]
+pub fn fs_delete(root: String, path: String) -> Result<(), String> {
+    delete_entry(Path::new(&root), Path::new(&path), |entry| {
+        trash::delete(entry).map_err(|error| format!("cannot move {} to the trash: {error}", entry.display()))
+    })
 }
 
 #[tauri::command(async)]
@@ -354,6 +483,115 @@ mod tests {
         let found = search_files(&tree("limit", &files), "file").expect("search");
         assert_eq!(found.len(), 200);
         assert_eq!(found[199], "file-199");
+    }
+
+    #[test]
+    fn an_entry_is_renamed_without_replacing_another() {
+        let root = tree("rename", &["a.txt", "b.txt", "dir/in.txt"]);
+
+        rename_entry(&root, &root.join("a.txt"), " c.txt ").expect("rename a file");
+        rename_entry(&root, &root.join("dir"), "folder").expect("rename a folder");
+
+        assert!(root.join("c.txt").is_file() && !root.join("a.txt").exists());
+        assert!(root.join("folder/in.txt").is_file());
+        let taken = rename_entry(&root, &root.join("c.txt"), "b.txt");
+        assert!(taken.expect_err("taken").contains("already exists"));
+        assert!(root.join("c.txt").is_file() && root.join("b.txt").is_file());
+        for wrong in ["", "..", "x/y"] {
+            assert!(rename_entry(&root, &root.join("c.txt"), wrong).is_err(), "{wrong:?}");
+        }
+        assert!(rename_entry(&root, &root.join("c.txt"), "c.txt").is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nothing_outside_the_workspace_or_the_workspace_itself_is_touched() {
+        let root = tree("guard", &["in.txt"]);
+        let outside = tree("guard-outside", &["out.txt"]);
+        symlink(&outside, root.join("door")).expect("link");
+        let refused: [PathBuf; 4] = [
+            root.clone(),
+            outside.join("out.txt"),
+            root.join("../pulso-files-nobody"),
+            root.join("door/out.txt"),
+        ];
+
+        for path in &refused {
+            assert!(rename_entry(&root, path, "x").is_err(), "rename {path:?}");
+            assert!(duplicate_entry(&root, path).is_err(), "duplicate {path:?}");
+            let mut removed = false;
+            let result = delete_entry(&root, path, |_| {
+                removed = true;
+                Ok(())
+            });
+            assert!(result.is_err() && !removed, "delete {path:?}");
+        }
+        assert!(outside.join("out.txt").is_file());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn a_link_is_handled_as_itself_and_never_as_what_it_points_to() {
+        let root = tree("link", &[]);
+        let outside = tree("link-outside", &["out.txt"]);
+        symlink(&outside, root.join("door")).expect("link");
+        let mut seen = None;
+
+        delete_entry(&root, &root.join("door"), |path| {
+            seen = Some(path.to_path_buf());
+            Ok(())
+        })
+        .expect("delete");
+        rename_entry(&root, &root.join("door"), "gate").expect("rename");
+
+        assert_eq!(seen, Some(root.join("door")));
+        assert!(root.join("gate").is_symlink());
+        assert!(outside.join("out.txt").is_file());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn a_copy_takes_the_first_free_name_and_keeps_the_extension() {
+        let root = tree("copy", &["a.txt", ".env", "Makefile", "x.tar.gz"]);
+
+        let names: Vec<String> = ["a.txt", "a.txt", ".env", "Makefile", "x.tar.gz"]
+            .iter()
+            .map(|name| {
+                let copy = duplicate_entry(&root, &root.join(name)).expect("copy");
+                copy.file_name().expect("name").to_string_lossy().into_owned()
+            })
+            .collect();
+
+        assert_eq!(names, ["a copy.txt", "a copy 2.txt", ".env copy", "Makefile copy", "x.tar copy.gz"]);
+        assert_eq!(fs::read_to_string(root.join("a copy.txt")).expect("read"), "x");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_is_copied_with_everything_in_it() {
+        let root = tree("copy-dir", &["src/a.rs", "src/deep/b.rs"]);
+        symlink("a.rs", root.join("src/link")).expect("link");
+
+        let copy = duplicate_entry(&root, &root.join("src")).expect("copy");
+
+        assert_eq!(copy, root.join("src copy"));
+        assert!(copy.join("a.rs").is_file() && copy.join("deep/b.rs").is_file());
+        assert!(copy.join("link").is_symlink());
+        assert!(root.join("src/deep/b.rs").is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_cannot_be_removed_is_reported_and_stays() {
+        let root = tree("delete", &["a.txt"]);
+
+        let result = delete_entry(&root, &root.join("a.txt"), |_| Err("no trash".to_string()));
+
+        assert_eq!(result, Err("no trash".to_string()));
+        assert!(root.join("a.txt").is_file());
+        let _ = fs::remove_dir_all(&root);
     }
 }
 

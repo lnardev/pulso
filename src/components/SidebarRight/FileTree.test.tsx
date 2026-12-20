@@ -10,6 +10,10 @@ const ipc = vi.hoisted(() => ({
   fsCreateFile: vi.fn(async () => {}),
   projectCreate: vi.fn(async () => ""),
   openInFileManager: vi.fn(async () => {}),
+  fsRename: vi.fn(async () => {}),
+  fsDuplicate: vi.fn(async () => "/code/api/mi año copy.md"),
+  fsDelete: vi.fn(async () => {}),
+  confirmDelete: vi.fn(async () => true),
 }));
 vi.mock("../../lib/tauri", () => ipc);
 const clipboard = vi.hoisted(() => ({ copy: vi.fn() }));
@@ -206,6 +210,9 @@ describe("FileTree", () => {
         "Copy path",
         "Copy relative path",
         "Open in file manager",
+        "Rename",
+        "Duplicate",
+        "Delete",
       ]);
     });
 
@@ -250,6 +257,81 @@ describe("FileTree", () => {
       await rightClick("mi año.md");
       await pick("New folder");
       expect(screen.getByRole("textbox", { name: "New folder in api" })).toBeInTheDocument();
+    });
+
+    it("renames in place, and reads the folder again", async () => {
+      render(<FileTree root="/code/api" />);
+      await button("src");
+      ipc.fsReadDir.mockClear();
+
+      await rightClick("mi año.md");
+      await pick("Rename");
+      await userEvent.type(screen.getByRole("textbox", { name: "Rename mi año.md" }), "{Control>}a{/Control}notes.md{Enter}");
+
+      expect(ipc.fsRename).toHaveBeenCalledWith("/code/api", "/code/api/mi año.md", "notes.md");
+      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+      await waitFor(() => expect(ipc.fsReadDir).toHaveBeenCalledWith("/code/api"));
+    });
+
+    it("leaves the name as it was on Escape or when it is not changed", async () => {
+      render(<FileTree root="/code/api" />);
+
+      await rightClick("mi año.md");
+      await pick("Rename");
+      await userEvent.type(screen.getByRole("textbox"), "x{Escape}");
+      await rightClick("mi año.md");
+      await pick("Rename");
+      await userEvent.type(screen.getByRole("textbox"), "{Enter}");
+
+      expect(ipc.fsRename).not.toHaveBeenCalled();
+    });
+
+    it("says why it could not rename", async () => {
+      ipc.fsRename.mockRejectedValueOnce("notes.md already exists");
+      render(<FileTree root="/code/api" />);
+
+      await rightClick("mi año.md");
+      await pick("Rename");
+      await userEvent.type(screen.getByRole("textbox"), "{Control>}a{/Control}notes.md{Enter}");
+
+      await waitFor(() => expect(useAppStore.getState().notice).toContain("already exists"));
+    });
+
+    it("duplicates and reads the folder again", async () => {
+      render(<FileTree root="/code/api" />);
+      await button("src");
+      ipc.fsReadDir.mockClear();
+
+      await rightClick("mi año.md");
+      await pick("Duplicate");
+
+      expect(ipc.fsDuplicate).toHaveBeenCalledWith("/code/api", "/code/api/mi año.md");
+      await waitFor(() => expect(ipc.fsReadDir).toHaveBeenCalledWith("/code/api"));
+    });
+
+    it("moves to the trash only after asking", async () => {
+      render(<FileTree root="/code/api" />);
+      await button("src");
+
+      ipc.confirmDelete.mockResolvedValueOnce(false);
+      await rightClick("mi año.md");
+      await pick("Delete");
+      await waitFor(() => expect(ipc.confirmDelete).toHaveBeenCalledWith("mi año.md"));
+      expect(ipc.fsDelete).not.toHaveBeenCalled();
+
+      await rightClick("mi año.md");
+      await pick("Delete");
+      await waitFor(() => expect(ipc.fsDelete).toHaveBeenCalledWith("/code/api", "/code/api/mi año.md"));
+    });
+
+    it("says why it could not delete", async () => {
+      ipc.fsDelete.mockRejectedValueOnce("cannot move it to the trash");
+      render(<FileTree root="/code/api" />);
+
+      await rightClick("mi año.md");
+      await pick("Delete");
+
+      await waitFor(() => expect(useAppStore.getState().notice).toContain("trash"));
     });
 
     it("says why the folder could not be shown", async () => {
