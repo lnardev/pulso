@@ -66,7 +66,7 @@ function Changes({ status, onOpen }: { status: GitStatus; onOpen: Open }) {
         <LineCounts {...totals(changes)} />
       </div>
       {changes.length === 0 && <p className="px-3 py-2 text-sm text-muted">No changes</p>}
-      <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
+      <div className="min-h-0 flex-1 overflow-auto pb-2">
         <ChangeTree nodes={buildChangeTree(changes)} onSelect={(path) => onOpen(path, filter)} />
       </div>
     </>
