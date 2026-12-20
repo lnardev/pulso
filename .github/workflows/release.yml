@@ -1,6 +1,8 @@
 name: release
 
 on:
+  # Builds the installers of any branch, releasing nothing.
+  workflow_dispatch:
   push:
     tags:
       - "v*"
