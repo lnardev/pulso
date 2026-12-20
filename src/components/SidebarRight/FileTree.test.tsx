@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
@@ -9,8 +9,11 @@ const ipc = vi.hoisted(() => ({
   openInIde: vi.fn(async () => {}),
   fsCreateFile: vi.fn(async () => {}),
   projectCreate: vi.fn(async () => ""),
+  openInFileManager: vi.fn(async () => {}),
 }));
 vi.mock("../../lib/tauri", () => ipc);
+const clipboard = vi.hoisted(() => ({ copy: vi.fn() }));
+vi.mock("../../lib/copy", () => clipboard);
 
 const folder = (path: string) => ({ name: path.split("/").at(-1), path, isDir: true });
 const file = (path: string) => ({ name: path.split("/").at(-1), path, isDir: false });
@@ -185,5 +188,78 @@ describe("FileTree", () => {
     expect(ipc.openInIde).toHaveBeenCalledWith("/code/api/mi año.md", "zed");
     expect(useAppStore.getState().files).toEqual([]);
     expect(await screen.findByRole("alert")).toHaveTextContent("zed is not installed");
+  });
+
+  describe("menu of an entry", () => {
+    const rightClick = async (name: string) => fireEvent.contextMenu(await button(name));
+    const pick = (name: string) => userEvent.click(screen.getByRole("menuitem", { name }));
+
+    it("opens on a right click, with what can be done to the entry", async () => {
+      render(<FileTree root="/code/api" />);
+
+      await rightClick("mi año.md");
+
+      const menu = screen.getByRole("menu", { name: "File actions" });
+      expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+        "New file",
+        "New folder",
+        "Copy path",
+        "Copy relative path",
+        "Open in file manager",
+      ]);
+    });
+
+    it("copies the whole path, or the one from the project", async () => {
+      render(<FileTree root="/code/api" />);
+      await userEvent.click(await button("src"));
+      await button("main.rs");
+
+      await rightClick("main.rs");
+      await pick("Copy path");
+      expect(clipboard.copy).toHaveBeenLastCalledWith("/code/api/src/main.rs");
+
+      await rightClick("main.rs");
+      await pick("Copy relative path");
+      expect(clipboard.copy).toHaveBeenLastCalledWith("src/main.rs");
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    });
+
+    it("shows a folder in the file manager, and the folder holding a file", async () => {
+      render(<FileTree root="/code/api" />);
+      await userEvent.click(await button("src"));
+      await button("main.rs");
+
+      await rightClick("src");
+      await pick("Open in file manager");
+      expect(ipc.openInFileManager).toHaveBeenLastCalledWith("/code/api/src");
+
+      await rightClick("main.rs");
+      await pick("Open in file manager");
+      expect(ipc.openInFileManager).toHaveBeenLastCalledWith("/code/api/src");
+    });
+
+    it("starts a new file inside the folder, or beside the file, that was clicked", async () => {
+      render(<FileTree root="/code/api" />);
+      await button("src");
+
+      await rightClick("src");
+      await pick("New file");
+      expect(screen.getByRole("textbox", { name: "New file in src" })).toBeInTheDocument();
+
+      await userEvent.keyboard("{Escape}");
+      await rightClick("mi año.md");
+      await pick("New folder");
+      expect(screen.getByRole("textbox", { name: "New folder in api" })).toBeInTheDocument();
+    });
+
+    it("says why the folder could not be shown", async () => {
+      ipc.openInFileManager.mockRejectedValueOnce("not a folder");
+      render(<FileTree root="/code/api" />);
+
+      await rightClick("src");
+      await pick("Open in file manager");
+
+      expect(useAppStore.getState().notice).toContain("not a folder");
+    });
   });
 });

@@ -12,6 +12,8 @@ export interface TreeState {
   shown: string | null;
   toggle: (path: string) => void;
   open: (path: string) => void;
+  /** A right click on an entry, at the pointer. */
+  menu: (node: FileNode, x: number, y: number) => void;
 }
 
 export const NOTE = "px-2 py-0.5 text-xs";
@@ -82,6 +84,10 @@ function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
       aria-current={tree.shown === node.path ? "true" : undefined}
       aria-expanded={node.isDir ? expanded : undefined}
       onClick={() => (node.isDir ? tree.toggle(node.path) : tree.open(node.path))}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        tree.menu(node, event.clientX, event.clientY);
+      }}
     >
       {node.isDir ? <Chevron size={14} aria-hidden className="shrink-0 text-muted" /> : <Icon size={14} aria-hidden className={`shrink-0 ${color}`} />}
       <span className="truncate">{node.name}</span>

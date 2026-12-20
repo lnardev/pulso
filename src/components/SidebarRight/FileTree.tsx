@@ -1,8 +1,12 @@
 import { useState } from "react";
+import { useContextMenu } from "../../lib/useContextMenu";
 import { useOpenFile } from "../../lib/useOpenFile";
+import type { FileNode } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
+import { EntryMenu } from "./EntryMenu";
 import { FileSearch } from "./FileSearch";
 import { FileToolbar } from "./FileToolbar";
+import type { EntryKind } from "./NewEntry";
 import { NOTE, TreeFolder } from "./TreeFolder";
 import { parentPath } from "../../lib/paths";
 
@@ -29,6 +33,9 @@ function useFolders(root: string) {
 export function FileTree({ root }: { root: string }) {
   const { expanded, target, setTarget, toggle, collapse } = useFolders(root);
   const [version, setVersion] = useState(0);
+  const [creating, setCreating] = useState<EntryKind | null>(null);
+  const entryMenu = useContextMenu();
+  const [entry, setEntry] = useState<FileNode | null>(null);
   const showHidden = useAppStore((state) => state.showHidden);
   const diskVersion = useAppStore((state) => state.diskVersion);
   const shown = useAppStore((state) => state.shownFile);
@@ -37,9 +44,13 @@ export function FileTree({ root }: { root: string }) {
     setTarget(parentPath(path));
     open(path);
   };
+  const showMenu = (node: FileNode, x: number, y: number): void => {
+    setEntry(node);
+    entryMenu.open(node.path, x, y);
+  };
   const header = (
     <>
-      <FileToolbar folder={target} onRefresh={() => setVersion((current) => current + 1)} onCollapse={collapse} />
+      <FileToolbar folder={target} creating={creating} onCreating={setCreating} onRefresh={() => setVersion((current) => current + 1)} onCollapse={collapse} />
       {error && (
         <p role="alert" className={`${NOTE} px-3 text-red-400`}>
           {error}
@@ -51,8 +62,20 @@ export function FileTree({ root }: { root: string }) {
   return (
     <FileSearch root={root} toolbar={header}>
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
-        <TreeFolder path={root} tree={{ expanded, version: version + diskVersion, showHidden, shown, toggle, open: openFile }} />
+        <TreeFolder path={root} tree={{ expanded, version: version + diskVersion, showHidden, shown, toggle, open: openFile, menu: showMenu }} />
       </div>
+      {entryMenu.menu && entry && (
+        <EntryMenu
+          entry={entry}
+          root={root}
+          at={entryMenu.menu}
+          onNew={(kind, folder) => {
+            setTarget(folder);
+            setCreating(kind);
+          }}
+          onClose={entryMenu.close}
+        />
+      )}
     </FileSearch>
   );
 }

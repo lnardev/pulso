@@ -23,3 +23,11 @@ export function parentPath(path: string): string {
   const parent = path.slice(0, Math.max(start - 1, 0));
   return start > 0 && (parent === "" || parent.endsWith(":")) ? path.slice(0, start) : parent;
 }
+
+/** `path` as written from `root`; the whole path when it is not inside it. */
+export function relativePath(root: string, path: string): string {
+  const base = root.slice(0, lastPart(root).end);
+  if (path === base) return "";
+  const inside = path.startsWith(base) && separator().test(path[base.length] ?? "");
+  return inside ? path.slice(base.length + 1) : path;
+}
