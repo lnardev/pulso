@@ -69,7 +69,7 @@ export function FileTree({ root }: { root: string }) {
 
   return (
     <FileSearch root={root} toolbar={header}>
-      <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
+      <div className="min-h-0 flex-1 overflow-auto pb-2">
         <TreeFolder path={root} tree={{ expanded, version: version + diskVersion, showHidden, shown, toggle, open: openFile, menu: showMenu, renaming, endRename }} />
       </div>
       {entryMenu.menu && entry && (

@@ -66,7 +66,7 @@ export function TreeFolder({ path, tree }: { path: string; tree: TreeState }) {
         <li key={node.path}>
           <Row node={node} tree={tree} />
           {node.isDir && tree.expanded.has(node.path) && (
-            <div className="pl-3">
+            <div className="pl-4">
               <TreeFolder path={node.path} tree={tree} />
             </div>
           )}
@@ -84,7 +84,7 @@ function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
 
   if (tree.renaming === node.path) {
     return (
-      <div className="flex h-8 items-center px-1">
+      <div className="flex h-8 items-center px-3">
         <NameField initial={node.name} label={`Rename ${node.name}`} onDone={(name) => tree.endRename(node, name)} />
       </div>
     );
@@ -93,7 +93,7 @@ function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
   return (
     <button
       type="button"
-      className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-hover ${tree.shown === node.path ? "bg-hover" : ""}`}
+      className={`flex w-full items-center gap-2.5 px-4 py-1.5 text-left text-sm hover:bg-hover ${tree.shown === node.path ? "bg-hover" : ""}`}
       aria-current={tree.shown === node.path ? "true" : undefined}
       aria-expanded={node.isDir ? expanded : undefined}
       onClick={() => (node.isDir ? tree.toggle(node.path) : tree.open(node.path))}
