@@ -97,6 +97,9 @@ interface AppState extends AppConfig {
   setAppearance: (change: Partial<Appearance>) => void;
   /** Whether the Add project window is open. */
   addingProject: boolean;
+  /** The version whose update card was closed, until the app is opened again. */
+  dismissedUpdate: string | null;
+  dismissUpdate: (version: string) => void;
   setAddingProject: (open: boolean) => void;
   setIde: (ide: string | null) => void;
   setShell: (shell: string | null) => void;
@@ -301,6 +304,8 @@ export const useAppStore = create<AppState>()((set) => {
   diskChanged: () => set((state) => ({ diskVersion: state.diskVersion + 1 })),
   toggleHidden: () => set((state) => ({ showHidden: !state.showHidden })),
   addingProject: false,
+  dismissedUpdate: null,
+  dismissUpdate: (dismissedUpdate) => set({ dismissedUpdate }),
   setAddingProject: (addingProject) => set({ addingProject }),
   setIde: (ide) => set({ ide }),
   setShell: (shell) => set({ shell }),

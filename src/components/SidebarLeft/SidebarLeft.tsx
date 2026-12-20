@@ -3,6 +3,7 @@ import { PanelToggle } from "../PanelToggle";
 import { AddProjectDialog } from "./AddProject/AddProjectDialog";
 import { AgentList } from "./AgentList";
 import { Footer } from "./Footer";
+import { UpdateCard } from "./UpdateCard";
 import { WorkspaceList } from "./WorkspaceList";
 
 export function SidebarLeft() {
@@ -15,6 +16,7 @@ export function SidebarLeft() {
       </div>
       <WorkspaceList />
       <AgentList />
+      <UpdateCard />
       <Footer />
       {adding && <AddProjectDialog onClose={() => useAppStore.getState().setAddingProject(false)} />}
     </section>

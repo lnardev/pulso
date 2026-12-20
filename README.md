@@ -41,6 +41,8 @@ The Windows and Linux builds start with version 0.2.0 and have not been tried on
 
 The app is not signed with an Apple developer certificate, so macOS blocks it the first time. Open it once, then go to `System Settings → Privacy & Security` and press `Open Anyway`.
 
+From version 0.3.0 the app looks for a newer release and offers to install it on macOS and Windows; on Linux it offers the download. Updates are signed: the [`release`](.github/workflows/release.yml) workflow needs the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets, and only a published release marked as latest is offered.
+
 To publish a release, set the version in `src-tauri/tauri.conf.json` and push a matching tag, such as `v0.1.0`. The [`release`](.github/workflows/release.yml) workflow builds the installers and leaves a draft release to review.
 
 ## Requirements
