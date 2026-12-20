@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -101,7 +102,10 @@ export const updateCheck = (): Promise<Update | null> => invoke("update_check");
 
 export const updateInstall = (): Promise<void> => invoke("update_install");
 
-export const updateOpenPage = (version: string): Promise<void> => invoke("update_open_page", { version });
+/** The version of the app that is running. */
+export const appVersion = (): Promise<string> => getVersion();
+
+export const updateOpenPage =(version: string): Promise<void> => invoke("update_open_page", { version });
 
 export const openInFileManager = (path: string): Promise<void> => invoke("open_in_file_manager", { path });
 

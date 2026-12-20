@@ -1,8 +1,9 @@
-import { Bell, Keyboard, Monitor, Palette, Plug, SlidersHorizontal, X } from "lucide-react";
+import { Bell, Info, Keyboard, Monitor, Palette, Plug, SlidersHorizontal, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { isMac } from "../../lib/optionKey";
 import { useEscape } from "../../lib/useEscape";
+import { AboutSettings } from "./Settings/AboutSettings";
 import { AlertSettings } from "./Settings/AlertSettings";
 import { FontSection } from "./Settings/FontSection";
 import { GeneralSettings } from "./Settings/GeneralSettings";
@@ -19,6 +20,7 @@ const TABS = [
   { id: "alerts", label: "Alerts", icon: Bell },
   { id: "general", label: "General", icon: SlidersHorizontal },
   { id: "integrations", label: "Integrations", icon: Plug },
+  { id: "about", label: "About", icon: Info },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -36,6 +38,7 @@ const PANELS: Record<TabId, () => ReactNode> = {
   alerts: () => <AlertSettings />,
   general: () => <GeneralSettings />,
   integrations: () => <IntegrationSettings />,
+  about: () => <AboutSettings />,
 };
 
 function Sidebar({ active, onSelect }: { active: TabId; onSelect: (tab: TabId) => void }) {

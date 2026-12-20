@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { SettingsDialog } from "./SettingsDialog";
 
-const ipc = vi.hoisted(() => ({ hooksInstalled: async () => false, systemFonts: vi.fn(), integrationStatus: async () => ({ state: "connected" }), openInstallPage: vi.fn() }));
+const ipc = vi.hoisted(() => ({ hooksInstalled: async () => false, systemFonts: vi.fn(), integrationStatus: async () => ({ state: "connected" }), openInstallPage: vi.fn(), appVersion: vi.fn(), updateOpenPage: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 const sounds = vi.hoisted(() => ({ playSound: vi.fn() }));
 vi.mock("../../lib/sounds", () => sounds);
@@ -30,6 +30,15 @@ describe("SettingsDialog", () => {
 
     expect(screen.getByRole("combobox", { name: "Editor" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Shell" })).toBeInTheDocument();
+  });
+
+  it("has a section that tells the version and what is new", async () => {
+    ipc.appVersion.mockResolvedValue("0.3.1");
+    await userEvent.click(screen.getByRole("tab", { name: "About" }));
+    await act(async () => {});
+
+    expect(screen.getByRole("group", { name: "Version" })).toHaveTextContent("v0.3.1");
+    expect(button("What's new")).toBeEnabled();
   });
 
   it("has a section for the connected services", async () => {
