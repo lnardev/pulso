@@ -25,6 +25,13 @@
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBGNTRDQzU2QUQzREZGNDUKUldSRi96MnRWc3hVRCtTR0NDODlLYmFHS1BabWc0QzVEQ3Z1VmlaSFVQbWhSaVVuYnFIL3Q3d0UK",
+      "endpoints": ["https://github.com/lnardev/pulso/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "resources": { "daemon-bin/": "daemon-bin/" },
     "active": true,

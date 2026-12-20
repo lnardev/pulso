@@ -14,16 +14,26 @@ mod project;
 mod pty;
 mod remote;
 mod tree;
+mod update;
 mod watch;
 
 use tauri::Manager;
 
+/// Ends what the app started before it goes away. Remote sessions stay running.
+fn close_everything(app: &tauri::AppHandle) {
+    app.state::<process::Running>().stop_all();
+    app.state::<pty::PtyManager>().detach_remotes();
+    app.state::<watch::Watch>().stop();
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(pty::PtyManager::default())
         .manage(process::Running::default())
         .manage(watch::Watch::default())
+        .manage(update::Installing::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 app.state::<pty::PtyManager>()
@@ -75,15 +85,16 @@ pub fn run() {
             hosting::open_install_page,
             hooks::hooks_installed,
             hooks::hooks_install,
-            hooks::hooks_uninstall
+            hooks::hooks_uninstall,
+            update::update_check,
+            update::update_install,
+            update::update_open_page
         ])
         .build(tauri::generate_context!())
         .expect("error while running Pulso")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                app.state::<process::Running>().stop_all();
-                app.state::<pty::PtyManager>().detach_remotes();
-                app.state::<watch::Watch>().stop();
+                close_everything(app);
             }
         });
 }

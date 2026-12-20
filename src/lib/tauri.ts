@@ -90,6 +90,19 @@ export const confirmArchive = (name: string): Promise<boolean> =>
 export const confirmClose = (name: string): Promise<boolean> =>
   confirm(`Close ${name}? Its running terminals will be closed. The folder stays on your computer.`, { title: "Close workspace", kind: "warning" });
 
+export interface Update {
+  version: string;
+  /** Whether the app can install it itself, or only send to the download. */
+  installable: boolean;
+}
+
+/** The newer release, or `null` when this is the latest. */
+export const updateCheck = (): Promise<Update | null> => invoke("update_check");
+
+export const updateInstall = (): Promise<void> => invoke("update_install");
+
+export const updateOpenPage = (version: string): Promise<void> => invoke("update_open_page", { version });
+
 export const openInFileManager = (path: string): Promise<void> => invoke("open_in_file_manager", { path });
 
 export const openInIde = (path: string, ide: string): Promise<void> => invoke("open_in_ide", { path, ide });

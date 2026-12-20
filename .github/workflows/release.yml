@@ -46,14 +46,26 @@ jobs:
       - run: npm ci
       - run: npm run test
       - name: Build the installer
-        run: npm run tauri build -- --target ${{ matrix.target }} --bundles dmg
+        # The updater files are only made here, so a local build needs no key.
+        run: npm run tauri build -- --target ${{ matrix.target }} --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":true}}'
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # An ad-hoc signature: without one macOS calls a downloaded app damaged.
           APPLE_SIGNING_IDENTITY: "-"
+      # Both processors build a file of the same name.
+      - name: Name the update after its version and processor
+        working-directory: src-tauri/target/${{ matrix.target }}/release/bundle
+        run: |
+          name="Pulso_$(node -p 'require("../../../../tauri.conf.json").version')_${{ matrix.arch }}.app.tar.gz"
+          mv macos/Pulso.app.tar.gz "dmg/$name"
+          mv macos/Pulso.app.tar.gz.sig "dmg/$name.sig"
       - uses: actions/upload-artifact@v4
         with:
           name: installer-macos-${{ matrix.arch }}
-          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.app.tar.gz*
           if-no-files-found: error
 
   windows:
@@ -80,11 +92,14 @@ jobs:
       - run: npm ci
       - run: npm run test
       - name: Build the installer
-        run: npm run tauri build -- --bundles nsis
+        run: npm run tauri build -- --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: installer-windows
-          path: src-tauri/target/release/bundle/nsis/*.exe
+          path: src-tauri/target/release/bundle/nsis/*.exe*
           if-no-files-found: error
 
   linux:
@@ -133,11 +148,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: installer-*
           path: installers
           merge-multiple: true
+      - name: Say what the installed apps should update to
+        run: node scripts/latest-json.mjs installers "${GITHUB_REF_NAME#v}"
       - name: Draft the release
         run: gh release create "$GITHUB_REF_NAME" installers/* --draft --verify-tag --generate-notes --title "Pulso $GITHUB_REF_NAME"
         env:
