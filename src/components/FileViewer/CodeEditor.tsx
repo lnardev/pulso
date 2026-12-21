@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { EditorState, Prec, type Range, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, type DecorationSet, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import type { Token } from "../../lib/highlight";
 import { useColoring } from "../../lib/useColoring";
@@ -47,8 +47,6 @@ const theme = EditorView.theme({
   ".cm-cursor": { borderLeftColor: "currentColor" },
   ".cm-gutters": { color: "var(--color-muted)", backgroundColor: "transparent", border: "none" },
   ".cm-lineNumbers .cm-gutterElement": { paddingInline: "0 1rem", minWidth: "3.5rem", textAlign: "right" },
-  ".cm-activeLine": { backgroundColor: "var(--color-hover)" },
-  ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--color-fg)" },
   ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
     backgroundColor: "color-mix(in srgb, var(--color-accent) 35%, transparent)",
   },
@@ -117,7 +115,6 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
           colors,
           history(),
           drawSelection(),
-          highlightActiveLine(),
           EditorState.lineSeparator.of(lineEnding(initial)),
           EditorState.tabSize.of(4),
           theme,

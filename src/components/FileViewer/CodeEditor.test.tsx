@@ -104,4 +104,10 @@ describe("CodeEditor", () => {
     expect(view.state.selection.main.from).toBe(0);
     expect(view.state.selection.main.to).toBe(view.state.doc.length);
   });
+
+  it("does not paint a band on the line of the cursor", () => {
+    const { container } = mount();
+
+    expect(container.querySelector(".cm-activeLine")).toBeNull();
+  });
 });
