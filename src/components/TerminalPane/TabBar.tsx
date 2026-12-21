@@ -19,7 +19,7 @@ function Tab({ tab, renaming, onMenu, onNamed }: TabProps) {
 
   return (
     <div
-      className={`group flex h-7 max-w-52 shrink-0 items-center rounded-md pr-1 ${selected ? "bg-hover text-fg" : "text-muted hover:text-fg"}`}
+      className={`group flex h-8 min-w-40 max-w-64 shrink-0 items-center rounded-md pr-1 ${selected ? "bg-hover text-fg" : "text-muted hover:text-fg"}`}
       onContextMenu={(event) => {
         // The name field keeps the system's menu, to paste into it.
         if (renaming) return;
@@ -30,7 +30,7 @@ function Tab({ tab, renaming, onMenu, onNamed }: TabProps) {
       {renaming ? (
         <NameField initial={label} label="Tab name" onDone={onNamed} />
       ) : (
-        <button type="button" role="tab" aria-selected={selected} title={title} className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2.5 pr-1 text-left text-sm" onClick={tab.select}>
+        <button type="button" role="tab" aria-selected={selected} title={title} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3.5 pr-1.5 text-left text-sm" onClick={tab.select}>
           {icon}
           <span className="truncate">{label}</span>
           {mark}

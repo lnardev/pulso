@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangedFile, GitStatus } from "../../../lib/tauri";
@@ -10,6 +10,10 @@ const ipc = vi.hoisted(() => ({
   gitDiff: vi.fn(async () => "@@ -1 +1 @@\n-old\n+new\n"),
   gitBranches: vi.fn(async () => ({ current: "feature/x", local: ["feature/x", "main"], remote: [] })),
   gitCheckoutBranch: vi.fn(async () => {}),
+  gitStage: vi.fn(async () => ""),
+  gitUnstage: vi.fn(async () => ""),
+  gitDiscard: vi.fn(async () => ""),
+  confirmDiscard: vi.fn(async () => true),
 }));
 vi.mock("../../../lib/tauri", () => ipc);
 
@@ -97,6 +101,101 @@ describe("ChangesView", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh changes" }));
 
     expect(await screen.findByText("No changes")).toBeInTheDocument();
+  });
+
+  describe("staging and discarding", () => {
+    const inRow = async (name: RegExp) => within((await row(name)).closest("li") as HTMLElement);
+
+    it("stages a file from its own row, then reads the repository again", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      ipc.gitStatus.mockClear();
+
+      await userEvent.click((await inRow(/logo\.png/)).getByRole("button", { name: "Stage" }));
+
+      expect(ipc.gitStage).toHaveBeenCalledWith("/code/api", ["logo.png"]);
+      await vi.waitFor(() => expect(ipc.gitStatus).toHaveBeenCalledTimes(1));
+    });
+
+    it("offers each action only where it applies", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+
+      const both = await inRow(/main\.rs/);
+      expect(both.getByRole("button", { name: "Stage" })).toBeInTheDocument();
+      expect(both.getByRole("button", { name: "Unstage" })).toBeInTheDocument();
+      expect(both.getByRole("button", { name: "Discard changes" })).toBeInTheDocument();
+      const staged = await inRow(/after\.md/);
+      expect(staged.getByRole("button", { name: "Unstage" })).toBeInTheDocument();
+      expect(staged.queryByRole("button", { name: "Stage" })).not.toBeInTheDocument();
+      expect(staged.queryByRole("button", { name: "Discard changes" })).not.toBeInTheDocument();
+      const added = await inRow(/logo\.png/);
+      expect(added.queryByRole("button", { name: "Unstage" })).not.toBeInTheDocument();
+    });
+
+    it("unstages a file from its row", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+
+      await userEvent.click((await inRow(/after\.md/)).getByRole("button", { name: "Unstage" }));
+
+      expect(ipc.gitUnstage).toHaveBeenCalledWith("/code/api", ["docs/after.md"]);
+    });
+
+    it("discards a file only once it is confirmed", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      const discard = (await inRow(/logo\.png/)).getByRole("button", { name: "Discard changes" });
+
+      ipc.confirmDiscard.mockResolvedValueOnce(false);
+      await userEvent.click(discard);
+      expect(ipc.confirmDiscard).toHaveBeenCalledWith("logo.png");
+      expect(ipc.gitDiscard).not.toHaveBeenCalled();
+
+      await userEvent.click(discard);
+      expect(ipc.gitDiscard).toHaveBeenCalledWith("/code/api", ["logo.png"]);
+    });
+
+    it("stages, unstages and discards every file in view from the summary", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      await row(/main\.rs/);
+
+      await userEvent.click(within(summary()).getByRole("button", { name: "Stage all" }));
+      expect(ipc.gitStage).toHaveBeenCalledWith("/code/api", ["src/main.rs", "logo.png"]);
+
+      await userEvent.click(within(summary()).getByRole("button", { name: "Unstage all" }));
+      expect(ipc.gitUnstage).toHaveBeenCalledWith("/code/api", ["src/main.rs", "docs/after.md"]);
+
+      await userEvent.click(within(summary()).getByRole("button", { name: "Discard all" }));
+      expect(ipc.confirmDiscard).toHaveBeenCalledWith("2 files");
+      expect(ipc.gitDiscard).toHaveBeenCalledWith("/code/api", ["src/main.rs", "logo.png"]);
+    });
+
+    it("names a single file in the confirmation of Discard all", async () => {
+      ipc.gitStatus.mockResolvedValue(status([files[2]]));
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+
+      await userEvent.click(await within(await screen.findByRole("group", { name: "Summary" })).findByRole("button", { name: "Discard all" }));
+
+      expect(ipc.confirmDiscard).toHaveBeenCalledWith("1 file");
+    });
+
+    it("leaves out of the summary actions what the filter hides", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      await row(/main\.rs/);
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Filter changes" }), "staged");
+
+      expect(within(summary()).queryByRole("button", { name: "Stage all" })).not.toBeInTheDocument();
+      expect(within(summary()).queryByRole("button", { name: "Discard all" })).not.toBeInTheDocument();
+      expect(within(summary()).getByRole("button", { name: "Unstage all" })).toBeInTheDocument();
+    });
+
+    it("says why an action failed, and lets the message go", async () => {
+      ipc.gitStage.mockRejectedValueOnce("'logo.png' is in conflict");
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+
+      await userEvent.click((await inRow(/logo\.png/)).getByRole("button", { name: "Stage" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("'logo.png' is in conflict");
+      await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
 
   it.each([

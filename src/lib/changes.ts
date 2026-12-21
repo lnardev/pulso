@@ -101,3 +101,8 @@ export function parseDiff(diff: string): DiffLine[] {
     return { kind: (inHunk ? LINE_KINDS[text.charAt(0)] : undefined) ?? "meta", text };
   });
 }
+
+/** What can be done to a file, by the side of it that exists. */
+export const canStage = (file: ChangedFile): boolean => file.unstaged !== null;
+export const canUnstage = (file: ChangedFile): boolean => file.staged !== null;
+export const canDiscard = (file: ChangedFile): boolean => file.unstaged !== null && file.kind !== "conflicted";

@@ -386,6 +386,23 @@ describe("FileTree", () => {
       expect(await button("index.html")).toBeInTheDocument();
     });
 
+    it("folds a folder under its title and opens it again, leaving the others as they are", async () => {
+      withWeb();
+      render(<FileTree root="/code/api" folders={workspace().folders ?? []} workspaceId={workspace().id} />);
+      await button("index.html");
+
+      const title = screen.getByRole("button", { name: "web" });
+      expect(title).toHaveAttribute("aria-expanded", "true");
+      await userEvent.click(title);
+
+      expect(title).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByRole("button", { name: "index.html" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "src" })).toBeInTheDocument();
+
+      await userEvent.click(title);
+      expect(await button("index.html")).toBeInTheDocument();
+    });
+
     it("adds the folder that is picked, and says nothing when the picker is closed", async () => {
       useAppStore.getState().addWorkspace("/code/api");
       const { id } = workspace();

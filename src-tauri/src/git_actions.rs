@@ -272,6 +272,67 @@ impl Repo {
         self.local(&["commit", "-F", "-"], Some(message.to_string()))
     }
 
+    /// Stages the working tree side of the chosen files, and only them.
+    pub fn stage_paths(&self, paths: &[String]) -> Result<(), String> {
+        let files = status(&self.root)?.ok_or("not a git repository")?.files;
+        let chosen = chosen(&files, paths)?;
+        self.require_resolved(&chosen)?;
+        self.stage(&chosen)
+    }
+
+    /// Takes the chosen files out of the index, back to what `HEAD` has. The
+    /// working tree is not touched.
+    pub fn unstage(&self, paths: &[String]) -> Result<(), String> {
+        let files = status(&self.root)?.ok_or("not a git repository")?.files;
+        let chosen = chosen(&files, paths)?;
+        let names: Vec<String> = chosen
+            .iter()
+            .filter(|file| file.staged.is_some())
+            .flat_map(|file| std::iter::once(&file.path).chain(&file.old_path))
+            .map(|path| spec(indexed_name(path)))
+            .collect();
+        // Before the first commit there is no `HEAD` to go back to.
+        let base: &[&str] = if self.resolves("HEAD") {
+            &["reset", "-q", "--"]
+        } else {
+            &["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--"]
+        };
+        self.in_batches(base, &names)
+    }
+
+    /// Throws away the unstaged changes of the chosen files: tracked ones go back
+    /// to the index, new ones are handed to `remove`. What is staged stays.
+    pub fn discard(&self, paths: &[String], remove: &dyn Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+        let files = status(&self.root)?.ok_or("not a git repository")?.files;
+        let chosen = chosen(&files, paths)?;
+        if let Some(file) = chosen.iter().find(|file| file.kind == ChangeKind::Conflicted) {
+            return Err(format!("'{}' is in conflict: resolve it first", file.path));
+        }
+        let (new, tracked): (Vec<&ChangedFile>, Vec<&ChangedFile>) =
+            chosen.into_iter().filter(|file| file.unstaged.is_some()).partition(|file| file.kind == ChangeKind::Untracked);
+        let names: Vec<String> = tracked.iter().map(|file| spec(indexed_name(&file.path))).collect();
+        self.in_batches(&["restore", "--worktree", "--"], &names)?;
+        for file in new {
+            let found = self.root.join(&file.path);
+            // A repository of its own is not a file to throw away.
+            if found.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+                return Err(format!("'{}' is a folder of its own: remove it yourself", file.path));
+            }
+            remove(&found)?;
+        }
+        Ok(())
+    }
+
+    /// Runs `base` once for each batch of `names`, so that any number of files fits.
+    fn in_batches(&self, base: &[&str], names: &[String]) -> Result<(), String> {
+        for batch in names.chunks(PATHS_AT_ONCE) {
+            let mut args = base.to_vec();
+            args.extend(batch.iter().map(String::as_str));
+            self.local(&args, None)?;
+        }
+        Ok(())
+    }
+
     /// Pushes to the upstream, or publishes the branch on `origin` the first time.
     pub fn push(&self) -> Result<String, String> {
         if self.has_upstream() {
@@ -489,6 +550,40 @@ pub async fn git_merge_locally(
     act(running, manager, cwd, move |repo| repo.merge_locally(&source_branch)).await
 }
 
+#[tauri::command]
+pub async fn git_stage(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+    paths: Vec<String>,
+) -> Result<String, String> {
+    act(running, manager, cwd, move |repo| repo.stage_paths(&paths).map(|()| String::new())).await
+}
+
+#[tauri::command]
+pub async fn git_unstage(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+    paths: Vec<String>,
+) -> Result<String, String> {
+    act(running, manager, cwd, move |repo| repo.unstage(&paths).map(|()| String::new())).await
+}
+
+/// New files go to the trash, so that they can be put back.
+#[tauri::command]
+pub async fn git_discard(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+    paths: Vec<String>,
+) -> Result<String, String> {
+    let to_trash = |entry: &Path| {
+        trash::delete(entry).map_err(|error| format!("cannot move {} to the trash: {error}", entry.display()))
+    };
+    act(running, manager, cwd, move |repo| repo.discard(&paths, &to_trash).map(|()| String::new())).await
+}
+
 // These rely on Unix programs and permissions.
 #[cfg(all(test, unix))]
 mod tests {
@@ -544,6 +639,95 @@ mod tests {
         let path = dir.join(".git/hooks").join(name);
         write(dir, &format!(".git/hooks/{name}"), script);
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+
+    fn forget(path: &Path) -> Result<(), String> {
+        std::fs::remove_file(path).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn staging_takes_the_working_tree_side_of_the_chosen_files_only() {
+        let dir = committed("act-stage");
+        write(&dir, "a", "edited\n");
+        write(&dir, "new", "new\n");
+        write(&dir, "other", "other\n");
+
+        repo(&dir).stage_paths(&paths(&["a", "new"])).expect("stage");
+
+        assert_eq!(git(&dir, &["diff", "--cached", "--name-only"]), "a\nnew");
+        assert_eq!(pending(&dir).len(), 3);
+    }
+
+    #[test]
+    fn unstaging_puts_the_index_back_to_head_and_keeps_the_work() {
+        let dir = committed("act-unstage");
+        write(&dir, "a", "edited\n");
+        write(&dir, "new", "new\n");
+        run(&dir, &["add", "a", "new"]);
+
+        repo(&dir).unstage(&paths(&["a", "new"])).expect("unstage");
+
+        assert_eq!(git(&dir, &["diff", "--cached", "--name-only"]), "");
+        assert_eq!(std::fs::read_to_string(dir.join("a")).expect("read"), "edited\n");
+        assert!(dir.join("new").exists());
+    }
+
+    #[test]
+    fn unstaging_works_before_the_first_commit() {
+        let dir = init("act-unstage-unborn");
+        write(&dir, "first", "one\n");
+        run(&dir, &["add", "first"]);
+
+        repo(&dir).unstage(&paths(&["first"])).expect("unstage");
+
+        assert_eq!(git(&dir, &["ls-files"]), "");
+        assert!(dir.join("first").exists());
+    }
+
+    #[test]
+    fn discarding_restores_tracked_files_to_the_index_and_removes_new_ones() {
+        let dir = committed("act-discard");
+        write(&dir, "a", "edited\n");
+        write(&dir, "new", "new\n");
+        write(&dir, "keep", "keep\n");
+
+        repo(&dir).discard(&paths(&["a", "new"]), &forget).expect("discard");
+
+        assert_eq!(git(&dir, &["status", "--porcelain"]), "?? keep");
+        assert_eq!(std::fs::read_to_string(dir.join("a")).expect("read"), "base\n");
+    }
+
+    #[test]
+    fn discarding_leaves_what_is_staged_alone() {
+        let dir = committed("act-discard-staged");
+        write(&dir, "a", "staged\n");
+        run(&dir, &["add", "a"]);
+        write(&dir, "a", "staged\nand more\n");
+
+        repo(&dir).discard(&paths(&["a"]), &forget).expect("discard");
+
+        assert_eq!(std::fs::read_to_string(dir.join("a")).expect("read"), "staged\n");
+        assert_eq!(git(&dir, &["diff", "--cached", "--name-only"]), "a");
+    }
+
+    #[test]
+    fn a_file_with_nothing_unstaged_is_not_touched_by_a_discard() {
+        let dir = committed("act-discard-nothing");
+        write(&dir, "a", "staged\n");
+        run(&dir, &["add", "a"]);
+
+        repo(&dir).discard(&paths(&["a"]), &forget).expect("discard");
+
+        assert_eq!(std::fs::read_to_string(dir.join("a")).expect("read"), "staged\n");
+    }
+
+    #[test]
+    fn an_unknown_path_is_refused_and_nothing_is_discarded() {
+        let dir = committed("act-discard-conflict");
+        write(&dir, "a", "edited\n");
+        let result = repo(&dir).discard(&paths(&["a", "nope"]), &forget);
+        assert_eq!(result, Err("'nope' has no changes".to_string()));
+        assert_eq!(std::fs::read_to_string(dir.join("a")).expect("read"), "edited\n");
     }
 
     #[test]
