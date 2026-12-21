@@ -1,4 +1,4 @@
-import { Check, ChevronDown, GitBranch, Search } from "lucide-react";
+import { Check, ChevronDown, GitBranch, GitBranchPlus, Search } from "lucide-react";
 import { useRef, useState } from "react";
 import type { BranchList } from "../../../lib/tauri";
 import { useBranches } from "../../../lib/useBranches";
@@ -75,14 +75,61 @@ function BringChanges({ branch, from, changes, onConfirm, onCancel }: { branch: 
   );
 }
 
+/** Asks for the name of a branch that starts from the current one. */
+function NewBranch({ from, onCreate, onCancel }: { from: string; onCreate: (name: string) => void; onCancel: () => void }) {
+  const [name, setName] = useState("");
+  const wanted = name.trim();
+  return (
+    <Modal title="New branch" onClose={onCancel}>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (wanted) onCreate(wanted);
+        }}
+      >
+        <p className="text-sm text-muted">
+          It starts from <span className="font-mono text-fg">{from}</span>, and your uncommitted changes go with it.
+        </p>
+        <input
+          autoFocus
+          type="text"
+          aria-label="Branch name"
+          placeholder="feature/my-change"
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          className="rounded-md border border-border bg-transparent px-3 py-1.5 font-mono text-sm outline-none placeholder:text-muted"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <div className="flex justify-end gap-2">
+          <button type="button" className={BUTTON} onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="submit" disabled={!wanted} className="rounded-md bg-accent px-3 py-1.5 text-sm text-white disabled:opacity-50">
+            Create branch
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export function BranchPicker({ root, current, changes }: Props) {
   const { open, running, error, close, choose, pending, confirm, cancel, toggle } = usePicker({ root, current, changes });
   const wrapper = useRef<HTMLDivElement>(null);
   // The question is outside the picker, so a click on it must not close the picker.
   useDismiss(wrapper, open && pending === null, close);
+  const [naming, setNaming] = useState(false);
+
+  const create = (name: string): void => {
+    setNaming(false);
+    void choose(name, true);
+  };
 
   return (
-    <div ref={wrapper} className="relative min-w-0">
+    <div ref={wrapper} className="relative flex min-w-0 items-center gap-1">
       <button
         type="button"
         aria-label={`Branch ${current}`}
@@ -94,7 +141,20 @@ export function BranchPicker({ root, current, changes }: Props) {
         <span className="truncate">{current}</span>
         <ChevronDown size={12} aria-hidden />
       </button>
+      <button
+        type="button"
+        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2 py-0.5 text-xs hover:bg-hover disabled:opacity-50"
+        disabled={running}
+        onClick={() => {
+          close();
+          setNaming(true);
+        }}
+      >
+        <GitBranchPlus size={14} aria-hidden />
+        New branch
+      </button>
       {open && <BranchMenu root={root} current={current} changes={changes} running={running} switchError={error} onChoose={choose} />}
+      {naming && <NewBranch from={current} onCreate={create} onCancel={() => setNaming(false)} />}
       {pending !== null && <BringChanges branch={pending} from={current} changes={changes} onConfirm={(leave) => void confirm(leave)} onCancel={cancel} />}
     </div>
   );
