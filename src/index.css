@@ -26,9 +26,10 @@
 
   body {
     background: var(--color-bg);
-    color: var(--color-fg);
+    /* Softer than the theme's own text colour, which stays for the terminal and what is marked out. */
+    color: color-mix(in srgb, var(--color-fg) 85%, transparent);
     font-family: var(--ui-font, system-ui), system-ui, sans-serif;
-    font-weight: var(--ui-weight, 400);
+    font-weight: var(--ui-weight, 300);
     user-select: none;
     -webkit-user-select: none;
   }

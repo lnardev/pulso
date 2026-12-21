@@ -33,7 +33,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   zoom: 100,
   uiFont: "",
   uiSize: 14,
-  uiWeight: 400,
+  uiWeight: 300,
   contentSize: 14,
   fontFamily: "",
   fontSize: 13,

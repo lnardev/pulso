@@ -97,8 +97,8 @@ describe("SettingsDialog", () => {
   it("weighs the interface text apart from the terminal's weight", async () => {
     await click("Increase interface weight");
 
-    expect(appearance()).toMatchObject({ uiWeight: 500, fontWeight: 400 });
-    expect(within(screen.getByRole("group", { name: "Interface weight" })).getByText("500")).toBeInTheDocument();
+    expect(appearance()).toMatchObject({ uiWeight: 400, fontWeight: 400 });
+    expect(within(screen.getByRole("group", { name: "Interface weight" })).getByText("400")).toBeInTheDocument();
   });
 
   it("offers the fonts of this computer, the monospaced ones first for code", async () => {

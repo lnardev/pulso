@@ -73,7 +73,7 @@ describe("themes", () => {
     expect(variable("--ui-weight")).toBe("500");
 
     applyType(DEFAULT_APPEARANCE);
-    expect(variable("--ui-weight")).toBe("400");
+    expect(variable("--ui-weight")).toBe("300");
   });
 
   it("gives the terminal the chosen font and the theme's colours", () => {
