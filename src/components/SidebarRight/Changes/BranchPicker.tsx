@@ -143,9 +143,7 @@ export function BranchPicker({ root, current, changes }: Props) {
       </button>
       <button
         type="button"
-        className="icon-button shrink-0 disabled:opacity-50"
-        aria-label="New branch"
-        title="New branch"
+        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2 py-0.5 text-xs hover:bg-hover disabled:opacity-50"
         disabled={running}
         onClick={() => {
           close();
@@ -153,6 +151,7 @@ export function BranchPicker({ root, current, changes }: Props) {
         }}
       >
         <GitBranchPlus size={14} aria-hidden />
+        New branch
       </button>
       {open && <BranchMenu root={root} current={current} changes={changes} running={running} switchError={error} onChoose={choose} />}
       {naming && <NewBranch from={current} onCreate={create} onCancel={() => setNaming(false)} />}
