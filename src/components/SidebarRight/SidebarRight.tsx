@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useAppStore } from "../../store/useAppStore";
-import { diffKey } from "../../lib/changes";
+import { commitKey, diffKey } from "../../lib/changes";
 import { PanelToggle } from "../PanelToggle";
 import { ChangesView } from "./Changes/ChangesView";
 import { PullRequestView } from "./PullRequest/PullRequestView";
@@ -27,7 +27,10 @@ export function SidebarRight() {
         </div>
       )}
       {workspace && view === "changes" && (
-        <ChangesView key={workspace.id} root={workspace.path} onOpen={(path, filter) => useAppStore.getState().openFile(diffKey(path, filter))} />
+        <ChangesView key={workspace.id} root={workspace.path} 
+          onOpen={(path, filter) => useAppStore.getState().openFile(diffKey(path, filter))}
+          onOpenCommit={(hash, path) => useAppStore.getState().openFile(commitKey(hash, path))}
+        />
       )}
       {workspace && view === "pr" && <PullRequestView key={workspace.id} root={workspace.path} />}
     </section>

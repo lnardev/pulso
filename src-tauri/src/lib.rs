@@ -4,6 +4,7 @@ mod files;
 mod fonts;
 mod git;
 mod git_actions;
+mod history;
 mod hooks;
 mod hosting;
 mod ide;
@@ -77,11 +78,16 @@ pub fn run() {
             git::git_diff,
             git::git_branches,
             git::git_checkout_branch,
+            history::git_log,
+            history::git_commit_files,
+            history::git_commit_diff,
             git_actions::git_commit,
             git_actions::git_stage,
             git_actions::git_unstage,
             git_actions::git_discard,
             git_actions::git_push,
+            git_actions::git_fetch,
+            git_actions::git_last_fetched,
             git_actions::git_pull,
             git_actions::git_pull_and_push,
             git_actions::git_update_from_main,

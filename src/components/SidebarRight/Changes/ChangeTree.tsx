@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, Minus, Plus, Undo2 } from "lucide-react";
 import { useState } from "react";
-import { type Change, CHANGE_MARKS, type ChangeNode, canDiscard, canStage, canUnstage, toggled } from "../../../lib/changes";
+import { type Change, CHANGE_MARKS, type ChangeNode, canDiscard, canStage, canUnstage, pathsIn, selectionOf, toggled } from "../../../lib/changes";
 import type { ChangedFile } from "../../../lib/tauri";
 import { Indent } from "../Indent";
 import { LineCounts } from "./LineCounts";
@@ -8,14 +8,33 @@ import { LineCounts } from "./LineCounts";
 /** The middle of the arrow of a folder: the padding of its row, then half the arrow. */
 const ARROW = 16 + 7;
 
-const ROW = "flex w-full items-center gap-2.5 px-4 py-2 text-left text-base hover:bg-hover";
-
 /** What a row can do to its file. */
 export interface FileActions {
   disabled: boolean;
+  /** The files left out of the commit. */
+  excluded: ReadonlySet<string>;
+  /** Ticks these paths, or unticks them if they all are. */
+  tick: (paths: string[]) => void;
   stage: (file: ChangedFile) => void;
   unstage: (file: ChangedFile) => void;
   discard: (file: ChangedFile) => void;
+}
+
+/** The box that puts files in the commit. A folder with only some of them ticked shows a dash. */
+export function TickBox({ label, paths, actions }: { label: string; paths: string[]; actions: FileActions }) {
+  const state = selectionOf(paths, actions.excluded);
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      className="shrink-0"
+      checked={state === "all"}
+      ref={(box) => {
+        if (box) box.indeterminate = state === "some";
+      }}
+      onChange={() => actions.tick(paths)}
+    />
+  );
 }
 
 interface Actions {
@@ -44,13 +63,16 @@ function Level({ nodes, actions }: { nodes: ChangeNode[]; actions: Actions }) {
           </li>
         ) : (
           <li key={node.path}>
-            <button type="button" className={ROW} aria-expanded={!actions.closed.has(node.path)} onClick={() => actions.toggle(node.path)}>
-              {actions.closed.has(node.path) ? <ChevronRight size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
-              <span className="truncate">{node.name}</span>
-              <span className="ml-auto pl-2">
-                <LineCounts added={node.added} removed={node.removed} />
-              </span>
-            </button>
+            <div className="flex items-center pl-4 hover:bg-hover">
+              <TickBox label={`Include folder ${node.path}`} paths={pathsIn(node)} actions={actions.files} />
+              <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-2.5 pr-4 text-left text-base" aria-expanded={!actions.closed.has(node.path)} onClick={() => actions.toggle(node.path)}>
+                {actions.closed.has(node.path) ? <ChevronRight size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                <span className="truncate">{node.name}</span>
+                <span className="ml-auto pl-2">
+                  <LineCounts added={node.added} removed={node.removed} />
+                </span>
+              </button>
+            </div>
             {!actions.closed.has(node.path) && (
               <Indent arrow={ARROW}>
                 <Level nodes={node.children} actions={actions} />
@@ -74,8 +96,9 @@ function FileRow({ name, change, select, actions }: { name: string; change: Chan
     );
 
   return (
-    <div className="group flex items-center hover:bg-hover">
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-4 pr-2 text-left text-base" title={file.path} onClick={() => select(file.path)}>
+    <div className="group flex items-center pl-4 hover:bg-hover">
+      <TickBox label={`Include ${file.path}`} paths={[file.path]} actions={actions} />
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-2.5 pr-2 text-left text-base" title={file.path} onClick={() => select(file.path)}>
         <span title={file.kind} className={`w-4 shrink-0 font-mono text-sm ${file.kind === "conflicted" ? "text-red-400" : "text-muted"}`}>
           {CHANGE_MARKS[file.kind]}
         </span>

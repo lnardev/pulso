@@ -210,6 +210,30 @@ export interface GitStatus {
 /** `null` when the folder is not inside a repository. */
 export const gitStatus = (cwd: string): Promise<GitStatus | null> => invoke("git_status", { cwd });
 
+export interface Commit {
+  hash: string;
+  subject: string;
+  author: string;
+  /** Seconds since the epoch. */
+  date: number;
+}
+
+export interface CommitFile {
+  path: string;
+  oldPath: string | null;
+  kind: ChangeKind;
+  stat: LineStat;
+}
+
+/** The latest commits of the current branch, newest first. */
+export const gitLog = (cwd: string, limit: number): Promise<Commit[]> => invoke("git_log", { cwd, limit });
+
+export const gitCommitFiles = (cwd: string, hash: string): Promise<CommitFile[]> => invoke("git_commit_files", { cwd, hash });
+
+/** The diff of one file of a commit; `oldPath` is given for a renamed one. */
+export const gitCommitDiff = (cwd: string, hash: string, filePath: string, oldPath: string | null): Promise<string> =>
+  invoke("git_commit_diff", { cwd, hash, filePath, oldPath });
+
 export const gitDiff = (cwd: string, filePath: string, staged: boolean): Promise<string> => invoke("git_diff", { cwd, filePath, staged });
 
 /** Stages the working tree side of the files, by path from the repository root. */
@@ -241,6 +265,12 @@ export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean):
 /** Commits those files and no others; `message` is kept as written. */
 export const gitCommit = (cwd: string, paths: string[], message: string): Promise<string> =>
   invoke("git_commit", { cwd, paths, message });
+
+/** Reads what `origin` has now. Nothing in the working tree changes. */
+export const gitFetch = (cwd: string): Promise<string> => invoke("git_fetch", { cwd });
+
+/** When the repository last read its remote, in seconds since the epoch; `null` if it never has. */
+export const gitLastFetched = (cwd: string): Promise<number | null> => invoke("git_last_fetched", { cwd });
 
 export const gitPush = (cwd: string): Promise<string> => invoke("git_push", { cwd });
 

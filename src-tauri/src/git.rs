@@ -300,7 +300,7 @@ pub fn status(cwd: &Path) -> Result<Option<GitStatus>, String> {
 }
 
 /// Reads at most `DIFF_LIMIT` bytes, so a huge diff never sits whole in memory.
-fn capped_diff(root: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn capped_diff(root: &Path, args: &[&str]) -> Result<String, String> {
     let mut child = git_command(root)
         .args(args)
         .stdout(Stdio::piped())

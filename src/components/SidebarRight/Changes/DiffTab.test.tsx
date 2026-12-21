@@ -26,7 +26,7 @@ describe("DiffTab", () => {
   it("shows the diff of the file, under its name", async () => {
     render(<DiffTab root="/code/api" path="a.ts" filter="all" />);
 
-    expect(await screen.findByText("+new")).toBeInTheDocument();
+    expect(await screen.findByText("new")).toBeInTheDocument();
     expect(screen.getByText("a.ts")).toBeInTheDocument();
   });
 

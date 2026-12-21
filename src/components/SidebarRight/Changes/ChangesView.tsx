@@ -1,12 +1,15 @@
 import { Minus, Plus, RefreshCw, Undo2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { buildChangeTree, canDiscard, canStage, canUnstage, type ChangeFilter, totals, visibleChanges } from "../../../lib/changes";
+import { buildChangeTree, canDiscard, canStage, canUnstage, type ChangeFilter, selectionOf, totals, visibleChanges } from "../../../lib/changes";
 import { baseName } from "../../../lib/paths";
 import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
 import { BranchPicker } from "./BranchPicker";
 import { ChangeTree, type FileActions } from "./ChangeTree";
+import { HistoryView } from "./HistoryView";
+import { CommitBox } from "./CommitBox";
 import { LineCounts } from "./LineCounts";
+import { SyncButton } from "./SyncButton";
 
 const FILTERS: Record<ChangeFilter, string> = { all: "All changes", staged: "Staged", unstaged: "Unstaged" };
 
@@ -16,8 +19,32 @@ function noteFor(status: GitStatus | null | undefined): string | null {
 }
 
 type Open = (path: string, filter: ChangeFilter) => void;
+type Mode = "changes" | "history";
 
-export function ChangesView({ root, onOpen }: { root: string; onOpen: Open }) {
+function Modes({ mode, count, onSelect }: { mode: Mode; count: number | null; onSelect: (mode: Mode) => void }) {
+  const tab = (value: Mode, label: string, badge: number | null) => (
+    <button
+      key={value}
+      type="button"
+      role="tab"
+      aria-selected={mode === value}
+      className={`flex flex-1 items-center justify-center gap-1.5 border-b-2 py-1.5 text-sm ${mode === value ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"}`}
+      onClick={() => onSelect(value)}
+    >
+      {label}
+      {badge !== null && badge > 0 && <span className="rounded-full bg-hover px-1.5 text-xs">{badge}</span>}
+    </button>
+  );
+  return (
+    <div role="tablist" aria-label="Changes and history" className="flex shrink-0 border-b border-border">
+      {tab("changes", "Changes", count)}
+      {tab("history", "History", null)}
+    </div>
+  );
+}
+
+export function ChangesView({ root, onOpen, onOpenCommit }: { root: string; onOpen: Open; onOpenCommit: (hash: string, path: string) => void }) {
+  const [mode, setMode] = useState<Mode>("changes");
   const { cwd, status: stored, error, refresh } = useGitStore();
   // Until this folder's first answer, the stored status belongs to another one.
   const status = cwd === root ? stored : undefined;
@@ -31,21 +58,24 @@ export function ChangesView({ root, onOpen }: { root: string; onOpen: Open }) {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-sm">
         {status && <BranchPicker root={root} current={status.branch} />}
-        {status?.upstream && (
-          <span className="shrink-0 text-muted">
-            ↑{status.ahead} ↓{status.behind}
-          </span>
-        )}
         <button type="button" className="icon-button ml-auto" aria-label="Refresh changes" title="Refresh changes" onClick={() => void refresh(root)}>
           <RefreshCw size={16} aria-hidden />
         </button>
       </div>
+      {!note && status && <SyncButton root={root} status={status} />}
       {note && (
         <p role={error ? "alert" : undefined} className={`break-words px-3 py-2 text-sm ${error ? "text-red-400" : "text-muted"}`}>
           {note}
         </p>
       )}
-      {!note && status && <Changes root={root} status={status} onOpen={onOpen} />}
+      {!note && status && <Modes mode={mode} count={status.files.length} onSelect={setMode} />}
+      {/* Hidden rather than unmounted, so a message being written and the ticks stay. */}
+      {!note && status && (
+        <div hidden={mode !== "changes"} className="flex min-h-0 flex-1 flex-col">
+          <Changes root={root} status={status} onOpen={onOpen} />
+        </div>
+      )}
+      {mode === "history" && <HistoryView root={root} onOpen={onOpenCommit} />}
     </div>
   );
 }
@@ -56,6 +86,17 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
   const [filter, setFilter] = useState<ChangeFilter>("all");
   const [failure, setFailure] = useState<string | null>(null);
   const busy = useGitStore((state) => isBusy(state, root));
+  // What is unticked, so that a file that appears meanwhile starts ticked.
+  const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
+  const everything = status.files.map((file) => file.path);
+  const included = everything.filter((path) => !excluded.has(path));
+  const tick = (paths: string[]): void =>
+    setExcluded((current) => {
+      const next = new Set(current);
+      const all = selectionOf(paths, current) === "all";
+      for (const path of paths) all ? next.add(path) : next.delete(path);
+      return next;
+    });
   const changes = visibleChanges(status.files, filter);
   const files = changes.map((change) => change.file);
   const pathsOf = (applies: (file: ChangedFile) => boolean): string[] => files.filter(applies).map((file) => file.path);
@@ -75,6 +116,8 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
   };
   const actions: FileActions = {
     disabled: busy,
+    excluded,
+    tick,
     stage: (file) => void stage([file.path]),
     unstage: (file) => void unstage([file.path]),
     discard: (file) => void discard([file.path], baseName(file.path)),
@@ -115,6 +158,17 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
           <LineCounts {...totals(changes)} />
         </span>
       </div>
+      <label className="flex shrink-0 items-center gap-2.5 border-b border-border px-4 py-1.5 text-sm">
+        <input
+          type="checkbox"
+          checked={selectionOf(everything, excluded) === "all"}
+          ref={(box) => {
+            if (box) box.indeterminate = selectionOf(everything, excluded) === "some";
+          }}
+          onChange={() => tick(everything)}
+        />
+        {everything.length} changed files
+      </label>
       {failure && (
         <p role="alert" className="flex items-start gap-2 break-words px-3 py-1 text-sm text-red-400">
           <span className="min-w-0 flex-1">{failure}</span>
@@ -127,6 +181,7 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
       <div className="min-h-0 flex-1 overflow-auto pb-2">
         <ChangeTree nodes={buildChangeTree(changes)} onSelect={(path) => onOpen(path, filter)} actions={actions} />
       </div>
+      <CommitBox root={root} branch={status.branch} paths={included} />
     </>
   );
 }

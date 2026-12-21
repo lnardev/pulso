@@ -13,6 +13,13 @@ const ipc = vi.hoisted(() => ({
   gitStage: vi.fn(async () => ""),
   gitUnstage: vi.fn(async () => ""),
   gitDiscard: vi.fn(async () => ""),
+  gitLog: vi.fn(async () => [{ hash: "c".repeat(40), subject: "Earlier work", author: "Ana", date: 1_700_000_000 }]),
+  gitCommitFiles: vi.fn(async () => []),
+  gitFetch: vi.fn(async () => ""),
+  gitPull: vi.fn(async () => ""),
+  gitPush: vi.fn(async () => ""),
+  gitLastFetched: vi.fn(async () => null),
+  gitCommit: vi.fn(async () => "[feature/x abc] done"),
   confirmDiscard: vi.fn(async () => true),
 }));
 vi.mock("../../../lib/tauri", () => ipc);
@@ -25,6 +32,7 @@ const files: ChangedFile[] = [
 const status = (changes: ChangedFile[]): GitStatus => ({ branch: "feature/x", upstream: "origin/feature/x", ahead: 2, behind: 1, files: changes });
 
 const onOpen = vi.fn();
+const onOpenCommit = vi.fn();
 const row = (name: RegExp) => screen.findByRole("button", { name });
 const summary = () => screen.getByRole("group", { name: "Summary" });
 
@@ -36,11 +44,11 @@ describe("ChangesView", () => {
   });
 
   it("shows the branch, the totals and the changed files by folder", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
 
     expect(await row(/main\.rs.*\+5.*-1/)).toBeInTheDocument();
     expect(screen.getByText("feature/x")).toBeInTheDocument();
-    expect(screen.getByText("↑2 ↓1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Pull origin.*1 commit behind/ })).toBeInTheDocument();
     expect(summary()).toHaveTextContent("+5 -1");
     expect(screen.getByRole("button", { name: /^src.*\+5.*-1/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: /docs\/before\.md → after\.md/ })).toBeInTheDocument();
@@ -49,7 +57,7 @@ describe("ChangesView", () => {
   });
 
   it("draws a guide line down each open folder of the changes", async () => {
-    const { container } = render(<ChangesView root="/code/api" onOpen={onOpen} />);
+    const { container } = render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
     await row(/main\.rs/);
     // `src` and `docs` are open.
     expect(container.querySelectorAll("[data-guide]")).toHaveLength(2);
@@ -59,7 +67,7 @@ describe("ChangesView", () => {
   });
 
   it("filters the files and totals, and closes a folder", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
     await row(/main\.rs/);
 
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Filter changes" }), "staged");
@@ -71,7 +79,7 @@ describe("ChangesView", () => {
   });
 
   it("asks for the diff of the chosen file with the filter in use", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
     await row(/main\.rs/);
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Filter changes" }), "staged");
 
@@ -82,7 +90,7 @@ describe("ChangesView", () => {
   });
 
   it("reads the repository again after switching branches", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
     await row(/main\.rs/);
     ipc.gitStatus.mockResolvedValue({ ...status([]), branch: "main" });
 
@@ -94,7 +102,7 @@ describe("ChangesView", () => {
   });
 
   it("reads the repository again on refresh", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
     await row(/main\.rs/);
     ipc.gitStatus.mockResolvedValue(status([]));
 
@@ -103,11 +111,30 @@ describe("ChangesView", () => {
     expect(await screen.findByText("No changes")).toBeInTheDocument();
   });
 
+  describe("tabs", () => {
+    it("counts the changes and switches to the history of the branch", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+      const changes = await screen.findByRole("tab", { name: /Changes.*3/ });
+      expect(changes).toHaveAttribute("aria-selected", "true");
+
+      await userEvent.click(screen.getByRole("tab", { name: "History" }));
+
+      expect(screen.getByRole("tab", { name: "History" })).toHaveAttribute("aria-selected", "true");
+      expect(await screen.findByRole("button", { name: /Earlier work/ })).toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: "Commit" })).not.toBeInTheDocument();
+      expect(ipc.gitLog).toHaveBeenCalledWith("/code/api", 100);
+
+      await userEvent.click(changes);
+      expect(screen.getByRole("group", { name: "Commit" })).toBeInTheDocument();
+    });
+  });
+
   describe("staging and discarding", () => {
     const inRow = async (name: RegExp) => within((await row(name)).closest("li") as HTMLElement);
 
     it("stages a file from its own row, then reads the repository again", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
       ipc.gitStatus.mockClear();
 
       await userEvent.click((await inRow(/logo\.png/)).getByRole("button", { name: "Stage" }));
@@ -117,7 +144,7 @@ describe("ChangesView", () => {
     });
 
     it("offers each action only where it applies", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
 
       const both = await inRow(/main\.rs/);
       expect(both.getByRole("button", { name: "Stage" })).toBeInTheDocument();
@@ -132,7 +159,7 @@ describe("ChangesView", () => {
     });
 
     it("unstages a file from its row", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
 
       await userEvent.click((await inRow(/after\.md/)).getByRole("button", { name: "Unstage" }));
 
@@ -140,7 +167,7 @@ describe("ChangesView", () => {
     });
 
     it("discards a file only once it is confirmed", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
       const discard = (await inRow(/logo\.png/)).getByRole("button", { name: "Discard changes" });
 
       ipc.confirmDiscard.mockResolvedValueOnce(false);
@@ -153,7 +180,7 @@ describe("ChangesView", () => {
     });
 
     it("stages, unstages and discards every file in view from the summary", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
       await row(/main\.rs/);
 
       await userEvent.click(within(summary()).getByRole("button", { name: "Stage all" }));
@@ -169,7 +196,7 @@ describe("ChangesView", () => {
 
     it("names a single file in the confirmation of Discard all", async () => {
       ipc.gitStatus.mockResolvedValue(status([files[2]]));
-      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
 
       await userEvent.click(await within(await screen.findByRole("group", { name: "Summary" })).findByRole("button", { name: "Discard all" }));
 
@@ -177,7 +204,7 @@ describe("ChangesView", () => {
     });
 
     it("leaves out of the summary actions what the filter hides", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
       await row(/main\.rs/);
       await userEvent.selectOptions(screen.getByRole("combobox", { name: "Filter changes" }), "staged");
 
@@ -188,7 +215,7 @@ describe("ChangesView", () => {
 
     it("says why an action failed, and lets the message go", async () => {
       ipc.gitStage.mockRejectedValueOnce("'logo.png' is in conflict");
-      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
 
       await userEvent.click((await inRow(/logo\.png/)).getByRole("button", { name: "Stage" }));
 
@@ -203,7 +230,61 @@ describe("ChangesView", () => {
     ["when git cannot be read", () => ipc.gitStatus.mockRejectedValue("cannot run git"), "cannot run git"],
   ])("says so %s", async (_case, arrange, message) => {
     arrange();
-    render(<ChangesView root="/code/api" onOpen={onOpen} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
     expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+  describe("committing", () => {
+    const box = () => screen.getByRole("group", { name: "Commit" });
+    const commitButton = (name: RegExp) => within(box()).getByRole("button", { name });
+
+    it("ticks every file at first and counts them in the button", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+      expect(await screen.findByRole("checkbox", { name: "3 changed files" })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Include src/main.rs" })).toBeChecked();
+      expect(commitButton(/Commit 3 files to feature\/x/)).toBeDisabled();
+    });
+
+    it("unticks a file, a folder or all of them", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      const all = await screen.findByRole("checkbox", { name: "3 changed files" });
+
+      await userEvent.click(screen.getByRole("checkbox", { name: "Include src/main.rs" }));
+      expect(all).toHaveProperty("indeterminate", true);
+      expect(commitButton(/Commit 2 files/)).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("checkbox", { name: "Include folder docs" }));
+      expect(commitButton(/Commit 1 file to/)).toBeInTheDocument();
+
+      await userEvent.click(all);
+      expect(all).toBeChecked();
+      expect(commitButton(/Commit 3 files/)).toBeInTheDocument();
+      await userEvent.click(all);
+      expect(all).not.toBeChecked();
+      expect(commitButton(/Commit 0 files/)).toBeDisabled();
+    });
+
+    it("commits only the ticked files with the summary and the description", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      await userEvent.click(await screen.findByRole("checkbox", { name: "Include logo.png" }));
+
+      await userEvent.type(screen.getByRole("textbox", { name: "Summary" }), "Fix it");
+      await userEvent.type(screen.getByRole("textbox", { name: "Description" }), "Because.");
+      await userEvent.click(commitButton(/Commit 2 files/));
+
+      expect(ipc.gitCommit).toHaveBeenCalledWith("/code/api", ["src/main.rs", "docs/after.md"], "Fix it\n\nBecause.");
+      expect(screen.getByRole("textbox", { name: "Summary" })).toHaveValue("");
+    });
+
+    it("keeps what was written when the commit fails", async () => {
+      ipc.gitCommit.mockRejectedValueOnce("hook refused");
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+      await userEvent.type(await screen.findByRole("textbox", { name: "Summary" }), "Fix it");
+      await userEvent.click(commitButton(/Commit 3 files/));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("hook refused");
+      expect(screen.getByRole("textbox", { name: "Summary" })).toHaveValue("Fix it");
+    });
   });
 });
