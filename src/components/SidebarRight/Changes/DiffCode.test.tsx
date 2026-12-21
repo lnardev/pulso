@@ -35,28 +35,33 @@ describe("DiffCode", () => {
     render(<DiffCode lines={LINES} path="a.ts" />);
     expect(row("add")).toHaveTextContent("const a = 2;");
 
-    await waitFor(() => expect(code().style.background).not.toBe(""));
+    await waitFor(() => expect(row("add")?.querySelectorAll("span[style]").length).toBeGreaterThan(2));
 
+    expect(code().style.background).toBe("");
+    expect(code().className).toContain("bg-bg");
     expect(row("add")?.textContent).toBe("1+const a = 2;");
     expect(row("del")?.textContent).toBe("1-const a = 1;");
     expect(row("add")?.querySelectorAll("span[style]").length).toBeGreaterThan(2);
   });
 
-  it("sets a hunk header apart with a band of its own", () => {
+  it("tints only the added and removed lines, leaving headers and context on the colour of the window", () => {
     render(<DiffCode lines={LINES} path="a.ts" />);
 
     expect(row("hunk")).toHaveTextContent("@@ -1 +1 @@");
-    expect(row("hunk")?.className).toContain("bg-[#388bfd1a]");
+    expect(row("hunk")?.className).not.toContain("bg-");
+    expect(row("add")?.className).toContain("bg-");
+    expect(row("del")?.className).toContain("bg-");
   });
 
   it("changes colours with the highlight theme", async () => {
     render(<DiffCode lines={LINES} path="a.ts" />);
-    await waitFor(() => expect(code().style.background).not.toBe(""));
-    const before = code().style.background;
+    const colours = () => Array.from(row("add")?.querySelectorAll<HTMLElement>("span[style]") ?? []).map((span) => span.style.color).join();
+    await waitFor(() => expect(colours()).not.toBe(""));
+    const before = colours();
 
     act(() => useAppStore.getState().setAppearance({ syntaxTheme: "dracula" }));
 
-    await waitFor(() => expect(code().style.background).not.toBe(before));
+    await waitFor(() => expect(colours()).not.toBe(before));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
