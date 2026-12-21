@@ -185,4 +185,38 @@ describe("BranchPicker", () => {
       expect(ipc.gitCheckoutBranch).toHaveBeenCalledWith("/code/api", "feature/y", true, false);
     });
   });
+
+  describe("the new branch button", () => {
+    const ask = async (changes = 0): Promise<void> => {
+      render(<BranchPicker root="/code/api" current="main" changes={changes} />);
+      await userEvent.click(screen.getByRole("button", { name: "New branch" }));
+    };
+    const field = () => screen.getByRole("textbox", { name: "Branch name" });
+
+    it("creates the branch that is named, taking the changes without asking", async () => {
+      await ask(2);
+      await userEvent.type(field(), "  feature/y  {Enter}");
+
+      expect(ipc.gitCheckoutBranch).toHaveBeenCalledWith("/code/api", "feature/y", true, false);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("creates nothing without a name, or when cancelled", async () => {
+      await ask();
+      expect(screen.getByRole("button", { name: "Create branch" })).toBeDisabled();
+      await userEvent.type(field(), "   {Enter}");
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      expect(ipc.gitCheckoutBranch).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("shows why git refused the name", async () => {
+      ipc.gitCheckoutBranch.mockRejectedValue("fatal: a branch named 'feature/x' already exists");
+      await ask();
+      await userEvent.type(field(), "feature/x{Enter}");
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
+    });
+  });
 });
