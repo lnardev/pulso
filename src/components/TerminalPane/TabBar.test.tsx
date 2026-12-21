@@ -36,11 +36,11 @@ describe("TabBar", () => {
     render(<TabBar />);
     const tab = (name: string) => screen.getByRole("tab", { name });
 
-    expect(screen.getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["api", "notes.md"]);
+    expect(screen.getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["Terminal 1", "notes.md"]);
     expect(tab("notes.md")).toHaveAttribute("aria-selected", "true");
-    expect(tab("api")).toHaveAttribute("aria-selected", "false");
+    expect(tab("Terminal 1")).toHaveAttribute("aria-selected", "false");
 
-    await user.click(tab("api"));
+    await user.click(tab("Terminal 1"));
     expect(useAppStore.getState().shownFile).toBeNull();
     await user.click(tab("notes.md"));
     expect(useAppStore.getState().shownFile).toBe("/code/api/notes.md");

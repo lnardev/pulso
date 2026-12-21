@@ -40,7 +40,7 @@ describe("TerminalPane", () => {
     expect(useAppStore.getState().activeTabId).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "New terminal" }));
-    expect(screen.getByRole("tab")).toHaveTextContent("Terminal 2");
+    expect(screen.getByRole("tab")).toHaveTextContent("Terminal 1");
   });
 
   it.each(["~/Projects/pulso", "vim plan.md"])("keeps the terminal's own name when the shell sends the title %s", async (title) => {
@@ -79,7 +79,7 @@ describe("TerminalPane with workspaces", () => {
     render(<TerminalPane />);
     await spawned();
     expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/code/api", 80, 24, null);
-    expect(screen.getByRole("banner")).toHaveTextContent("api");
+    expect(screen.getByRole("banner")).toHaveTextContent("Terminal 1");
     expect(screen.getByRole("button", { name: "Open in VS Code" })).toBeInTheDocument();
   });
 
@@ -105,7 +105,7 @@ describe("TerminalPane with workspaces", () => {
     act(() => useAppStore.getState().openFile("/code/api/a.ts"));
 
     expect(await screen.findByText("1 line")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "api" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "false");
     act(() => useAppStore.getState().closeTab(useAppStore.getState().tabs[0].id));
     expect(screen.queryByText("No open terminals")).not.toBeInTheDocument();
   });
