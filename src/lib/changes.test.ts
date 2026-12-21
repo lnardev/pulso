@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeTree, commitMessage, diffKey, parseDiff, parseDiffKey, pathsIn, selectionOf, totals, visibleChanges } from "./changes";
+import { buildChangeTree, commitKey, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, pathsIn, since, selectionOf, totals, visibleChanges } from "./changes";
 import type { ChangedFile, LineStat } from "./tauri";
 
 const stat = (added: number | null, removed: number | null): LineStat => ({ added, removed });
@@ -118,5 +118,38 @@ describe("commitMessage", () => {
   it("joins the summary and the description with a blank line", () => {
     expect(commitMessage(" Fix it ", "")).toBe("Fix it");
     expect(commitMessage("Fix it", "  Because.\n")).toBe("Fix it\n\nBecause.");
+  });
+});
+
+describe("commitKey", () => {
+  const hash = "a".repeat(40);
+
+  it("names the diff of a file of a commit, apart from real paths and other diffs", () => {
+    expect(parseCommitKey(commitKey(hash, "src/a:b.ts"))).toEqual({ hash, path: "src/a:b.ts" });
+    expect(parseDiffKey(commitKey(hash, "a.ts"))).toBeNull();
+    expect(parseCommitKey(diffKey("a.ts", "all"))).toBeNull();
+  });
+
+  it.each(["commit://nothex/a.ts", "commit://abc/a.ts", `commit://${"a".repeat(40)}`, "/code/a.ts"])("does not take %s for one", (key) => {
+    expect(parseCommitKey(key)).toBeNull();
+  });
+});
+
+describe("since", () => {
+  const now = 1_800_000_000_000;
+  const ago = (seconds: number): number => now / 1000 - seconds;
+
+  it("says how long ago, in the largest unit", () => {
+    expect(since(ago(20), now)).toBe("just now");
+    expect(since(ago(5 * 60), now)).toBe("5 minutes ago");
+    expect(since(ago(60), now)).toBe("1 minute ago");
+    expect(since(ago(3 * 3600), now)).toBe("3 hours ago");
+    expect(since(ago(2 * 86400), now)).toBe("2 days ago");
+    expect(since(ago(40 * 86400), now)).toBe("1 month ago");
+    expect(since(ago(800 * 86400), now)).toBe("2 years ago");
+  });
+
+  it("never says a time in the future", () => {
+    expect(since(ago(-500), now)).toBe("just now");
   });
 });

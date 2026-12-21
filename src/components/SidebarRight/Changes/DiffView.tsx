@@ -38,7 +38,7 @@ function useDiffs(root: string, file: ChangedFile, filter: ChangeFilter): { side
   return { sides, error };
 }
 
-function Lines({ diff, path }: { diff: string; path: string }) {
+export function DiffLines({ diff, path }: { diff: string; path: string }) {
   const lines = useMemo(() => parseDiff(diff), [diff]);
   const shown = useMemo(() => lines.slice(0, MAX_LINES), [lines]);
   if (lines.some((line) => line.kind === "meta" && line.text.startsWith("Binary files"))) {
@@ -72,7 +72,7 @@ export function DiffView({ root, file, filter }: { root: string; file: ChangedFi
         {sides?.map((side) => (
           <div key={String(side.staged)}>
             {sides.length > 1 && <h3 className="px-3 py-1 text-xs text-muted">{side.staged ? "Staged" : "Unstaged"}</h3>}
-            <Lines diff={side.text} path={file.path} />
+            <DiffLines diff={side.text} path={file.path} />
           </div>
         ))}
       </div>

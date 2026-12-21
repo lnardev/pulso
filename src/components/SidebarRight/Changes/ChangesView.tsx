@@ -6,6 +6,7 @@ import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, typ
 import { isBusy, useGitStore } from "../../../store/useGitStore";
 import { BranchPicker } from "./BranchPicker";
 import { ChangeTree, type FileActions } from "./ChangeTree";
+import { HistoryView } from "./HistoryView";
 import { CommitBox } from "./CommitBox";
 import { LineCounts } from "./LineCounts";
 
@@ -17,8 +18,32 @@ function noteFor(status: GitStatus | null | undefined): string | null {
 }
 
 type Open = (path: string, filter: ChangeFilter) => void;
+type Mode = "changes" | "history";
 
-export function ChangesView({ root, onOpen }: { root: string; onOpen: Open }) {
+function Modes({ mode, count, onSelect }: { mode: Mode; count: number | null; onSelect: (mode: Mode) => void }) {
+  const tab = (value: Mode, label: string, badge: number | null) => (
+    <button
+      key={value}
+      type="button"
+      role="tab"
+      aria-selected={mode === value}
+      className={`flex flex-1 items-center justify-center gap-1.5 border-b-2 py-1.5 text-sm ${mode === value ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"}`}
+      onClick={() => onSelect(value)}
+    >
+      {label}
+      {badge !== null && badge > 0 && <span className="rounded-full bg-hover px-1.5 text-xs">{badge}</span>}
+    </button>
+  );
+  return (
+    <div role="tablist" aria-label="Changes and history" className="flex shrink-0 border-b border-border">
+      {tab("changes", "Changes", count)}
+      {tab("history", "History", null)}
+    </div>
+  );
+}
+
+export function ChangesView({ root, onOpen, onOpenCommit }: { root: string; onOpen: Open; onOpenCommit: (hash: string, path: string) => void }) {
+  const [mode, setMode] = useState<Mode>("changes");
   const { cwd, status: stored, error, refresh } = useGitStore();
   // Until this folder's first answer, the stored status belongs to another one.
   const status = cwd === root ? stored : undefined;
@@ -46,7 +71,14 @@ export function ChangesView({ root, onOpen }: { root: string; onOpen: Open }) {
           {note}
         </p>
       )}
-      {!note && status && <Changes root={root} status={status} onOpen={onOpen} />}
+      {!note && status && <Modes mode={mode} count={status.files.length} onSelect={setMode} />}
+      {/* Hidden rather than unmounted, so a message being written and the ticks stay. */}
+      {!note && status && (
+        <div hidden={mode !== "changes"} className="flex min-h-0 flex-1 flex-col">
+          <Changes root={root} status={status} onOpen={onOpen} />
+        </div>
+      )}
+      {mode === "history" && <HistoryView root={root} onOpen={onOpenCommit} />}
     </div>
   );
 }

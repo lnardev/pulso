@@ -1,11 +1,12 @@
 import type { CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { parseDiffKey } from "../../lib/changes";
+import { parseCommitKey, parseDiffKey } from "../../lib/changes";
 import { place, type Rect } from "../../lib/panes";
 import { usePaneShortcuts } from "../../lib/usePaneShortcuts";
 import { paneOf, panesOf, shownIn } from "../../store/arrange";
 import { type FileTab, useAppStore } from "../../store/useAppStore";
 import { FileView } from "../FileViewer/FileView";
+import { CommitDiffTab } from "../SidebarRight/Changes/CommitDiffTab";
 import { DiffTab } from "../SidebarRight/Changes/DiffTab";
 import { PaneDivider } from "./PaneDivider";
 import { TabBar } from "./TabBar";
@@ -37,6 +38,8 @@ function usePanes() {
 
 /** A file, or the diff of one, in front of a pane. */
 function Opened({ file, root }: { file: FileTab; root: string | null }) {
+  const commit = parseCommitKey(file.path);
+  if (commit) return root && <CommitDiffTab root={root} hash={commit.hash} path={commit.path} />;
   const diff = parseDiffKey(file.path);
   if (!diff) return <FileView file={file} />;
   return root && <DiffTab root={root} path={diff.path} filter={diff.filter} />;

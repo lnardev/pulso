@@ -1,6 +1,6 @@
 import { FileDiff, Terminal } from "lucide-react";
 import type { ReactNode } from "react";
-import { parseDiffKey } from "../../lib/changes";
+import { parseCommitKey, parseDiffKey } from "../../lib/changes";
 import { fileIcon } from "../../lib/fileIcons";
 import { paneOf, shownIn } from "../../store/arrange";
 import { type FileTab, type TerminalTab, tabLabel, useAppStore } from "../../store/useAppStore";
@@ -45,18 +45,19 @@ function terminalTab(tab: TerminalTab, state: State): BarTab {
 function fileTab(file: FileTab, state: State): BarTab {
   const { path } = file;
   const diff = parseDiffKey(path);
-  const name = baseName(diff?.path ?? path);
-  const { Icon, color } = diff ? { Icon: FileDiff, color: "text-accent" } : fileIcon(name);
+  const commit = parseCommitKey(path);
+  const name = baseName(diff?.path ?? commit?.path ?? path);
+  const { Icon, color } = diff || commit ? { Icon: FileDiff, color: "text-accent" } : fileIcon(name);
   const sides = diff && diff.filter !== "all" ? ` (${diff.filter})` : "";
   return {
     key: path,
     label: name,
-    title: `${diff?.path ?? path}${sides}`,
+    title: commit ? `${commit.path} (${commit.hash.slice(0, 7)})` : `${diff?.path ?? path}${sides}`,
     selected: shownIn(state, paneOf(file)).file === path,
     icon: <Icon size={14} className={`shrink-0 ${color}`} aria-hidden />,
     select: () => state.openFile(path),
     close: () => state.closeFile(path),
-    copy: { label: diff ? "Copy file path" : "Copy path", value: diff?.path ?? path },
+    copy: { label: diff || commit ? "Copy file path" : "Copy path", value: diff?.path ?? commit?.path ?? path },
   };
 }
 

@@ -20,6 +20,35 @@ export function parseDiffKey(key: string): { path: string; filter: ChangeFilter 
   return slash > 0 && filter ? { path: rest.slice(slash + 1), filter } : null;
 }
 
+const COMMIT_PREFIX = "commit://";
+
+/** What the diff of a file of a commit is called among the open files, apart from real paths and working tree diffs. */
+export const commitKey = (hash: string, path: string): string => `${COMMIT_PREFIX}${hash}/${path}`;
+
+/** The commit and file a commit diff tab shows; `null` for any other key. */
+export function parseCommitKey(key: string): { hash: string; path: string } | null {
+  const match = /^commit:\/\/([0-9a-f]{7,64})\/(.+)$/s.exec(key);
+  return match?.[1] && match[2] ? { hash: match[1], path: match[2] } : null;
+}
+
+const UNITS: readonly (readonly [string, number])[] = [
+  ["year", 31_536_000],
+  ["month", 2_592_000],
+  ["day", 86_400],
+  ["hour", 3_600],
+  ["minute", 60],
+];
+
+/** How long ago `seconds` since the epoch was, in the largest unit that fits. */
+export function since(seconds: number, now: number = Date.now()): string {
+  const elapsed = now / 1000 - seconds;
+  for (const [unit, length] of UNITS) {
+    const count = Math.floor(elapsed / length);
+    if (count >= 1) return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+  }
+  return "just now";
+}
+
 export const CHANGE_MARKS: Record<ChangeKind, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U", conflicted: "C" };
 
 /** The same set with `item` put in, or taken out. */
