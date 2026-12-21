@@ -86,6 +86,8 @@ pub fn run() {
             git_actions::git_unstage,
             git_actions::git_discard,
             git_actions::git_push,
+            git_actions::git_fetch,
+            git_actions::git_last_fetched,
             git_actions::git_pull,
             git_actions::git_pull_and_push,
             git_actions::git_update_from_main,

@@ -423,6 +423,13 @@ impl Repo {
         self.pull_with(&["pull"], self.pull_rebases())
     }
 
+    /// Reads what `origin` has now, forgetting its branches that are gone. Nothing
+    /// local changes but the remote branches git keeps.
+    pub fn fetch(&self) -> Result<String, String> {
+        self.require_origin()?;
+        self.remote(&["fetch", "--prune", "origin"])
+    }
+
     /// Puts the local commits on top of the upstream, keeping their merges, and
     /// pushes. A branch without one has nothing to pull yet.
     pub fn pull_and_push(&self) -> Result<String, String> {
@@ -475,6 +482,23 @@ impl Repo {
     }
 }
 
+/// When the repository last read its remote, in seconds since the epoch; `None` if it never has.
+pub fn last_fetched(cwd: &Path) -> Result<Option<i64>, String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    // Git writes this file at each fetch, and it is not in the working tree.
+    let name = text(&root, &["rev-parse", "--git-path", "FETCH_HEAD"])?;
+    let found = root.join(name.trim_end());
+    let Ok(modified) = fs::metadata(found).and_then(|meta| meta.modified()) else {
+        return Ok(None);
+    };
+    Ok(modified.duration_since(std::time::UNIX_EPOCH).ok().and_then(|since| i64::try_from(since.as_secs()).ok()))
+}
+
+#[tauri::command(async)]
+pub fn git_last_fetched(cwd: String) -> Result<Option<i64>, String> {
+    last_fetched(Path::new(&cwd))
+}
+
 /// Actions wait for hooks and for the network, so they run on their own threads.
 async fn act(
     running: State<'_, Running>,
@@ -520,6 +544,15 @@ pub async fn git_pull(
     cwd: String,
 ) -> Result<String, String> {
     act(running, manager, cwd, Repo::pull).await
+}
+
+#[tauri::command]
+pub async fn git_fetch(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+) -> Result<String, String> {
+    act(running, manager, cwd, Repo::fetch).await
 }
 
 #[tauri::command]
@@ -1400,5 +1433,42 @@ mod tests {
         repo(&dir).merge_locally("other").expect("merge");
 
         assert_eq!(read(&dir, "d"), "now a file\n");
+    }
+
+    #[test]
+    fn fetching_brings_in_what_others_pushed_without_touching_the_branch() {
+        let (remote, dir) = published("fetch-brings");
+        pushed_by_another(&remote, "fetch-brings-other", "theirs.txt");
+        let before = git(&dir, &["rev-parse", "HEAD"]);
+
+        repo(&dir).fetch().expect("fetch");
+
+        assert_eq!(read_status(&dir).behind, 1);
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), before);
+        assert!(!dir.join("theirs.txt").exists());
+    }
+
+    #[test]
+    fn fetching_without_origin_says_so() {
+        let dir = committed("fetch-no-origin");
+        assert_eq!(repo(&dir).fetch(), Err(NO_ORIGIN.to_string()));
+    }
+
+    #[test]
+    fn the_last_fetch_is_known_once_there_has_been_one() {
+        let (_remote, dir) = published("fetch-when");
+        let _ = fs::remove_file(dir.join(".git/FETCH_HEAD"));
+        assert_eq!(last_fetched(&dir), Ok(None));
+
+        repo(&dir).fetch().expect("fetch");
+
+        let at = last_fetched(&dir).expect("read").expect("a time");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_secs() as i64;
+        assert!((now - at).abs() < 60, "{at} vs {now}");
+    }
+
+    #[test]
+    fn the_last_fetch_of_a_folder_outside_a_repository_is_an_error() {
+        assert_eq!(last_fetched(&empty_dir("fetch-none")), Err("not a git repository".to_string()));
     }
 }
