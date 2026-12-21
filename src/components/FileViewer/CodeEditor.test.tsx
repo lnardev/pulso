@@ -93,4 +93,15 @@ describe("CodeEditor", () => {
     expect(styles).toMatch(/\.cm-content[^{]*\{[^}]*user-select: text/);
     expect(styles).toMatch(/\.cm-content[^{]*\{[^}]*-webkit-user-select: text/);
   });
+
+  it("ignores a selection of the whole text that nobody made, as the browser may leave on focus, and takes it from the user", () => {
+    const { view, content } = mount("one\ntwo\n");
+
+    act(() => view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }));
+    expect(view.state.selection.main.empty).toBe(true);
+
+    fireEvent.keyDown(content, { key: "a", ctrlKey: true });
+    expect(view.state.selection.main.from).toBe(0);
+    expect(view.state.selection.main.to).toBe(view.state.doc.length);
+  });
 });

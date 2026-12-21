@@ -1,5 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { EditorState, type Range, StateEffect, StateField } from "@codemirror/state";
+import { EditorState, Prec, type Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import type { Token } from "../../lib/highlight";
@@ -97,11 +97,22 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
 
   useEffect(() => {
     if (!host.current) return;
+    // The browser may leave the whole text selected when the editor takes the focus; only the user's own selection counts.
+    let touched = false;
+    const touch = (): boolean => {
+      touched = true;
+      return false;
+    };
     const editor = new EditorView({
       parent: host.current,
       state: EditorState.create({
         doc: initial,
         extensions: [
+          Prec.highest(EditorView.domEventHandlers({ mousedown: touch, touchstart: touch, keydown: touch })),
+          EditorState.transactionFilter.of((transaction) => {
+            const all = transaction.selection?.ranges.some((range) => range.from === 0 && range.to === transaction.newDoc.length && range.to > 0);
+            return !touched && all && !transaction.docChanged ? [] : transaction;
+          }),
           lineNumbers(),
           colors,
           history(),
