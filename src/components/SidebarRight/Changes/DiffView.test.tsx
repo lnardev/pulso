@@ -21,8 +21,8 @@ describe("DiffView", () => {
   it("shows each side under its own title, marking added and removed lines", async () => {
     show(both);
 
-    expect(await screen.findByText("+added")).toHaveAttribute("data-line", "add");
-    expect(screen.getByText("-removed")).toHaveAttribute("data-line", "del");
+    expect(await screen.findByText("added")).toHaveAttribute("data-line", "add");
+    expect(screen.getByText("removed")).toHaveAttribute("data-line", "del");
     expect(screen.getByText("Staged")).toBeInTheDocument();
     expect(screen.getByText("Unstaged")).toBeInTheDocument();
   });
@@ -30,7 +30,7 @@ describe("DiffView", () => {
   it("asks only for the side being filtered", async () => {
     show(both, "unstaged");
 
-    expect(await screen.findByText("-removed")).toBeInTheDocument();
+    expect(await screen.findByText("removed")).toBeInTheDocument();
     expect(ipc.gitDiff.mock.calls).toEqual([["/code/api", "a.ts", false]]);
   });
 
@@ -44,7 +44,7 @@ describe("DiffView", () => {
     ipc.gitDiff.mockResolvedValue("@@ -0,0 +1 @@\n" + "+x\n".repeat(6000));
     show(both, "staged");
     expect(await screen.findByText("Showing the first 5000 lines")).toBeInTheDocument();
-    expect(screen.getAllByText("+x")).toHaveLength(4999);
+    expect(screen.getAllByText("x")).toHaveLength(4999);
   });
 
   it("says why the diff could not be read", async () => {

@@ -127,7 +127,7 @@ describe("TerminalPane split", () => {
 
     act(() => useAppStore.getState().openFile(diffKey("a.ts", "all")));
 
-    expect(await screen.findByText("+fresh")).toBeInTheDocument();
+    expect(await screen.findByText("fresh")).toBeInTheDocument();
     expect(ipc.gitDiff).toHaveBeenCalledWith("/code/api", "a.ts", false);
   });
 

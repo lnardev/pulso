@@ -11,6 +11,15 @@ const code = () => document.querySelector("pre") as HTMLPreElement;
 describe("DiffCode", () => {
   beforeEach(() => useAppStore.setState(useAppStore.getInitialState()));
 
+  it("puts the marker of a line in a column of its own", () => {
+    render(<DiffCode lines={LINES} path="a.ts" />);
+
+    const marker = row("add")?.firstElementChild;
+    expect(marker).toHaveTextContent("+");
+    expect(marker).toHaveAttribute("aria-hidden", "true");
+    expect(marker).toHaveClass("select-none", "mr-3");
+  });
+
   it("colours the code with the highlight theme and keeps each line's text", async () => {
     render(<DiffCode lines={LINES} path="a.ts" />);
     expect(row("add")).toHaveTextContent("+const a = 2;");

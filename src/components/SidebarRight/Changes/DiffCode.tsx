@@ -24,20 +24,28 @@ const TINTED: Record<DiffLineKind, string> = {
 const paintDiff: Paint<readonly DiffLine[], Coloring> = async (lines, path, theme, light) =>
   (await import("../../../lib/highlight")).colorDiff(lines, path, theme, light);
 
+const CODE_KINDS: ReadonlySet<DiffLineKind> = new Set(["add", "del", "context"]);
+
 function Line({ line, tokens, style }: { line: DiffLine; tokens: Token[] | null; style: string }) {
+  const code = CODE_KINDS.has(line.kind);
+  const body = code ? line.text.slice(1) : line.text;
+
   return (
     <div data-line={line.kind} className={`px-3 ${style}`}>
-      {tokens ? (
-        <>
+      {/* The marker has a column of its own, apart from the code, and is left out of a copy. */}
+      {code && (
+        <span aria-hidden className="mr-3 inline-block w-3 select-none text-center opacity-70">
           {line.text.charAt(0)}
-          {tokens.map((token, index) => (
-            <span key={index} style={{ color: token.color }}>
-              {token.content}
-            </span>
-          ))}
-        </>
+        </span>
+      )}
+      {tokens && code ? (
+        tokens.map((token, index) => (
+          <span key={index} style={{ color: token.color }}>
+            {token.content}
+          </span>
+        ))
       ) : (
-        line.text || " "
+        body || " "
       )}
     </div>
   );
