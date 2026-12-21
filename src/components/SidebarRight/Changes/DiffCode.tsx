@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { changeIds, type DiffLine, type DiffLineKind, inlineChanges, selectionOf, splitAt } from "../../../lib/changes";
 import type { Coloring, Token } from "../../../lib/highlight";
 import { type Paint, useColoring } from "../../../lib/useColoring";
@@ -59,9 +59,19 @@ const commentLabel = (line: DiffLine): string => {
   return line.kind === "del" ? `Comment on removed line ${line.oldNo}` : `Comment on line ${line.newNo}`;
 };
 
+/** Tells each line from the others of its diff by what it says and how many equal ones come before, not by its number, which moves when lines are added above it. */
+function lineIds(lines: readonly DiffLine[]): string[] {
+  const seen = new Map<string, number>();
+  return lines.map((line) => {
+    const same = `${line.kind}\0${line.text}`;
+    const before = seen.get(same) ?? 0;
+    seen.set(same, before + 1);
+    return `${same}\0${before}`;
+  });
+}
+
 /** The box under a line to write what is to be said about it. */
-function CommentBox({ line, onComment, onClose }: { line: DiffLine; onComment: OnComment; onClose: () => void }) {
-  const [text, setText] = useState("");
+function CommentBox({ line, text, setText, onComment, onClose }: { line: DiffLine; text: string; setText: (text: string) => void; onComment: OnComment; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -186,11 +196,12 @@ export function DiffCode({ lines, path, picking, onComment }: { lines: readonly 
   const styles = coloring ? TINTED : PLAIN;
   const ranges = useMemo(() => inlineChanges(lines), [lines]);
   const { ids, hunks } = useMemo(() => changeIds(lines), [lines]);
-  // The line under whose number the box is open.
-  const [open, setOpen] = useState<number | null>(null);
-  useEffect(() => setOpen(null), [lines]);
+  // The line under which the box is open, and what was typed in it; they outlive a new reading of the diff while the line is still there.
+  const [draft, setDraft] = useState<{ id: string; text: string } | null>(null);
+  const names = useMemo(() => lineIds(lines), [lines]);
+  const open = draft ? names.indexOf(draft.id) : -1;
   const commentOf = (line: DiffLine, index: number): LineProps["comment"] =>
-    onComment && CODE_KINDS.has(line.kind) ? { label: commentLabel(line), open: () => setOpen(index) } : undefined;
+    onComment && CODE_KINDS.has(line.kind) ? { label: commentLabel(line), open: () => setDraft({ id: names[index], text: draft?.id === names[index] ? draft.text : "" }) } : undefined;
   const pickOf = (line: DiffLine, index: number): LineProps["pick"] => {
     if (!picking) return undefined;
     const id = ids[index];
@@ -213,7 +224,9 @@ export function DiffCode({ lines, path, picking, onComment }: { lines: readonly 
             style={styles[line.kind]}
             range={ranges.get(index) ?? null}
           />
-          {onComment && open === index && <CommentBox line={line} onComment={onComment} onClose={() => setOpen(null)} />}
+          {onComment && draft && open === index && (
+            <CommentBox line={line} text={draft.text} setText={(text) => setDraft({ id: draft.id, text })} onComment={onComment} onClose={() => setDraft(null)} />
+          )}
         </Fragment>
       ))}
     </pre>

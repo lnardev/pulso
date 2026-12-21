@@ -156,6 +156,27 @@ describe("DiffCode", () => {
       expect(onComment).toHaveBeenCalledTimes(1);
     });
 
+    it("keeps the box and what was typed when the diff is read again, even if its line moved", async () => {
+      const onComment = vi.fn(async () => null);
+      const { rerender } = render(<DiffCode lines={LINES} path="a.ts" onComment={onComment} />);
+      await userEvent.click(ask("Comment on added line 1"));
+      await userEvent.type(box(), "still here");
+
+      const shifted = parseDiff("@@ -1 +1 @@\n context\n-const a = 1;\n+const a = 2;\n");
+      rerender(<DiffCode lines={shifted} path="a.ts" onComment={onComment} />);
+
+      expect(box()).toHaveValue("still here");
+    });
+
+    it("closes the box when the line it was about is gone", async () => {
+      const { rerender } = render(<DiffCode lines={LINES} path="a.ts" onComment={vi.fn()} />);
+      await userEvent.click(ask("Comment on added line 1"));
+
+      rerender(<DiffCode lines={parseDiff("@@ -1 +1 @@\n-const a = 1;\n+const a = 3;\n")} path="a.ts" onComment={vi.fn()} />);
+
+      expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
+    });
+
     it("shows one box at a time", async () => {
       render(<DiffCode lines={LINES} path="a.ts" onComment={vi.fn()} />);
 
