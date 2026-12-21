@@ -10,6 +10,10 @@ const NOT_SEARCHED: [&str; 3] = [".git", "node_modules", "target"];
 const MAX_RESULTS: usize = 200;
 /// Larger files are left to an editor: showing them would freeze the window.
 const SHOWN_LIMIT: u64 = 1024 * 1024;
+/// What the window can draw, by the extension of the name.
+const IMAGE_KINDS: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif"];
+/// A picture is shown whole, so it is held to a limit of its own.
+const IMAGE_LIMIT: u64 = 25 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +71,29 @@ pub fn read_text(path: &Path) -> Result<FileText, String> {
     }
     let text = String::from_utf8_lossy(&bytes).into_owned();
     Ok(FileText { text, size })
+}
+
+/// The bytes of a picture, to draw it. Only what is named as an image is read, and links are followed.
+pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
+    let named_so = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| IMAGE_KINDS.iter().any(|kind| kind.eq_ignore_ascii_case(extension)));
+    if !named_so {
+        return Err("this is not an image".to_string());
+    }
+    let fail = |error: std::io::Error| format!("cannot read {}: {error}", path.display());
+    if !fs::metadata(path).map_err(fail)?.is_file() {
+        return Err("this is not a file".to_string());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(IMAGE_LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(fail)?;
+    if bytes.len() as u64 > IMAGE_LIMIT {
+        return Err("this image is too large to show here (over 25 MB)".to_string());
+    }
+    Ok(bytes)
 }
 
 /// The name of one file or folder, never a path.
@@ -259,6 +286,12 @@ pub fn fs_read_file(path: String) -> Result<FileText, String> {
     read_text(Path::new(&path))
 }
 
+/// Answers with the raw bytes, which reach the interface as they are.
+#[tauri::command(async)]
+pub fn fs_read_image(path: String) -> Result<tauri::ipc::Response, String> {
+    read_image(Path::new(&path)).map(tauri::ipc::Response::new)
+}
+
 #[tauri::command(async)]
 pub fn fs_read_dir(path: String) -> Result<Vec<FileNode>, String> {
     read_dir(Path::new(&path))
@@ -344,6 +377,22 @@ mod tests {
         let read = read_text(&root.join("link")).expect("read");
 
         assert_eq!((read.text.as_str(), read.size), ("a\u{fffd}o", 3));
+    }
+
+    #[test]
+    fn an_image_is_read_whole_and_only_when_its_name_says_it_is_one() {
+        let root = tree("image-read", &["folder/a.png", "notes.txt", "page.svg"]);
+        fs::write(root.join("Photo.JPG"), [0xFF, 0xD8, 0xFF, 0x00]).expect("write");
+        fs::write(root.join("huge.png"), vec![0; IMAGE_LIMIT as usize + 1]).expect("write");
+        fs::write(root.join("fits.png"), vec![0; IMAGE_LIMIT as usize]).expect("write");
+
+        assert_eq!(read_image(&root.join("Photo.JPG")), Ok(vec![0xFF, 0xD8, 0xFF, 0x00]));
+        assert_eq!(read_image(&root.join("page.svg")), Ok(b"x".to_vec()));
+        assert_eq!(read_image(&root.join("fits.png")).map(|bytes| bytes.len() as u64), Ok(IMAGE_LIMIT));
+        for (name, reason) in [("notes.txt", "not an image"), ("folder", "not an image"), ("huge.png", "too large"), ("missing.png", "cannot read")] {
+            let error = read_image(&root.join(name)).expect_err(name);
+            assert!(error.contains(reason), "{name}: {error}");
+        }
     }
 
     #[test]

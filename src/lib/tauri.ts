@@ -154,6 +154,9 @@ export interface FileText {
 
 export const fsReadFile = (path: string): Promise<FileText> => invoke("fs_read_file", { path });
 
+/** The bytes of a picture, as they are on disk. */
+export const fsReadImage = (path: string): Promise<ArrayBuffer> => invoke("fs_read_image", { path });
+
 /** The families installed on this computer; `mono` are those of fixed width. */
 export interface SystemFonts {
   all: string[];
