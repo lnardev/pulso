@@ -1,4 +1,3 @@
-import { ArrowLeft } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { type ChangeFilter, parseDiff } from "../../../lib/changes";
 import { type ChangedFile, gitDiff } from "../../../lib/tauri";
@@ -53,15 +52,12 @@ function Lines({ diff, path }: { diff: string; path: string }) {
   );
 }
 
-export function DiffView({ root, file, filter, onBack }: { root: string; file: ChangedFile; filter: ChangeFilter; onBack: () => void }) {
+export function DiffView({ root, file, filter }: { root: string; file: ChangedFile; filter: ChangeFilter }) {
   const { sides, error } = useDiffs(root, file, filter);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 px-2 py-1">
-        <button type="button" className="icon-button" aria-label="Back to changes" title="Back to changes" onClick={onBack}>
-          <ArrowLeft size={14} aria-hidden />
-        </button>
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1">
         <span className="truncate text-xs" title={file.path}>
           {file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
         </span>

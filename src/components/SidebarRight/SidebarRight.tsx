@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { useAppStore } from "../../store/useAppStore";
+import { diffKey } from "../../lib/changes";
 import { PanelToggle } from "../PanelToggle";
 import { ChangesView } from "./Changes/ChangesView";
-import { DiffTab, type OpenedDiff } from "./Changes/DiffTab";
+import { PullRequestView } from "./PullRequest/PullRequestView";
 import { FileTree } from "./FileTree";
 import { type InspectorView, InspectorTabs } from "./InspectorTabs";
 
 export function SidebarRight() {
   const workspace = useAppStore((state) => state.workspaces.find((entry) => entry.id === state.activeWorkspaceId));
   const [view, setView] = useState<InspectorView>("files");
-  const [opened, setOpened] = useState<OpenedDiff | null>(null);
 
   return (
     <section aria-label="Inspector" className="flex h-full flex-col bg-bg">
@@ -18,7 +18,7 @@ export function SidebarRight() {
         <PanelToggle side="right" />
       </div>
       {!workspace && (
-        <p className="px-3 py-4 text-center text-sm text-muted">Open a workspace to {view === "files" ? "browse files" : "see changes"}</p>
+        <p className="px-3 py-4 text-center text-sm text-muted">Open a workspace to {view === "files" ? "browse files" : view === "pr" ? "see its pull request" : "see changes"}</p>
       )}
       {workspace && (
         // Hidden rather than unmounted, so the file tree keeps its open folders.
@@ -26,20 +26,10 @@ export function SidebarRight() {
           <FileTree key={workspace.id} root={workspace.path} folders={workspace.folders ?? []} workspaceId={workspace.id} />
         </div>
       )}
-      {workspace && view !== "files" && (
-        // Stays mounted behind Diff: it keeps its filter and folders, and reads the repository.
-        <div hidden={view !== "changes"} className="flex min-h-0 flex-1 flex-col">
-          <ChangesView
-            key={workspace.id}
-            root={workspace.path}
-            onOpen={(path, filter) => {
-              setOpened({ root: workspace.path, path, filter });
-              setView("diff");
-            }}
-          />
-        </div>
+      {workspace && view === "changes" && (
+        <ChangesView key={workspace.id} root={workspace.path} onOpen={(path, filter) => useAppStore.getState().openFile(diffKey(path, filter))} />
       )}
-      {workspace && view === "diff" && <DiffTab root={workspace.path} opened={opened} onBack={() => setView("changes")} />}
+      {workspace && view === "pr" && <PullRequestView key={workspace.id} root={workspace.path} />}
     </section>
   );
 }

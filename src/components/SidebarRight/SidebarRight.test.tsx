@@ -1,6 +1,7 @@
-import { act, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { diffKey } from "../../lib/changes";
 import type { GitStatus } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import { useGitStore } from "../../store/useGitStore";
@@ -10,6 +11,7 @@ const ipc = vi.hoisted(() => ({
   fsReadDir: vi.fn(async (path: string) => [{ name: "README.md", path: `${path}/README.md`, isDir: false }]),
   gitStatus: vi.fn<() => Promise<GitStatus | null>>(async () => null),
   gitDiff: vi.fn(async () => "@@ -0,0 +1 @@\n+new\n"),
+  prCurrent: vi.fn(async () => ({ provider: "github" as const, request: null })),
 }));
 vi.mock("../../lib/tauri", () => ipc);
 // Colouring is `DiffCode`'s subject; here each line stays in one piece.
@@ -23,7 +25,6 @@ const changed: GitStatus = {
   files: [{ path: "a.ts", oldPath: null, kind: "modified", staged: null, unstaged: { added: 1, removed: 0 } }],
 };
 const tab = (name: string) => screen.getByRole("tab", { name });
-const prompt = "Choose a file in Changes to see its diff";
 
 describe("SidebarRight", () => {
   beforeEach(() => {
@@ -63,14 +64,20 @@ describe("SidebarRight", () => {
     expect(ipc.fsReadDir).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the tabs in order, with Pull request still unavailable", () => {
+  it("shows the tabs in order, and reads the pull request of the branch under its own", async () => {
+    ipc.gitStatus.mockResolvedValue(changed);
+    useAppStore.getState().addWorkspace("/code/api");
     render(<SidebarRight />);
 
-    expect(screen.getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["Files", "Changes", "Pull request", "Diff"]);
-    expect(tab("Pull request")).toBeDisabled();
+    expect(screen.getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["Files", "Changes", "Pull request"]);
+    expect(tab("Pull request")).toBeEnabled();
+    await userEvent.click(tab("Pull request"));
+
+    expect(await screen.findByText("main has no pull request yet")).toBeInTheDocument();
+    expect(ipc.prCurrent).toHaveBeenCalledWith("/code/api");
   });
 
-  it("opens the chosen file in the Diff tab, and returns to Changes", async () => {
+  it("opens the chosen file's diff in the centre, leaving the panel on Changes", async () => {
     ipc.gitStatus.mockResolvedValue(changed);
     useAppStore.getState().addWorkspace("/code/api");
     render(<SidebarRight />);
@@ -78,38 +85,8 @@ describe("SidebarRight", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: /a\.ts/ }));
 
-    expect(tab("Diff")).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByText("+new")).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Back to changes" }));
+    expect(useAppStore.getState().shownFile).toBe(diffKey("a.ts", "all"));
     expect(tab("Changes")).toHaveAttribute("aria-selected", "true");
-    await userEvent.click(tab("Diff"));
-    expect(await screen.findByText("+new")).toBeInTheDocument();
-  });
-
-  it("asks for a file when Diff has none, also after changing workspace", async () => {
-    ipc.gitStatus.mockResolvedValue(changed);
-    useAppStore.getState().addWorkspace("/code/api");
-    render(<SidebarRight />);
-    await userEvent.click(tab("Diff"));
-    expect(await screen.findByText(prompt)).toBeInTheDocument();
-
-    await userEvent.click(tab("Changes"));
-    await userEvent.click(await screen.findByRole("button", { name: /a\.ts/ }));
-    act(() => useAppStore.getState().addWorkspace("/code/web"));
-
-    expect(await screen.findByText(prompt)).toBeInTheDocument();
-  });
-
-  it("says when the chosen file no longer has changes", async () => {
-    ipc.gitStatus.mockResolvedValue(changed);
-    useAppStore.getState().addWorkspace("/code/api");
-    render(<SidebarRight />);
-    await userEvent.click(tab("Changes"));
-    await userEvent.click(await screen.findByRole("button", { name: /a\.ts/ }));
-
-    act(() => useGitStore.setState({ status: { ...changed, files: [] } }));
-
-    expect(screen.getByText("a.ts has no changes")).toBeInTheDocument();
+    expect(screen.queryByText("+new")).not.toBeInTheDocument();
   });
 });

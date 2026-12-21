@@ -10,7 +10,7 @@ vi.mock("../../../lib/highlight", () => ({ colorDiff: () => new Promise(() => {}
 
 const both: ChangedFile = { path: "a.ts", oldPath: null, kind: "modified", staged: { added: 1, removed: 0 }, unstaged: { added: 0, removed: 1 } };
 const show = (file: ChangedFile, filter: "all" | "staged" | "unstaged" = "all") =>
-  render(<DiffView root="/code/api" file={file} filter={filter} onBack={() => {}} />);
+  render(<DiffView root="/code/api" file={file} filter={filter} />);
 
 describe("DiffView", () => {
   beforeEach(() => {

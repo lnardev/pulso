@@ -1,4 +1,4 @@
-import { ChevronDown, GitBranch } from "lucide-react";
+import { Check, ChevronDown, GitBranch, Search } from "lucide-react";
 import { useRef, useState } from "react";
 import type { BranchList } from "../../../lib/tauri";
 import { useBranches } from "../../../lib/useBranches";
@@ -12,7 +12,7 @@ interface Props {
 
 type Choose = (branch: string, create: boolean) => void | Promise<void>;
 
-const ROW = "w-full truncate rounded-md px-2 py-1 text-left text-xs hover:bg-hover disabled:opacity-50";
+const ROW = "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm hover:bg-hover disabled:opacity-50";
 
 /** Whether the picker shows, and what choosing a branch does. */
 function usePicker({ root, current }: Props) {
@@ -83,19 +83,22 @@ function BranchMenu({ root, current, running, switchError, onChoose }: MenuProps
   const isNew = branches !== null && query !== "" && !branches.local.includes(query) && !branches.remote.some((name) => isNamed(name, query));
 
   return (
-    <div className="absolute left-0 top-full z-10 mt-1 w-64 rounded-md border border-border bg-surface p-1 shadow-lg">
+    <div className="absolute left-0 top-full z-10 mt-1 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-border bg-surface shadow-lg">
       <BranchSearch query={query} onChange={setQuery} />
       {error && (
-        <p role="alert" className="max-h-24 overflow-auto whitespace-pre-wrap break-words px-2 py-1 text-xs text-red-400">
+        <p role="alert" className="max-h-24 overflow-auto whitespace-pre-wrap break-words px-3 py-2 text-xs text-red-400">
           {error}
         </p>
       )}
-      {!branches && !error && <p className="px-2 py-1 text-xs text-muted">Loading branches…</p>}
+      {!branches && !error && <p className="px-3 py-2 text-sm text-muted">Loading branches…</p>}
       <BranchOptions names={matches} current={current} disabled={running} onChoose={onChoose} />
       {isNew && (
-        <button type="button" disabled={running} className={ROW} onClick={() => onChoose(query, true)}>
-          Create branch {query}
-        </button>
+        <div className="p-1">
+          <button type="button" disabled={running} className={ROW} onClick={() => onChoose(query, true)}>
+            <GitBranch size={14} className="shrink-0 text-muted" aria-hidden />
+            <span className="truncate">Create branch {query}</span>
+          </button>
+        </div>
       )}
     </div>
   );
@@ -103,24 +106,27 @@ function BranchMenu({ root, current, running, switchError, onChoose }: MenuProps
 
 function BranchSearch({ query, onChange }: { query: string; onChange: (query: string) => void }) {
   return (
-    <input
-      autoFocus
-      type="text"
-      aria-label="Search branches"
-      placeholder="Search or create a branch"
-      spellCheck={false}
-      autoCapitalize="off"
-      autoCorrect="off"
-      className="w-full rounded-md border border-border bg-bg px-2 py-1 text-xs"
-      value={query}
-      onChange={(event) => onChange(event.target.value)}
-    />
+    <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+      <Search size={14} className="shrink-0 text-muted" aria-hidden />
+      <input
+        autoFocus
+        type="text"
+        aria-label="Search branches"
+        placeholder="Search or create a branch"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+        value={query}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
   );
 }
 
 function BranchOptions({ names, current, disabled, onChoose }: { names: string[]; current: string; disabled: boolean; onChoose: Choose }) {
   return (
-    <ul role="listbox" aria-label="Branches" className="mt-1 max-h-64 overflow-auto">
+    <ul role="listbox" aria-label="Branches" className="max-h-72 space-y-0.5 overflow-auto p-1">
       {names.map((name) => (
         <li key={name} role="presentation">
           <button
@@ -128,10 +134,12 @@ function BranchOptions({ names, current, disabled, onChoose }: { names: string[]
             role="option"
             aria-selected={name === current}
             disabled={disabled}
-            className={`${ROW} font-mono ${name === current ? "text-accent" : ""}`}
+            className={`${ROW} ${name === current ? "bg-hover" : ""}`}
             onClick={() => onChoose(name, false)}
           >
-            {name}
+            <GitBranch size={14} className="shrink-0 text-muted" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{name}</span>
+            {name === current && <Check size={14} className="shrink-0 text-muted" aria-hidden />}
           </button>
         </li>
       ))}

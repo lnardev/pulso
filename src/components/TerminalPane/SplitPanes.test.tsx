@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { diffKey } from "../../lib/changes";
 import { useAppStore } from "../../store/useAppStore";
+import { useGitStore } from "../../store/useGitStore";
 import { FakeTerminal, ipc, resetTerminalMocks } from "../../test/terminalMocks";
 import { TerminalPane } from "./TerminalPane";
 
@@ -10,6 +12,9 @@ vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("../../test/termi
 vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("../../test/terminalMocks")).FakeFitAddon }));
 vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("../../test/terminalMocks")).FakeAddon }));
 vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("../../test/terminalMocks")).FakeAddon }));
+
+// Colouring is `DiffCode`'s subject; here each line stays in one piece.
+vi.mock("../../lib/highlight", async (original) => ({ ...(await original<object>()), colorDiff: () => new Promise(() => {}) }));
 
 const markdown = vi.hoisted(() => vi.fn(() => "parsed page"));
 vi.mock("react-markdown", () => ({ default: markdown }));
@@ -105,6 +110,25 @@ describe("TerminalPane split", () => {
     fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowLeft" });
 
     expect(markdown).not.toHaveBeenCalled();
+  });
+
+  it("shows a diff over the terminal, as a file is shown", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addTab();
+    ipc.gitStatus.mockResolvedValue({
+      branch: "main",
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      files: [{ path: "a.ts", oldPath: null, kind: "modified", staged: null, unstaged: { added: 1, removed: 0 } }],
+    });
+    await useGitStore.getState().refresh("/code/api");
+    render(<TerminalPane />);
+
+    act(() => useAppStore.getState().openFile(diffKey("a.ts", "all")));
+
+    expect(await screen.findByText("+fresh")).toBeInTheDocument();
+    expect(ipc.gitDiff).toHaveBeenCalledWith("/code/api", "a.ts", false);
   });
 
   it("keeps the keyboard where it is when a pane's bar is pressed", async () => {
