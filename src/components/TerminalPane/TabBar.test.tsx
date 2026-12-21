@@ -32,7 +32,7 @@ describe("TabBar", () => {
     useAppStore.getState().addWorkspace("/code/api");
     useAppStore.getState().addTab();
     useAppStore.getState().openFile("/code/api/a.ts");
-    useAppStore.getState().setDraft("/code/api/a.ts", { text: "typed", modified: 1 });
+    useAppStore.getState().setDraft("/code/api/a.ts", { text: "typed", saved: "", modified: 1 });
     render(<TabBar />);
 
     expect(screen.getByRole("img", { name: "Unsaved changes" })).toBeInTheDocument();

@@ -322,15 +322,15 @@ describe("drafts of files", () => {
   });
 
   it("keeps the text typed in a file and when its disk copy was read, until it is saved", () => {
-    state().setDraft(path, { text: "typed", modified: 7 });
-    expect(state().drafts[path]).toEqual({ text: "typed", modified: 7 });
+    state().setDraft(path, { text: "typed", saved: "", modified: 7 });
+    expect(state().drafts[path]).toEqual({ text: "typed", saved: "", modified: 7 });
 
     state().setDraft(path, null);
     expect(state().drafts).toEqual({});
   });
 
   it("forgets the draft of a file whose tab closes", () => {
-    state().setDraft(path, { text: "typed", modified: 7 });
+    state().setDraft(path, { text: "typed", saved: "", modified: 7 });
     state().closeFile(path);
     expect(state().drafts).toEqual({});
   });

@@ -60,7 +60,10 @@ function freeOrdinal(tabs: readonly TerminalTab[], workspaceId: string | null): 
 }
 
 export interface Draft {
+  /** What was typed. */
   text: string;
+  /** The text on disk it was typed over, as read when `modified` was. */
+  saved: string;
   modified: number;
 }
 
@@ -170,7 +173,7 @@ interface AppState extends AppConfig {
   /** Opens a file of the current workspace in a tab, or brings its tab forward. */
   openFile: (path: string) => void;
   closeFile: (path: string) => void;
-  /** What was typed in the editor of a file and is not on disk yet, with the `modified` its text was read at. */
+  /** What was typed in the editor of a file and is not on disk yet. */
   drafts: Record<string, Draft>;
   /** `null` drops the draft. */
   setDraft: (path: string, draft: Draft | null) => void;
