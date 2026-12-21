@@ -9,6 +9,7 @@ import { BranchPicker } from "./BranchPicker";
 import { ChangeTree, type FileActions } from "./ChangeTree";
 import { HistoryView } from "./HistoryView";
 import { CommitBox } from "./CommitBox";
+import { LeftChanges } from "./LeftChanges";
 import { LineCounts } from "./LineCounts";
 import { SyncButton } from "./SyncButton";
 
@@ -58,7 +59,7 @@ export function ChangesView({ root, onOpen, onOpenCommit }: { root: string; onOp
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-sm">
-        {status && <BranchPicker root={root} current={status.branch} />}
+        {status && <BranchPicker root={root} current={status.branch} changes={status.files.length} />}
         <button type="button" className="icon-button ml-auto" aria-label="Refresh changes" title="Refresh changes" onClick={() => void refresh(root)}>
           <RefreshCw size={16} aria-hidden />
         </button>
@@ -68,6 +69,7 @@ export function ChangesView({ root, onOpen, onOpenCommit }: { root: string; onOp
         <p role={error ? "alert" : undefined} className={`break-words px-3 py-2 text-sm ${error ? "text-red-400" : "text-muted"}`}>
           {note}
         </p>
+      {status && <LeftChanges root={root} branch={status.branch} />}
       )}
       {!note && status && <Modes mode={mode} count={status.files.length} onSelect={setMode} />}
       {/* Hidden rather than unmounted, so a message being written and the ticks stay. */}
