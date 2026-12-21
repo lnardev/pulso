@@ -13,6 +13,8 @@ export interface Appearance {
   /** Empty for the system's font. */
   uiFont: string;
   uiSize: number;
+  /** How heavy the text of the interface is; the terminal has its own. */
+  uiWeight: number;
   /** The text of a rendered markdown file. */
   contentSize: number;
   /** The font of code, diffs and terminals; empty for the built-in list. */
@@ -31,6 +33,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   zoom: 100,
   uiFont: "",
   uiSize: 14,
+  uiWeight: 400,
   contentSize: 14,
   fontFamily: "",
   fontSize: 13,
@@ -42,6 +45,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
 export const LIMITS = {
   zoom: { min: 50, max: 200, step: 10 },
   uiSize: { min: 11, max: 20, step: 1 },
+  uiWeight: { min: 100, max: 900, step: 100 },
   contentSize: { min: 10, max: 28, step: 1 },
   fontSize: { min: 8, max: 32, step: 1 },
   fontWeight: { min: 100, max: 900, step: 100 },
@@ -76,6 +80,7 @@ export function parseAppearance(saved: unknown): Appearance {
     zoom: within(fields.zoom, "zoom"),
     uiFont: written(fields.uiFont),
     uiSize: within(fields.uiSize, "uiSize"),
+    uiWeight: within(fields.uiWeight, "uiWeight"),
     contentSize: within(fields.contentSize, "contentSize"),
     fontFamily: written(fields.fontFamily),
     fontSize: within(fields.fontSize, "fontSize"),

@@ -58,7 +58,7 @@ function FontSelect({ label, value, groups, onChange }: FontSelectProps) {
   );
 }
 
-type Sized = "uiSize" | "contentSize" | "fontSize" | "fontWeight" | "lineHeight" | "zoom";
+type Sized = "uiSize" | "uiWeight" | "contentSize" | "fontSize" | "fontWeight" | "lineHeight" | "zoom";
 
 function Size({ field, name, suffix }: { field: Sized; name: string; suffix?: string }) {
   const value = useAppStore((state) => state.appearance[field]);
@@ -85,6 +85,9 @@ function Fonts() {
       </Row>
       <Row label="Interface size" hint="Used for navigation, controls and labels.">
         <Size field="uiSize" name="interface size" suffix="px" />
+      </Row>
+      <Row label="Interface weight" hint="How heavy the text of the app is.">
+        <Size field="uiWeight" name="interface weight" />
       </Row>
       <Row label="Content size" hint="Used for rendered Markdown.">
         <Size field="contentSize" name="content size" suffix="px" />
