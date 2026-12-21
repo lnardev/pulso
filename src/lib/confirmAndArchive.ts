@@ -1,10 +1,14 @@
 import { useAppStore } from "../store/useAppStore";
-import { confirmArchive, confirmClose } from "./tauri";
+import { baseName } from "./paths";
+import { confirmArchive, confirmClose, confirmCloseUnsaved } from "./tauri";
 
-/** Takes the workspace away, asking first when that would close running terminals. */
+/** Takes the workspace away, asking first when that would lose typed text or close running terminals. */
 async function confirmAndTake(id: string, name: string, confirm: (name: string) => Promise<boolean>, take: (id: string) => void, failure: string): Promise<void> {
-  const running = useAppStore.getState().tabs.some((tab) => tab.workspaceId === id && !tab.exited);
+  const { tabs, files, drafts } = useAppStore.getState();
+  const running = tabs.some((tab) => tab.workspaceId === id && !tab.exited);
+  const unsaved = files.filter((file) => file.workspaceId === id && file.path in drafts);
   try {
+    if (unsaved.length > 0 && !(await confirmCloseUnsaved(unsaved.length === 1 ? baseName(unsaved[0].path) : `${unsaved.length} files of ${name}`))) return;
     if (running && !(await confirm(name))) return;
     take(id);
   } catch (error) {

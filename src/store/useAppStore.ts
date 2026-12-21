@@ -54,6 +54,14 @@ function freeOrdinal(tabs: readonly TerminalTab[], workspaceId: string | null): 
   return ordinal;
 }
 
+export interface Draft {
+  /** What was typed. */
+  text: string;
+  /** The text on disk it was typed over, as read when `modified` was. */
+  saved: string;
+  modified: number;
+}
+
 export interface FileTab {
   path: string;
   workspaceId: string;
@@ -160,6 +168,10 @@ interface AppState extends AppConfig {
   /** Opens a file of the current workspace in a tab, or brings its tab forward. */
   openFile: (path: string) => void;
   closeFile: (path: string) => void;
+  /** What was typed in the editor of a file and is not on disk yet. */
+  drafts: Record<string, Draft>;
+  /** `null` drops the draft. */
+  setDraft: (path: string, draft: Draft | null) => void;
   setFileSource: (path: string, source: boolean) => void;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
@@ -256,9 +268,11 @@ const withoutMachine = (state: AppState, id: string) => {
 const withoutWorkspace = (state: AppState, id: string, workspaces: Workspace[]) => {
   const tabs = state.tabs.filter((tab) => tab.workspaceId !== id);
   const files = state.files.filter((file) => file.workspaceId !== id);
-  if (state.activeWorkspaceId !== id) return { workspaces, tabs, files };
+  const closing = new Set(state.files.filter((file) => file.workspaceId === id).map((file) => file.path));
+  const drafts = Object.fromEntries(Object.entries(state.drafts).filter(([path]) => !closing.has(path)));
+  if (state.activeWorkspaceId !== id) return { workspaces, tabs, files, drafts };
   const next = workspaces.find((workspace) => !workspace.archived)?.id ?? null;
-  return { workspaces, tabs, files, ...activate(state, tabs, next) };
+  return { workspaces, tabs, files, drafts, ...activate(state, tabs, next) };
 };
 
 const isFile =
@@ -270,8 +284,9 @@ const withoutFile = (state: AppState, path: string) => {
   const closing = state.files.find(isFile(path, state.activeWorkspaceId));
   if (!closing) return {};
   const files = state.files.filter((file) => file !== closing);
-  if (state.shownFile !== path) return { files };
-  return { files, shownFile: neighbourOf(state.files, closing)?.path ?? null };
+  const { [path]: _dropped, ...drafts } = state.drafts;
+  if (state.shownFile !== path) return { files, drafts };
+  return { files, drafts, shownFile: neighbourOf(state.files, closing)?.path ?? null };
 };
 
 export const useAppStore = create<AppState>()((set) => {
@@ -423,6 +438,12 @@ export const useAppStore = create<AppState>()((set) => {
       return { shownFile: path, files: [...state.files, { path, workspaceId, source: false, paneId: panesOf(state).focused }] };
     }),
   closeFile: (path) => move((state) => withoutFile(state, path)),
+  drafts: {},
+  setDraft: (path, draft) =>
+    set((state) => {
+      const { [path]: _dropped, ...others } = state.drafts;
+      return { drafts: draft ? { ...others, [path]: draft } : others };
+    }),
   setFileSource: (path, source) =>
     set((state) => ({
       files: state.files.map((file) => (isFile(path, state.activeWorkspaceId)(file) ? { ...file, source } : file)),

@@ -64,6 +64,7 @@ pub fn run() {
             ide::open_in_file_manager,
             files::fs_read_dir,
             files::fs_read_file,
+            files::fs_write_file,
             files::fs_read_image,
             files::fs_search_files,
             fonts::system_fonts,

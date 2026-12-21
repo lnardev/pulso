@@ -4,14 +4,16 @@ import { type FileText, fsReadFile } from "../../lib/tauri";
 import { formatSize, linesOf } from "../../lib/text";
 import { type FileTab, useAppStore } from "../../store/useAppStore";
 import { CodeView, type Position } from "./CodeView";
+import { FileEditor } from "./FileEditor";
 import { ImageView } from "./ImageView";
 import { OpenFile } from "./OpenFile";
 
 const MarkdownPreview = lazy(() => import("./MarkdownPreview").then((module) => ({ default: module.MarkdownPreview })));
 
 /** The content of the file, read again when the window gets the focus back. */
-function useFileText(path: string): { content: FileText | null; error: string | null } {
+function useFileText(path: string): { content: FileText | null; error: string | null; reload: () => void } {
   const [found, setFound] = useState<{ content: FileText | null; error: string | null }>({ content: null, error: null });
+  const [round, setRound] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -30,21 +32,22 @@ function useFileText(path: string): { content: FileText | null; error: string | 
       current = false;
       window.removeEventListener("focus", read);
     };
-  }, [path]);
+  }, [path, round]);
 
-  return found;
+  return { ...found, reload: () => setRound((count) => count + 1) };
 }
 
 const isMarkdown = (path: string): boolean => /\.mdx?$/i.test(path);
 
 /** A file in the centre pane: a picture, its code, or the rendered page of a markdown file. */
 export function FileView({ file }: { file: FileTab }) {
-  return imageType(file.path) ? <ImageView path={file.path} /> : <TextView file={file} />;
+  return imageType(file.path) ? <ImageView path={file.path} /> : <TextView key={file.path} file={file} />;
 }
 
 function TextView({ file }: { file: FileTab }) {
-  const { content, error } = useFileText(file.path);
+  const { content, error, reload } = useFileText(file.path);
   const [position, setPosition] = useState<Position>({ line: 1, column: 1 });
+  const draft = useAppStore((state) => state.drafts[file.path]);
   const preview = isMarkdown(file.path) && !file.source;
 
   return (
@@ -57,10 +60,12 @@ function TextView({ file }: { file: FileTab }) {
       )}
       {content && preview && (
         <Suspense fallback={null}>
-          <MarkdownPreview text={content.text} />
+          <MarkdownPreview text={draft?.text ?? content.text} />
         </Suspense>
       )}
-      {content && !preview && <CodeView text={content.text} path={file.path} onPoint={setPosition} />}
+      {/* Text that can be saved as it is opens in the editor; anything else is only shown. */}
+      {content && !preview && content.editable && <FileEditor path={file.path} disk={content} reload={reload} onPoint={setPosition} />}
+      {content && !preview && !content.editable && <CodeView text={content.text} path={file.path} onPoint={setPosition} />}
     </div>
   );
 }

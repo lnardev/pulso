@@ -309,3 +309,38 @@ describe("terminal names", () => {
     expect(home.workspaceId).toBeNull();
   });
 });
+
+describe("drafts of files", () => {
+  const state = () => useAppStore.getState();
+  const path = "/code/api/a.ts";
+
+  beforeEach(() => {
+    useAppStore.setState(useAppStore.getInitialState());
+    state().addWorkspace("/code/api");
+    state().addTab();
+    state().openFile(path);
+  });
+
+  it("keeps the text typed in a file and when its disk copy was read, until it is saved", () => {
+    state().setDraft(path, { text: "typed", saved: "", modified: 7 });
+    expect(state().drafts[path]).toEqual({ text: "typed", saved: "", modified: 7 });
+
+    state().setDraft(path, null);
+    expect(state().drafts).toEqual({});
+  });
+
+  it("forgets the draft of a file whose tab closes", () => {
+    state().setDraft(path, { text: "typed", saved: "", modified: 7 });
+    state().closeFile(path);
+    expect(state().drafts).toEqual({});
+  });
+
+  it.each(["archiveWorkspace", "removeWorkspace"] as const)("forgets the drafts of a workspace that %s", (action) => {
+    const [workspace] = state().workspaces;
+    state().setDraft(path, { text: "typed", saved: "", modified: 7 });
+
+    state()[action](workspace.id);
+
+    expect(state().drafts).toEqual({});
+  });
+});
