@@ -26,6 +26,17 @@ describe("CodeEditor", () => {
     expect(onChange).toHaveBeenLastCalledWith("zero one\ntwo\n");
   });
 
+  it.each([["\r\n"], ["\r"], ["\n"]])("writes the line ending the file had, %j, and leaves the lines it did not touch as they were", (ending) => {
+    const original = ["one", "two", ""].join(ending);
+    const { view, onChange } = mount(original);
+
+    act(() => view.dispatch({ changes: { from: 0, insert: "zero " } }));
+    expect(onChange).toHaveBeenLastCalledWith(`zero ${original}`);
+
+    act(() => view.dispatch({ changes: { from: 0, to: 5 } }));
+    expect(onChange).toHaveBeenLastCalledWith(original);
+  });
+
   it("saves with the save shortcut of the system, which is Ctrl+S here and Cmd+S on a Mac", () => {
     const { content, onSave, onChange } = mount();
 

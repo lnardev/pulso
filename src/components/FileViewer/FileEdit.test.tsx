@@ -186,4 +186,51 @@ describe("editing a file", () => {
     expect(editor().value).toBe("# Title");
     expect(useAppStore.getState().files[0].source).toBe(true);
   });
+
+  it("goes back to the rendered page of a markdown file when editing is done", async () => {
+    await show("/code/api/notes.md", onDisk("# Title", 10));
+    await press("Edit");
+
+    await press("Done");
+
+    expect(useAppStore.getState().files[0].source).toBe(false);
+  });
+
+  it("keeps the source view of a markdown file that was already shown as source", async () => {
+    useAppStore.getState().openFile("/code/api/notes.md");
+    useAppStore.getState().setFileSource("/code/api/notes.md", true);
+    await show("/code/api/notes.md", onDisk("# Title", 10));
+    await press("Edit");
+
+    await press("Done");
+
+    expect(useAppStore.getState().files[0].source).toBe(true);
+  });
+
+  it("will not write over a file that stopped being UTF-8 text while the conflict was open", async () => {
+    ipc.fsWriteFile.mockRejectedValueOnce("this file changed on disk since it was opened");
+    await show();
+    await press("Edit");
+    type("mine");
+    await press("Save");
+    await screen.findByRole("alert");
+
+    ipc.fsReadFile.mockResolvedValue(onDisk("a\u{fffd}o", 30, false));
+    await press("Overwrite");
+
+    expect(ipc.fsWriteFile).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent("no longer UTF-8");
+  });
+
+  it("takes an error that only mentions the words as a failure, not as a conflict", async () => {
+    ipc.fsWriteFile.mockRejectedValue("cannot write /code/api/changed on disk.txt: Permission denied");
+    await show();
+    await press("Edit");
+    type("two");
+
+    await press("Save");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");
+    expect(screen.queryByRole("button", { name: "Overwrite" })).not.toBeInTheDocument();
+  });
 });

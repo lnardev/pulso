@@ -1,6 +1,7 @@
 //! Listing, search, reading and creation of the files of a workspace folder.
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -88,9 +89,32 @@ pub fn read_text(path: &Path) -> Result<FileText, String> {
     Ok(FileText { text, size, modified: modified_ms(&metadata), editable })
 }
 
+/// A name for the file written beside `name` before it takes its place: another one for each
+/// save, even two at once, and short enough for a name that is near the limit of the system.
+fn temporary_name(name: &str) -> String {
+    static SAVES: AtomicU64 = AtomicU64::new(0);
+    let end = name.char_indices().map(|(at, letter)| at + letter.len_utf8()).take_while(|end| *end <= 100).last().unwrap_or(0);
+    format!(".{}.pulso-{}-{}.tmp", &name[..end], std::process::id(), SAVES.fetch_add(1, Ordering::Relaxed))
+}
+
+/// A new file that is no more open to others than `like` is, from the first byte written.
+fn create_beside(path: &Path, like: &fs::Metadata) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(like.permissions().mode());
+    }
+    #[cfg(not(unix))]
+    let _ = like;
+    options.open(path)
+}
+
 /// Replaces the file with `text` and answers when it was changed. Refused if it changed on
-/// disk since `expected`, the time its text was read. The new content goes to a file beside
-/// it that then takes its place, so that a failure leaves the old one whole. Links are followed.
+/// disk since `expected`, the time its text was read, or if it is read-only. The new content
+/// goes to a file beside it that then takes its place, so that a failure leaves the old one
+/// whole. Links are followed.
 pub fn write_text(path: &Path, text: &str, expected: u64) -> Result<u64, String> {
     let fail = |error: io::Error| format!("cannot write {}: {error}", path.display());
     if text.len() as u64 > SHOWN_LIMIT {
@@ -101,12 +125,17 @@ pub fn write_text(path: &Path, text: &str, expected: u64) -> Result<u64, String>
     if !metadata.is_file() {
         return Err("this is not a file".to_string());
     }
+    // Replacing a file does not ask for its permission to be written, so it is asked here.
+    if metadata.permissions().readonly() {
+        return Err("this file is read-only".to_string());
+    }
     if modified_ms(&metadata) != expected {
         return Err("this file changed on disk since it was opened".to_string());
     }
     let name = target.file_name().unwrap_or_default().to_string_lossy();
-    let temporary = target.with_file_name(format!(".{name}.pulso-{}.tmp", std::process::id()));
-    let replaced = fs::write(&temporary, text)
+    let temporary = target.with_file_name(temporary_name(&name));
+    let replaced = create_beside(&temporary, &metadata)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
         .and_then(|()| fs::set_permissions(&temporary, metadata.permissions()))
         .and_then(|()| fs::rename(&temporary, &target));
     if let Err(error) = replaced {
@@ -484,6 +513,39 @@ mod tests {
 
         assert_eq!(fs::read_to_string(root.join("real")).expect("read"), "new");
         assert!(fs::symlink_metadata(root.join("link")).expect("meta").file_type().is_symlink());
+    }
+
+    #[test]
+    fn a_read_only_file_is_not_replaced_and_a_private_one_is_never_readable_by_others_on_the_way() {
+        let root = tree("write-modes", &[]);
+        fs::write(root.join("locked"), "old").expect("write");
+        fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o444)).expect("mode");
+        let read = read_text(&root.join("locked")).expect("read");
+
+        let error = write_text(&root.join("locked"), "new", read.modified).expect_err("read-only");
+
+        assert!(error.contains("read-only"), "{error}");
+        assert_eq!(fs::read_to_string(root.join("locked")).expect("read"), "old");
+
+        fs::write(root.join("secret"), "old").expect("write");
+        let secret = fs::metadata(root.join("secret")).expect("meta");
+        fs::set_permissions(root.join("secret"), fs::Permissions::from_mode(0o600)).expect("mode");
+        let beside = create_beside(&root.join(".secret.tmp"), &fs::metadata(root.join("secret")).expect("meta")).expect("create");
+        drop((beside, secret));
+        assert_eq!(fs::metadata(root.join(".secret.tmp")).expect("meta").permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn two_saves_of_one_file_and_a_very_long_name_do_not_share_or_overflow_the_temporary_name() {
+        let root = tree("write-names", &[]);
+        let long = format!("{}.txt", "n".repeat(250));
+        fs::write(root.join(&long), "old").expect("write");
+        let read = read_text(&root.join(&long)).expect("read");
+
+        write_text(&root.join(&long), "new", read.modified).expect("write");
+
+        assert_eq!(fs::read_to_string(root.join(&long)).expect("read"), "new");
+        assert_ne!(temporary_name("a"), temporary_name("a"));
     }
 
     #[test]

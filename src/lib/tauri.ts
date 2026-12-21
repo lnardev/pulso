@@ -93,8 +93,8 @@ export const confirmArchive = (name: string): Promise<boolean> =>
 export const confirmClose = (name: string): Promise<boolean> =>
   confirm(`Close ${name}? Its running terminals will be closed. The folder stays on your computer.`, { title: "Close workspace", kind: "warning" });
 
-export const confirmCloseUnsaved = (name: string): Promise<boolean> =>
-  confirm(`${name} has changes that are not saved. Close it and lose them?`, { title: "Unsaved changes", kind: "warning" });
+export const confirmCloseUnsaved = (what: string): Promise<boolean> =>
+  confirm(`Unsaved changes in ${what}. Close and lose them?`, { title: "Unsaved changes", kind: "warning" });
 
 export interface Update {
   version: string;

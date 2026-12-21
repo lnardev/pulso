@@ -273,9 +273,11 @@ const withoutMachine = (state: AppState, id: string) => {
 const withoutWorkspace = (state: AppState, id: string, workspaces: Workspace[]) => {
   const tabs = state.tabs.filter((tab) => tab.workspaceId !== id);
   const files = state.files.filter((file) => file.workspaceId !== id);
-  if (state.activeWorkspaceId !== id) return { workspaces, tabs, files };
+  const closing = new Set(state.files.filter((file) => file.workspaceId === id).map((file) => file.path));
+  const drafts = Object.fromEntries(Object.entries(state.drafts).filter(([path]) => !closing.has(path)));
+  if (state.activeWorkspaceId !== id) return { workspaces, tabs, files, drafts };
   const next = workspaces.find((workspace) => !workspace.archived)?.id ?? null;
-  return { workspaces, tabs, files, ...activate(state, tabs, next) };
+  return { workspaces, tabs, files, drafts, ...activate(state, tabs, next) };
 };
 
 const isFile =

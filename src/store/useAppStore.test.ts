@@ -334,4 +334,13 @@ describe("drafts of files", () => {
     state().closeFile(path);
     expect(state().drafts).toEqual({});
   });
+
+  it.each(["archiveWorkspace", "removeWorkspace"] as const)("forgets the drafts of a workspace that %s", (action) => {
+    const [workspace] = state().workspaces;
+    state().setDraft(path, { text: "typed", saved: "", modified: 7 });
+
+    state()[action](workspace.id);
+
+    expect(state().drafts).toEqual({});
+  });
 });

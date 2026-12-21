@@ -27,6 +27,12 @@ interface Props {
   onPoint: (position: Position) => void;
 }
 
+/** The line ending of the text, which saving must not change. */
+function lineEnding(text: string): string {
+  if (text.includes("\r\n")) return "\r\n";
+  return text.includes("\r") && !text.includes("\n") ? "\r" : "\n";
+}
+
 /** A plain-text editor with numbered lines and undo, coloured with the colours of the window. */
 export function CodeEditor({ initial, onChange, onSave, onPoint }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -45,6 +51,7 @@ export function CodeEditor({ initial, onChange, onSave, onPoint }: Props) {
           history(),
           drawSelection(),
           highlightActiveLine(),
+          EditorState.lineSeparator.of(lineEnding(initial)),
           EditorState.tabSize.of(4),
           theme,
           keymap.of([
@@ -61,7 +68,7 @@ export function CodeEditor({ initial, onChange, onSave, onPoint }: Props) {
             ...defaultKeymap,
           ]),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) handlers.current.onChange(update.state.doc.toString());
+            if (update.docChanged) handlers.current.onChange(update.state.sliceDoc());
             if (update.docChanged || update.selectionSet) {
               const head = update.state.selection.main.head;
               const line = update.state.doc.lineAt(head);

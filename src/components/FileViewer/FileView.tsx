@@ -50,11 +50,20 @@ function TextView({ file }: { file: FileTab }) {
   const setFileSource = useAppStore((state) => state.setFileSource);
   // A file left with typed text that is not saved comes back in its editor.
   const [editing, setEditing] = useState(() => file.path in useAppStore.getState().drafts);
+  // Whether editing took a markdown file from its rendered page to its source.
+  const [flipped, setFlipped] = useState(false);
   const preview = isMarkdown(file.path) && !file.source && !editing;
   const edit = (): void => {
     // A markdown file is edited as it is written.
-    if (isMarkdown(file.path)) setFileSource(file.path, true);
+    const toSource = isMarkdown(file.path) && !file.source;
+    if (toSource) setFileSource(file.path, true);
+    setFlipped(toSource);
     setEditing(true);
+  };
+  const done = (): void => {
+    if (flipped) setFileSource(file.path, false);
+    setFlipped(false);
+    setEditing(false);
   };
 
   return (
@@ -71,7 +80,7 @@ function TextView({ file }: { file: FileTab }) {
         </Suspense>
       )}
       {content && !preview && !editing && <CodeView text={content.text} path={file.path} onPoint={setPosition} />}
-      {content && editing && <FileEditor path={file.path} disk={content} reload={reload} onPoint={setPosition} onDone={() => setEditing(false)} />}
+      {content && editing && <FileEditor path={file.path} disk={content} reload={reload} onPoint={setPosition} onDone={done} />}
     </div>
   );
 }

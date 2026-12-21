@@ -5,7 +5,7 @@ import { CodeEditor } from "./CodeEditor";
 import type { Position } from "./CodeView";
 
 /** What the interface says when the file is not the one that was read; see `write_text`. */
-const CHANGED = "changed on disk";
+const CHANGED = "this file changed on disk";
 
 interface Props {
   path: string;
@@ -63,7 +63,7 @@ export function FileEditor({ path, disk, reload, onPoint, onDone }: Props) {
       setError(null);
       reload();
     } catch (failure) {
-      if (String(failure).includes(CHANGED)) setConflict(true);
+      if (String(failure).startsWith(CHANGED)) setConflict(true);
       else setError(String(failure));
     } finally {
       setBusy(false);
@@ -78,17 +78,23 @@ export function FileEditor({ path, disk, reload, onPoint, onDone }: Props) {
     }
   };
 
+  /** Writes over the file as it is now, unless it stopped being text that can be saved as it is. */
+  const overwrite = (fresh: FileText): Promise<void> | void => {
+    if (!fresh.editable) return setError("This file is no longer UTF-8 text. Reload it to see it.");
+    return write(fresh.modified);
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-xs text-muted">
         {(conflict || error) && (
           <p role="alert" className="min-w-0 truncate text-red-400" title={error ?? undefined}>
-            {conflict ? "This file changed on disk since you opened it." : error}
+            {error ?? "This file changed on disk since you opened it."}
           </p>
         )}
         {conflict && (
           <>
-            <button type="button" className={button} onClick={() => void latest((fresh) => write(fresh.modified))}>
+            <button type="button" className={button} onClick={() => void latest(overwrite)}>
               Overwrite
             </button>
             <button type="button" className={button} onClick={() => void latest((fresh) => { adopt(fresh); reload(); })}>
