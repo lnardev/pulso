@@ -84,6 +84,8 @@ pub fn run() {
             git_actions::git_merge_locally,
             hosting::pr_prefill,
             hosting::pr_create,
+            hosting::pr_current,
+            hosting::pr_open_page,
             hosting::integration_status,
             hosting::open_install_page,
             hooks::hooks_installed,
