@@ -1,10 +1,11 @@
-import { RefreshCw } from "lucide-react";
+import { Minus, Plus, RefreshCw, Undo2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { buildChangeTree, type ChangeFilter, totals, visibleChanges } from "../../../lib/changes";
-import type { GitStatus } from "../../../lib/tauri";
-import { useGitStore } from "../../../store/useGitStore";
+import { buildChangeTree, canDiscard, canStage, canUnstage, type ChangeFilter, totals, visibleChanges } from "../../../lib/changes";
+import { baseName } from "../../../lib/paths";
+import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
+import { isBusy, useGitStore } from "../../../store/useGitStore";
 import { BranchPicker } from "./BranchPicker";
-import { ChangeTree } from "./ChangeTree";
+import { ChangeTree, type FileActions } from "./ChangeTree";
 import { LineCounts } from "./LineCounts";
 
 const FILTERS: Record<ChangeFilter, string> = { all: "All changes", staged: "Staged", unstaged: "Unstaged" };
@@ -28,7 +29,7 @@ export function ChangesView({ root, onOpen }: { root: string; onOpen: Open }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 px-3 py-1 text-xs">
+      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-sm">
         {status && <BranchPicker root={root} current={status.branch} />}
         {status?.upstream && (
           <span className="shrink-0 text-muted">
@@ -36,7 +37,7 @@ export function ChangesView({ root, onOpen }: { root: string; onOpen: Open }) {
           </span>
         )}
         <button type="button" className="icon-button ml-auto" aria-label="Refresh changes" title="Refresh changes" onClick={() => void refresh(root)}>
-          <RefreshCw size={14} aria-hidden />
+          <RefreshCw size={16} aria-hidden />
         </button>
       </div>
       {note && (
@@ -44,30 +45,87 @@ export function ChangesView({ root, onOpen }: { root: string; onOpen: Open }) {
           {note}
         </p>
       )}
-      {!note && status && <Changes status={status} onOpen={onOpen} />}
+      {!note && status && <Changes root={root} status={status} onOpen={onOpen} />}
     </div>
   );
 }
 
-function Changes({ status, onOpen }: { status: GitStatus; onOpen: Open }) {
+const ICON_BUTTON = "icon-button disabled:opacity-40";
+
+function Changes({ root, status, onOpen }: { root: string; status: GitStatus; onOpen: Open }) {
   const [filter, setFilter] = useState<ChangeFilter>("all");
+  const [failure, setFailure] = useState<string | null>(null);
+  const busy = useGitStore((state) => isBusy(state, root));
   const changes = visibleChanges(status.files, filter);
+  const files = changes.map((change) => change.file);
+  const pathsOf = (applies: (file: ChangedFile) => boolean): string[] => files.filter(applies).map((file) => file.path);
+
+  /** Runs one change of the repository, and keeps what went wrong to show. */
+  const change = async (action: () => Promise<string>): Promise<void> => {
+    // A busy folder starts nothing, so a failure below is always this change's own.
+    if (isBusy(useGitStore.getState(), root)) return;
+    setFailure(null);
+    const done = await useGitStore.getState().run(root, action);
+    if (!done) setFailure(useGitStore.getState().runs[root]?.error ?? "The change failed");
+  };
+  const stage = (paths: string[]): Promise<void> => change(() => gitStage(root, paths));
+  const unstage = (paths: string[]): Promise<void> => change(() => gitUnstage(root, paths));
+  const discard = async (paths: string[], what: string): Promise<void> => {
+    if (await confirmDiscard(what)) await change(() => gitDiscard(root, paths));
+  };
+  const actions: FileActions = {
+    disabled: busy,
+    stage: (file) => void stage([file.path]),
+    unstage: (file) => void unstage([file.path]),
+    discard: (file) => void discard([file.path], baseName(file.path)),
+  };
+  // A filter shows one side of the files, and the summary acts on the sides in view.
+  const [staging, unstaging, discarding] = [
+    filter === "staged" ? [] : pathsOf(canStage),
+    filter === "unstaged" ? [] : pathsOf(canUnstage),
+    filter === "staged" ? [] : pathsOf(canDiscard),
+  ];
 
   return (
     <>
-      <div role="group" aria-label="Summary" className="flex shrink-0 items-center justify-between gap-2 px-3 py-1">
-        <select aria-label="Filter changes" className="rounded-md border border-border bg-bg text-xs" value={filter} onChange={(event) => setFilter(event.target.value as ChangeFilter)}>
+      <div role="group" aria-label="Summary" className="flex shrink-0 items-center justify-between gap-2 px-3 py-1.5">
+        <select aria-label="Filter changes" className="rounded-md border border-border bg-bg px-1 py-0.5 text-sm" value={filter} onChange={(event) => setFilter(event.target.value as ChangeFilter)}>
           {Object.entries(FILTERS).map(([value, label]) => (
             <option key={value} value={value}>
               {label}
             </option>
           ))}
         </select>
-        <LineCounts {...totals(changes)} />
+        <span className="flex items-center gap-1">
+          {discarding.length > 0 && (
+            <button type="button" className={ICON_BUTTON} aria-label="Discard all" title="Discard all changes" disabled={busy} onClick={() => void discard(discarding, discarding.length === 1 ? "1 file" : `${discarding.length} files`)}>
+              <Undo2 size={16} aria-hidden />
+            </button>
+          )}
+          {unstaging.length > 0 && (
+            <button type="button" className={ICON_BUTTON} aria-label="Unstage all" title="Unstage all changes" disabled={busy} onClick={() => void unstage(unstaging)}>
+              <Minus size={16} aria-hidden />
+            </button>
+          )}
+          {staging.length > 0 && (
+            <button type="button" className={ICON_BUTTON} aria-label="Stage all" title="Stage all changes" disabled={busy} onClick={() => void stage(staging)}>
+              <Plus size={16} aria-hidden />
+            </button>
+          )}
+          <LineCounts {...totals(changes)} />
+        </span>
       </div>
+      {failure && (
+        <p role="alert" className="flex items-start gap-2 break-words px-3 py-1 text-sm text-red-400">
+          <span className="min-w-0 flex-1">{failure}</span>
+          <button type="button" className="icon-button shrink-0" aria-label="Dismiss" onClick={() => setFailure(null)}>
+            <X size={14} aria-hidden />
+          </button>
+        </p>
+      )}
       {changes.length === 0 && <p className="px-3 py-2 text-sm text-muted">No changes</p>}
       <div className="min-h-0 flex-1 overflow-auto pb-2">
-        <ChangeTree nodes={buildChangeTree(changes)} onSelect={(path) => onOpen(path, filter)} />
+        <ChangeTree nodes={buildChangeTree(changes)} onSelect={(path) => onOpen(path, filter)} actions={actions} />
       </div>
     </>
   );
