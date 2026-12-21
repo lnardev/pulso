@@ -1,8 +1,10 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../../../store/useAppStore";
 import { CommitDiffTab } from "./CommitDiffTab";
 
-const ipc = vi.hoisted(() => ({ gitCommitFiles: vi.fn(), gitCommitDiff: vi.fn() }));
+const ipc = vi.hoisted(() => ({ gitCommitFiles: vi.fn(), gitCommitDiff: vi.fn(), ptyWrite: vi.fn(async () => {}) }));
 vi.mock("../../../lib/tauri", () => ipc);
 // Colouring is `DiffCode`'s subject; here each line stays in one piece.
 vi.mock("../../../lib/highlight", () => ({ colorDiff: () => new Promise(() => {}) }));
@@ -38,5 +40,19 @@ describe("CommitDiffTab", () => {
     render(<CommitDiffTab root="/code/api" hash={HASH} path="src/a.ts" />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("bad object");
+  });
+
+  it("says there is no terminal to write a comment to, and keeps the text", async () => {
+    useAppStore.setState(useAppStore.getInitialState());
+    render(<CommitDiffTab root="/code/api" hash={HASH} path="src/a.ts" />);
+    await screen.findByText("fresh");
+
+    await userEvent.click(screen.getByRole("button", { name: "Comment on added line 1" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Comment" }), "Why?");
+    await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("no terminal");
+    expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue("Why?");
+    expect(ipc.ptyWrite).not.toHaveBeenCalled();
   });
 });

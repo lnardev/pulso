@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { type ChangeFilter, changeIds, parseDiff } from "../../../lib/changes";
+import { commentText, sendToTerminal } from "../../../lib/comments";
 import { type ChangedFile, gitDiff, gitDiffHead } from "../../../lib/tauri";
 import { useLineSelection } from "../../../store/useLineSelection";
 import { DiffCode, type Picking } from "./DiffCode";
@@ -54,7 +55,7 @@ export function DiffLines({ diff, path, picking }: { diff: string; path: string;
   }
   return (
     <>
-      <DiffCode lines={shown} path={path} picking={picking} />
+      <DiffCode lines={shown} path={path} picking={picking} onComment={(line, text) => sendToTerminal(commentText(path, line, text))} />
       {lines.length > MAX_LINES && <p className="px-3 py-1 text-xs text-muted">Showing the first {MAX_LINES} lines</p>}
     </>
   );

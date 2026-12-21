@@ -2,10 +2,11 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangedFile } from "../../../lib/tauri";
+import { useAppStore } from "../../../store/useAppStore";
 import { useLineSelection } from "../../../store/useLineSelection";
 import { DiffView } from "./DiffView";
 
-const ipc = vi.hoisted(() => ({ gitDiff: vi.fn(), gitDiffHead: vi.fn() }));
+const ipc = vi.hoisted(() => ({ gitDiff: vi.fn(), gitDiffHead: vi.fn(), ptyWrite: vi.fn(async () => {}) }));
 vi.mock("../../../lib/tauri", () => ipc);
 // Colouring is `DiffCode`'s subject; here each line stays in one piece.
 vi.mock("../../../lib/highlight", () => ({ colorDiff: () => new Promise(() => {}) }));
@@ -90,5 +91,19 @@ describe("DiffView", () => {
     ipc.gitDiff.mockRejectedValue("fatal: bad revision");
     show(both, "staged");
     expect(await screen.findByRole("alert")).toHaveTextContent("bad revision");
+  });
+
+  it("writes a comment on a line into the terminal, with the file and the line, without sending it", async () => {
+    useAppStore.setState(useAppStore.getInitialState());
+    useAppStore.getState().addTab();
+    useAppStore.getState().setSession(useAppStore.getState().tabs[0].id, "s1");
+    show(both, "unstaged");
+    await screen.findByText("removed");
+
+    await userEvent.click(screen.getByRole("button", { name: "Comment on removed line 1" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Comment" }), "Needed?");
+    await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(ipc.ptyWrite).toHaveBeenCalledWith("s1", "a.ts:1 (removed) `removed` Needed?");
   });
 });
