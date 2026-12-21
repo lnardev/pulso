@@ -11,6 +11,10 @@ const ipc = vi.hoisted(() => ({
   fsReadDir: vi.fn(async (path: string) => [{ name: "README.md", path: `${path}/README.md`, isDir: false }]),
   gitStatus: vi.fn<() => Promise<GitStatus | null>>(async () => null),
   gitDiff: vi.fn(async () => "@@ -0,0 +1 @@\n+new\n"),
+  gitFetch: vi.fn(async () => ""),
+  gitPull: vi.fn(async () => ""),
+  gitPush: vi.fn(async () => ""),
+  gitLastFetched: vi.fn(async () => null),
   prCurrent: vi.fn(async () => ({ provider: "github" as const, request: null })),
 }));
 vi.mock("../../lib/tauri", () => ipc);

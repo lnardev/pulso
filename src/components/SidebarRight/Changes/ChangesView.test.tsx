@@ -15,6 +15,10 @@ const ipc = vi.hoisted(() => ({
   gitDiscard: vi.fn(async () => ""),
   gitLog: vi.fn(async () => [{ hash: "c".repeat(40), subject: "Earlier work", author: "Ana", date: 1_700_000_000 }]),
   gitCommitFiles: vi.fn(async () => []),
+  gitFetch: vi.fn(async () => ""),
+  gitPull: vi.fn(async () => ""),
+  gitPush: vi.fn(async () => ""),
+  gitLastFetched: vi.fn(async () => null),
   gitCommit: vi.fn(async () => "[feature/x abc] done"),
   confirmDiscard: vi.fn(async () => true),
 }));
@@ -44,7 +48,7 @@ describe("ChangesView", () => {
 
     expect(await row(/main\.rs.*\+5.*-1/)).toBeInTheDocument();
     expect(screen.getByText("feature/x")).toBeInTheDocument();
-    expect(screen.getByText("↑2 ↓1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Pull origin.*1 commit behind/ })).toBeInTheDocument();
     expect(summary()).toHaveTextContent("+5 -1");
     expect(screen.getByRole("button", { name: /^src.*\+5.*-1/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: /docs\/before\.md → after\.md/ })).toBeInTheDocument();

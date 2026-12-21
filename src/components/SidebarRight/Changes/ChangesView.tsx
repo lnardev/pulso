@@ -9,6 +9,7 @@ import { ChangeTree, type FileActions } from "./ChangeTree";
 import { HistoryView } from "./HistoryView";
 import { CommitBox } from "./CommitBox";
 import { LineCounts } from "./LineCounts";
+import { SyncButton } from "./SyncButton";
 
 const FILTERS: Record<ChangeFilter, string> = { all: "All changes", staged: "Staged", unstaged: "Unstaged" };
 
@@ -57,15 +58,11 @@ export function ChangesView({ root, onOpen, onOpenCommit }: { root: string; onOp
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-sm">
         {status && <BranchPicker root={root} current={status.branch} />}
-        {status?.upstream && (
-          <span className="shrink-0 text-muted">
-            ↑{status.ahead} ↓{status.behind}
-          </span>
-        )}
         <button type="button" className="icon-button ml-auto" aria-label="Refresh changes" title="Refresh changes" onClick={() => void refresh(root)}>
           <RefreshCw size={16} aria-hidden />
         </button>
       </div>
+      {!note && status && <SyncButton root={root} status={status} />}
       {note && (
         <p role={error ? "alert" : undefined} className={`break-words px-3 py-2 text-sm ${error ? "text-red-400" : "text-muted"}`}>
           {note}

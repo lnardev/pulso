@@ -1,4 +1,4 @@
-import type { ChangedFile, ChangeKind, LineStat } from "./tauri";
+import type { ChangedFile, ChangeKind, GitStatus, LineStat } from "./tauri";
 
 export type ChangeFilter = "all" | "staged" | "unstaged";
 
@@ -227,3 +227,12 @@ export function selectionOf(paths: readonly string[], excluded: ReadonlySet<stri
 /** The summary, then the description after a blank line. */
 export const commitMessage = (summary: string, description: string): string =>
   [summary.trim(), description.trim()].filter((part) => part !== "").join("\n\n");
+
+export type SyncAction = "publish" | "pull" | "push" | "fetch";
+
+/** What to do with the remote next: what is behind comes first, then what is ahead. */
+export function syncAction({ upstream, ahead, behind }: Pick<GitStatus, "upstream" | "ahead" | "behind">): SyncAction {
+  if (upstream === null) return "publish";
+  if (behind > 0) return "pull";
+  return ahead > 0 ? "push" : "fetch";
+}

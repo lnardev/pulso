@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeTree, commitKey, inlineChanges, splitAt, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, pathsIn, since, selectionOf, totals, visibleChanges } from "./changes";
+import { buildChangeTree, commitKey, inlineChanges, splitAt, syncAction, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, pathsIn, since, selectionOf, totals, visibleChanges } from "./changes";
 import type { ChangedFile, LineStat } from "./tauri";
 
 const stat = (added: number | null, removed: number | null): LineStat => ({ added, removed });
@@ -227,5 +227,16 @@ describe("splitAt", () => {
 
   it("marks nothing when there is no range", () => {
     expect(splitAt([{ content: "ab", color: "red" }], null)).toEqual([{ content: "ab", color: "red", changed: false }]);
+  });
+});
+
+describe("syncAction", () => {
+  const branch = (upstream: string | null, ahead: number, behind: number) => ({ branch: "x", upstream, ahead, behind, files: [] });
+
+  it("publishes a branch that follows nothing, pulls what is behind, pushes what is ahead, else fetches", () => {
+    expect(syncAction(branch(null, 0, 0))).toBe("publish");
+    expect(syncAction(branch("origin/x", 2, 1))).toBe("pull");
+    expect(syncAction(branch("origin/x", 2, 0))).toBe("push");
+    expect(syncAction(branch("origin/x", 0, 0))).toBe("fetch");
   });
 });

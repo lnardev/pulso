@@ -266,6 +266,12 @@ export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean):
 export const gitCommit = (cwd: string, paths: string[], message: string): Promise<string> =>
   invoke("git_commit", { cwd, paths, message });
 
+/** Reads what `origin` has now. Nothing in the working tree changes. */
+export const gitFetch = (cwd: string): Promise<string> => invoke("git_fetch", { cwd });
+
+/** When the repository last read its remote, in seconds since the epoch; `null` if it never has. */
+export const gitLastFetched = (cwd: string): Promise<number | null> => invoke("git_last_fetched", { cwd });
+
 export const gitPush = (cwd: string): Promise<string> => invoke("git_push", { cwd });
 
 export const gitPull = (cwd: string): Promise<string> => invoke("git_pull", { cwd });
