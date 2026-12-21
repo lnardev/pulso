@@ -58,7 +58,7 @@ function FontSelect({ label, value, groups, onChange }: FontSelectProps) {
   );
 }
 
-type Sized = "uiSize" | "uiWeight" | "uiBrightness" | "contentSize" | "fontSize" | "fontWeight" | "lineHeight" | "zoom";
+type Sized = "uiSize" | "uiWeight" | "uiBrightness" | "contentSize" | "fontSize" | "codeSize" | "fontWeight" | "lineHeight" | "zoom";
 
 function Size({ field, name, suffix }: { field: Sized; name: string; suffix?: string }) {
   const value = useAppStore((state) => state.appearance[field]);
@@ -101,7 +101,7 @@ function Fonts() {
   );
 }
 
-/** Code, diffs and terminals share a font and a size; monospaced fonts come first. */
+/** Code, diffs and terminals share a font, each has its own size; monospaced fonts come first. */
 function CodeRows({ fonts }: { fonts: SystemFonts }) {
   const fontFamily = useAppStore((state) => state.appearance.fontFamily);
   const setAppearance = useAppStore((state) => state.setAppearance);
@@ -112,8 +112,11 @@ function CodeRows({ fonts }: { fonts: SystemFonts }) {
       <Row label="Code font" hint="Used in code, diffs and the terminal.">
         <FontSelect label="Code font" value={fontFamily} groups={[["Monospaced", fonts.mono], ["Other fonts", others]]} onChange={(font) => setAppearance({ fontFamily: font })} />
       </Row>
-      <Row label="Code size" hint="Used for code, diffs and terminal output.">
-        <Size field="fontSize" name="code size" suffix="px" />
+      <Row label="Files and changes size" hint="Used for the code in Files and the diffs in Changes.">
+        <Size field="codeSize" name="files and changes size" suffix="px" />
+      </Row>
+      <Row label="Terminal size" hint="Used for terminal output.">
+        <Size field="fontSize" name="terminal size" suffix="px" />
       </Row>
     </>
   );

@@ -74,7 +74,7 @@
     color: var(--color-fg);
   }
 
-  /* Code and diffs follow the size chosen for code. */
+  /* Code in Files and diffs in Changes follow the size chosen for them. */
   .code-text {
     font-size: var(--code-size, 13px);
   }
