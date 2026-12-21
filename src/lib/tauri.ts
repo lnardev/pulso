@@ -16,6 +16,8 @@ export interface Workspace {
   unread?: boolean;
   /** Ids from `LABELS`. */
   labels?: string[];
+  /** More folders shown beside `path`. */
+  folders?: string[];
 }
 
 /** Another computer, reached over ssh. */
@@ -83,7 +85,7 @@ export const configSave = (config: AppConfig): Promise<void> => invoke("config_s
 export const setZoom = async (factor: number): Promise<void> => getCurrentWebview().setZoom(factor);
 
 /** Asks for a folder; `null` when the dialog is cancelled. */
-export const pickDirectory = (): Promise<string | null> => open({ directory: true, title: "Add workspace" });
+export const pickDirectory = (title = "Add workspace"): Promise<string | null> => open({ directory: true, title });
 
 export const confirmArchive = (name: string): Promise<boolean> =>
   confirm(`Archive ${name}? Its running terminals will be closed.`, { title: "Archive workspace", kind: "warning" });

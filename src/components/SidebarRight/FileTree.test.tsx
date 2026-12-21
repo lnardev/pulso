@@ -14,6 +14,7 @@ const ipc = vi.hoisted(() => ({
   fsDuplicate: vi.fn(async () => "/code/api/mi año copy.md"),
   fsDelete: vi.fn(async () => {}),
   confirmDelete: vi.fn(async () => true),
+  pickDirectory: vi.fn(async () => "/code/web" as string | null),
 }));
 vi.mock("../../lib/tauri", () => ipc);
 const clipboard = vi.hoisted(() => ({ copy: vi.fn() }));
@@ -26,6 +27,8 @@ const disk: Record<string, unknown[]> = {
   "/code/api": [folder("/code/api/src"), folder("/code/api/empty"), folder("/code/api/locked"), file("/code/api/mi año.md")],
   "/code/api/src": [file("/code/api/src/main.rs")],
   "/code/api/empty": [],
+  "/code/web": [folder("/code/web/pages"), file("/code/web/index.html")],
+  "/code/web/pages": [file("/code/web/pages/home.tsx")],
 };
 
 const button = (name: string) => screen.findByRole("button", { name });
@@ -42,7 +45,7 @@ describe("FileTree", () => {
   });
 
   it("reads a folder only once it is opened", async () => {
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     const src = await button("src");
     expect(src).toHaveAttribute("aria-expanded", "false");
     expect(ipc.fsReadDir).toHaveBeenCalledTimes(1);
@@ -54,7 +57,7 @@ describe("FileTree", () => {
   });
 
   it("reads the open folders again when the disk changes", async () => {
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     await userEvent.click(await button("src"));
     await button("main.rs");
     ipc.fsReadDir.mockClear();
@@ -66,7 +69,7 @@ describe("FileTree", () => {
   });
 
   it("reloads the open folders on refresh and closes them all on collapse", async () => {
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     await userEvent.click(await button("src"));
     await button("main.rs");
     ipc.fsReadDir.mockClear();
@@ -80,7 +83,7 @@ describe("FileTree", () => {
   });
 
   it("says a folder is empty, and shows a read error without losing the rest", async () => {
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
 
     await userEvent.click(await button("empty"));
     expect(await screen.findByText("Empty folder")).toBeInTheDocument();
@@ -93,7 +96,7 @@ describe("FileTree", () => {
   const click = (name: string) => userEvent.click(screen.getByRole("button", { name }));
 
   it("creates a file at the top of the project and reads the folder again", async () => {
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     await button("src");
     ipc.fsReadDir.mockClear();
 
@@ -106,7 +109,7 @@ describe("FileTree", () => {
   });
 
   it("creates inside the folder last opened, or beside the file last clicked", async () => {
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     await userEvent.click(await button("src"));
 
     await click("New folder");
@@ -119,7 +122,7 @@ describe("FileTree", () => {
   });
 
   it("goes back to the folder above when the chosen one is closed", async () => {
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     await userEvent.click(await button("src"));
     await click("src");
 
@@ -130,7 +133,7 @@ describe("FileTree", () => {
 
   it("says why nothing was created, keeping what was written", async () => {
     ipc.fsCreateFile.mockRejectedValueOnce("cannot create a: File exists");
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     await button("src");
 
     await click("New file");
@@ -141,7 +144,7 @@ describe("FileTree", () => {
   });
 
   it("drops the new name on Escape or when it is left empty", async () => {
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     await button("src");
 
     await click("New file");
@@ -156,7 +159,7 @@ describe("FileTree", () => {
 
   it("hides and shows hidden files", async () => {
     ipc.fsReadDir.mockResolvedValue([file("/code/api/.env.example"), file("/code/api/a.ts")]);
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     await button(".env.example");
     const eye = screen.getByRole("button", { name: "Show hidden files" });
     expect(eye).toHaveAttribute("aria-pressed", "true");
@@ -171,7 +174,7 @@ describe("FileTree", () => {
 
   it("opens a file in a tab and marks it in the tree", async () => {
     useAppStore.getState().addWorkspace("/code/api");
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
 
     await userEvent.click(await button("mi año.md"));
 
@@ -185,7 +188,7 @@ describe("FileTree", () => {
     useAppStore.getState().setPreferences({ filesInPulso: false });
     useAppStore.getState().addWorkspace("/code/api");
     ipc.openInIde.mockRejectedValueOnce("zed is not installed or not on your PATH");
-    render(<FileTree root="/code/api" />);
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
 
     await userEvent.click(await button("mi año.md"));
 
@@ -199,7 +202,7 @@ describe("FileTree", () => {
     const pick = (name: string) => userEvent.click(screen.getByRole("menuitem", { name }));
 
     it("opens on a right click, with what can be done to the entry", async () => {
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
 
       await rightClick("mi año.md");
 
@@ -217,7 +220,7 @@ describe("FileTree", () => {
     });
 
     it("copies the whole path, or the one from the project", async () => {
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
       await userEvent.click(await button("src"));
       await button("main.rs");
 
@@ -232,7 +235,7 @@ describe("FileTree", () => {
     });
 
     it("shows a folder in the file manager, and the folder holding a file", async () => {
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
       await userEvent.click(await button("src"));
       await button("main.rs");
 
@@ -246,7 +249,7 @@ describe("FileTree", () => {
     });
 
     it("starts a new file inside the folder, or beside the file, that was clicked", async () => {
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
       await button("src");
 
       await rightClick("src");
@@ -260,7 +263,7 @@ describe("FileTree", () => {
     });
 
     it("renames in place, and reads the folder again", async () => {
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
       await button("src");
       ipc.fsReadDir.mockClear();
 
@@ -274,7 +277,7 @@ describe("FileTree", () => {
     });
 
     it("leaves the name as it was on Escape or when it is not changed", async () => {
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
 
       await rightClick("mi año.md");
       await pick("Rename");
@@ -288,7 +291,7 @@ describe("FileTree", () => {
 
     it("says why it could not rename", async () => {
       ipc.fsRename.mockRejectedValueOnce("notes.md already exists");
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
 
       await rightClick("mi año.md");
       await pick("Rename");
@@ -298,7 +301,7 @@ describe("FileTree", () => {
     });
 
     it("duplicates and reads the folder again", async () => {
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
       await button("src");
       ipc.fsReadDir.mockClear();
 
@@ -310,7 +313,7 @@ describe("FileTree", () => {
     });
 
     it("moves to the trash only after asking", async () => {
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
       await button("src");
 
       ipc.confirmDelete.mockResolvedValueOnce(false);
@@ -326,7 +329,7 @@ describe("FileTree", () => {
 
     it("says why it could not delete", async () => {
       ipc.fsDelete.mockRejectedValueOnce("cannot move it to the trash");
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
 
       await rightClick("mi año.md");
       await pick("Delete");
@@ -336,12 +339,75 @@ describe("FileTree", () => {
 
     it("says why the folder could not be shown", async () => {
       ipc.openInFileManager.mockRejectedValueOnce("not a folder");
-      render(<FileTree root="/code/api" />);
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
 
       await rightClick("src");
       await pick("Open in file manager");
 
       expect(useAppStore.getState().notice).toContain("not a folder");
+    });
+  });
+
+  describe("more folders", () => {
+    const withWeb = () => {
+      useAppStore.getState().addWorkspace("/code/api");
+      useAppStore.getState().addFolder(useAppStore.getState().workspaces[0].id, "/code/web");
+    };
+    const workspace = () => useAppStore.getState().workspaces[0];
+
+    it("shows a single folder as it always did, with no title", async () => {
+      render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
+
+      await button("src");
+
+      expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    });
+
+    it("shows each folder under its own name", async () => {
+      withWeb();
+      render(<FileTree root="/code/api" folders={workspace().folders ?? []} workspaceId={workspace().id} />);
+
+      expect(await screen.findByRole("heading", { name: "api" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "web" })).toBeInTheDocument();
+      expect(await button("src")).toBeInTheDocument();
+      expect(await button("index.html")).toBeInTheDocument();
+    });
+
+    it("adds the folder that is picked, and says nothing when the picker is closed", async () => {
+      useAppStore.getState().addWorkspace("/code/api");
+      const { id } = workspace();
+      ipc.pickDirectory.mockResolvedValueOnce(null);
+      render(<FileTree root="/code/api" folders={[]} workspaceId={id} />);
+
+      await click("Add folder");
+      expect(workspace().folders).toBeUndefined();
+
+      await click("Add folder");
+      await waitFor(() => expect(workspace().folders).toEqual(["/code/web"]));
+      expect(ipc.pickDirectory).toHaveBeenLastCalledWith("Add folder");
+    });
+
+    it("lets an entry of the other folder be changed inside that folder", async () => {
+      withWeb();
+      render(<FileTree root="/code/api" folders={workspace().folders ?? []} workspaceId={workspace().id} />);
+
+      fireEvent.contextMenu(await button("index.html"));
+      await userEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+
+      expect(ipc.fsDuplicate).toHaveBeenCalledWith("/code/web", "/code/web/index.html");
+    });
+
+    it("stops showing a folder from its menu, never the main one", async () => {
+      withWeb();
+      render(<FileTree root="/code/api" folders={workspace().folders ?? []} workspaceId={workspace().id} />);
+
+      fireEvent.contextMenu(await screen.findByRole("heading", { name: "api" }));
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+      fireEvent.contextMenu(screen.getByRole("heading", { name: "web" }));
+      await userEvent.click(screen.getByRole("menuitem", { name: "Remove folder" }));
+
+      expect(workspace().folders).toEqual([]);
     });
   });
 });

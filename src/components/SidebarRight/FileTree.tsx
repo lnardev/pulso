@@ -1,14 +1,16 @@
 import { useState } from "react";
 import { useContextMenu } from "../../lib/useContextMenu";
 import { useOpenFile } from "../../lib/useOpenFile";
-import { type FileNode, fsRename } from "../../lib/tauri";
+import { type FileNode, fsRename, pickDirectory } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
+import { X } from "lucide-react";
+import { ContextMenu, MenuItem } from "../ContextMenu";
 import { EntryMenu } from "./EntryMenu";
 import { FileSearch } from "./FileSearch";
 import { FileToolbar } from "./FileToolbar";
 import type { EntryKind } from "./NewEntry";
 import { NOTE, TreeFolder } from "./TreeFolder";
-import { parentPath } from "../../lib/paths";
+import { baseName, parentPath, relativePath } from "../../lib/paths";
 
 /** The open folders, and the one that a new file or folder goes into. */
 function useFolders(root: string) {
@@ -30,13 +32,44 @@ function useFolders(root: string) {
   return { expanded, target, setTarget, toggle, collapse };
 }
 
-export function FileTree({ root }: { root: string }) {
+interface Props {
+  /** The workspace's own folder. */
+  root: string;
+  /** The others shown beside it, each under its own name. */
+  folders: string[];
+  workspaceId: string;
+}
+
+/** The name of one of several folders; a right click offers to stop showing it. */
+function FolderTitle({ folder, onMenu }: { folder: string; onMenu?: (x: number, y: number) => void }) {
+  return (
+    <h3
+      title={folder}
+      className="truncate px-4 pb-1 pt-3 text-xs font-medium text-muted"
+      onContextMenu={
+        onMenu &&
+        ((event) => {
+          event.preventDefault();
+          onMenu(event.clientX, event.clientY);
+        })
+      }
+    >
+      {baseName(folder)}
+    </h3>
+  );
+}
+
+export function FileTree({ root, folders, workspaceId }: Props) {
   const { expanded, target, setTarget, toggle, collapse } = useFolders(root);
   const [version, setVersion] = useState(0);
   const [creating, setCreating] = useState<EntryKind | null>(null);
   const entryMenu = useContextMenu();
   const [entry, setEntry] = useState<FileNode | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<{ folder: string; x: number; y: number } | null>(null);
+  const roots = [root, ...folders];
+  /** The folder an entry belongs to, which is what it may not leave. */
+  const rootOf = (path: string): string => roots.find((folder) => relativePath(folder, path) !== path) ?? root;
   const showHidden = useAppStore((state) => state.showHidden);
   const diskVersion = useAppStore((state) => state.diskVersion);
   const shown = useAppStore((state) => state.shownFile);
@@ -52,13 +85,18 @@ export function FileTree({ root }: { root: string }) {
   const endRename = (node: FileNode, name: string | null): void => {
     setRenaming(null);
     if (!name || name === node.name) return;
-    fsRename(root, node.path, name)
+    fsRename(rootOf(node.path), node.path, name)
       .then(() => setVersion((current) => current + 1))
       .catch((failure: unknown) => useAppStore.getState().setNotice(`Could not rename ${node.name}. ${String(failure)}`));
   };
+  const addFolder = (): void => {
+    pickDirectory("Add folder")
+      .then((picked) => picked && useAppStore.getState().addFolder(workspaceId, picked))
+      .catch((failure: unknown) => useAppStore.getState().setNotice(`Could not add the folder. ${String(failure)}`));
+  };
   const header = (
     <>
-      <FileToolbar folder={target} creating={creating} onCreating={setCreating} onRefresh={() => setVersion((current) => current + 1)} onCollapse={collapse} />
+      <FileToolbar folder={target} creating={creating} onCreating={setCreating} onAddFolder={addFolder} onRefresh={() => setVersion((current) => current + 1)} onCollapse={collapse} />
       {error && (
         <p role="alert" className={`${NOTE} px-3 text-red-400`}>
           {error}
@@ -70,12 +108,29 @@ export function FileTree({ root }: { root: string }) {
   return (
     <FileSearch root={root} toolbar={header}>
       <div className="min-h-0 flex-1 overflow-auto pb-2">
-        <TreeFolder path={root} tree={{ expanded, version: version + diskVersion, showHidden, shown, toggle, open: openFile, menu: showMenu, renaming, endRename }} />
+        {roots.map((folder) => (
+          <section key={folder} aria-label={baseName(folder)}>
+            {folders.length > 0 && <FolderTitle folder={folder} onMenu={folder === root ? undefined : (x, y) => setLeaving({ folder, x, y })} />}
+            <TreeFolder path={folder} tree={{ expanded, version: version + diskVersion, showHidden, shown, toggle, open: openFile, menu: showMenu, renaming, endRename }} />
+          </section>
+        ))}
       </div>
+      {leaving && (
+        <ContextMenu label="Folder actions" at={leaving} onClose={() => setLeaving(null)}>
+          <MenuItem
+            icon={X}
+            label="Remove folder"
+            onPick={() => {
+              useAppStore.getState().removeFolder(workspaceId, leaving.folder);
+              setLeaving(null);
+            }}
+          />
+        </ContextMenu>
+      )}
       {entryMenu.menu && entry && (
         <EntryMenu
           entry={entry}
-          root={root}
+          root={rootOf(entry.path)}
           at={entryMenu.menu}
           onNew={(kind, folder) => {
             setTarget(folder);

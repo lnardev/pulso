@@ -217,3 +217,42 @@ describe("file tabs", () => {
     expect(state().shownFile).toBeNull();
   });
 });
+
+describe("folders of a workspace", () => {
+  beforeEach(() => useAppStore.setState(useAppStore.getInitialState()));
+
+  const workspace = () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    return useAppStore.getState().workspaces[0];
+  };
+  const folders = () => useAppStore.getState().workspaces[0].folders;
+
+  it("starts with none and adds one beside the main folder", () => {
+    const { id } = workspace();
+    expect(folders()).toBeUndefined();
+
+    useAppStore.getState().addFolder(id, "/code/web");
+
+    expect(folders()).toEqual(["/code/web"]);
+  });
+
+  it("does not add the same folder twice, the main folder, or nothing", () => {
+    const { id } = workspace();
+
+    for (const path of ["/code/web", "/code/web", "/code/api", "/code/api/", "  "]) useAppStore.getState().addFolder(id, path);
+
+    expect(folders()).toEqual(["/code/web"]);
+  });
+
+  it("removes only the folder it is told to, and not the main one", () => {
+    const { id } = workspace();
+    useAppStore.getState().addFolder(id, "/code/web");
+    useAppStore.getState().addFolder(id, "/code/docs");
+
+    useAppStore.getState().removeFolder(id, "/code/web");
+    useAppStore.getState().removeFolder(id, "/code/api");
+
+    expect(folders()).toEqual(["/code/docs"]);
+    expect(useAppStore.getState().workspaces[0].path).toBe("/code/api");
+  });
+});
