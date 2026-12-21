@@ -4,6 +4,7 @@ import { buildChangeTree, canDiscard, canStage, canUnstage, type ChangeFilter, s
 import { baseName } from "../../../lib/paths";
 import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
+import { chosenLines, useLineSelection } from "../../../store/useLineSelection";
 import { BranchPicker } from "./BranchPicker";
 import { ChangeTree, type FileActions } from "./ChangeTree";
 import { HistoryView } from "./HistoryView";
@@ -89,14 +90,22 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
   // What is unticked, so that a file that appears meanwhile starts ticked.
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const everything = status.files.map((file) => file.path);
-  const included = everything.filter((path) => !excluded.has(path));
-  const tick = (paths: string[]): void =>
+  const picks = useLineSelection((state) => state.picks);
+  // A file with every line left out is as good as unticked; one with some left out is mixed.
+  const { partial, none } = chosenLines(picks, root, everything.filter((path) => !excluded.has(path)));
+  const left = new Set([...excluded, ...none]);
+  const mixed = new Set(partial.map((file) => file.path));
+  const included = everything.filter((path) => !left.has(path));
+  const tick = (paths: string[]): void => {
+    const all = selectionOf(paths, left, mixed) === "all";
+    // Ticking brings back the lines that were left out.
+    if (!all) useLineSelection.getState().restore(root, paths);
     setExcluded((current) => {
       const next = new Set(current);
-      const all = selectionOf(paths, current) === "all";
       for (const path of paths) all ? next.add(path) : next.delete(path);
       return next;
     });
+  };
   const changes = visibleChanges(status.files, filter);
   const files = changes.map((change) => change.file);
   const pathsOf = (applies: (file: ChangedFile) => boolean): string[] => files.filter(applies).map((file) => file.path);
@@ -116,7 +125,8 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
   };
   const actions: FileActions = {
     disabled: busy,
-    excluded,
+    excluded: left,
+    mixed,
     tick,
     stage: (file) => void stage([file.path]),
     unstage: (file) => void unstage([file.path]),
@@ -161,9 +171,9 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
       <label className="flex shrink-0 items-center gap-2.5 border-b border-border px-4 py-1.5 text-sm">
         <input
           type="checkbox"
-          checked={selectionOf(everything, excluded) === "all"}
+          checked={selectionOf(everything, left, mixed) === "all"}
           ref={(box) => {
-            if (box) box.indeterminate = selectionOf(everything, excluded) === "some";
+            if (box) box.indeterminate = selectionOf(everything, left, mixed) === "some";
           }}
           onChange={() => tick(everything)}
         />
@@ -181,7 +191,7 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
       <div className="min-h-0 flex-1 overflow-auto pb-2">
         <ChangeTree nodes={buildChangeTree(changes)} onSelect={(path) => onOpen(path, filter)} actions={actions} />
       </div>
-      <CommitBox root={root} branch={status.branch} paths={included} />
+      <CommitBox root={root} branch={status.branch} paths={included} partial={partial} />
     </>
   );
 }

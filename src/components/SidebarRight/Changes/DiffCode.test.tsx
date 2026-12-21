@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseDiff } from "../../../lib/changes";
 import { useAppStore } from "../../../store/useAppStore";
 import { DiffCode } from "./DiffCode";
@@ -57,5 +58,39 @@ describe("DiffCode", () => {
 
     await waitFor(() => expect(code().style.background).not.toBe(before));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  describe("choosing lines", () => {
+    const TWO_HUNKS = parseDiff("@@ -1,2 +1,2 @@\n-a\n+b\n c\n@@ -9,1 +9,2 @@\n z\n+y\n");
+    const picking = (skipped: number[] = [], onToggle = vi.fn()) => ({ skipped: new Set(skipped), onToggle });
+
+    it("puts a checkbox on each changed line and on each hunk, ticked unless left out", () => {
+      render(<DiffCode lines={TWO_HUNKS} path="a.ts" picking={picking([1])} />);
+
+      expect(screen.getByRole("checkbox", { name: "Include removed line 1" })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Include added line 1" })).not.toBeChecked();
+      expect(screen.getAllByRole("checkbox", { name: /Include (added|removed) line/ })).toHaveLength(3);
+      expect(screen.getAllByRole("checkbox", { name: /Include hunk/ })).toHaveLength(2);
+      const first = screen.getByRole("checkbox", { name: "Include hunk @@ -1,2 +1,2 @@" });
+      expect(first).toHaveProperty("indeterminate", true);
+      expect(screen.getByRole("checkbox", { name: "Include hunk @@ -9,1 +9,2 @@" })).toBeChecked();
+    });
+
+    it("gives the numbers of a line, or of a whole hunk, when ticked", async () => {
+      const onToggle = vi.fn();
+      render(<DiffCode lines={TWO_HUNKS} path="a.ts" picking={picking([], onToggle)} />);
+
+      await userEvent.click(screen.getAllByRole("checkbox", { name: /Include (added|removed) line/ })[1]);
+      expect(onToggle).toHaveBeenLastCalledWith([1]);
+
+      await userEvent.click(screen.getByRole("checkbox", { name: "Include hunk @@ -1,2 +1,2 @@" }));
+      expect(onToggle).toHaveBeenLastCalledWith([0, 1]);
+    });
+
+    it("has no checkboxes when nothing is being chosen", () => {
+      render(<DiffCode lines={TWO_HUNKS} path="a.ts" />);
+
+      expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    });
   });
 });

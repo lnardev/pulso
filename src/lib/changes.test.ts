@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeTree, commitKey, inlineChanges, splitAt, syncAction, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, pathsIn, since, selectionOf, totals, visibleChanges } from "./changes";
+import { buildChangeTree, changeIds, commitKey, inlineChanges, splitAt, syncAction, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, pathsIn, since, selectionOf, totals, visibleChanges } from "./changes";
 import type { ChangedFile, LineStat } from "./tauri";
 
 const stat = (added: number | null, removed: number | null): LineStat => ({ added, removed });
@@ -245,5 +245,35 @@ describe("syncAction", () => {
     expect(syncAction(branch("origin/x", 2, 1))).toBe("pull");
     expect(syncAction(branch("origin/x", 2, 0))).toBe("push");
     expect(syncAction(branch("origin/x", 0, 0))).toBe("fetch");
+  });
+});
+
+describe("changeIds", () => {
+  const diff = ["@@ -1,3 +1,3 @@", " keep", "-old", "+new", " tail", "@@ -9,2 +9,3 @@", " x", "+added", "+more", ""].join("\n");
+
+  it("numbers the changed lines in the order of the diff, and groups them by hunk", () => {
+    const { ids, hunks } = changeIds(parseDiff(diff));
+
+    expect(ids).toEqual([null, null, 0, 1, null, null, null, 2, 3]);
+    expect([...hunks]).toEqual([
+      [0, [0, 1]],
+      [5, [2, 3]],
+    ]);
+  });
+
+  it("finds nothing to choose in a diff without hunks", () => {
+    expect(changeIds(parseDiff("Binary files a/x and b/x differ\n")).ids).toEqual([null]);
+  });
+});
+
+describe("selectionOf with lines left out", () => {
+  it("is mixed when a ticked file has lines left out", () => {
+    expect(selectionOf(["a", "b"], new Set(), new Set(["b"]))).toBe("some");
+    expect(selectionOf(["b"], new Set(), new Set(["b"]))).toBe("some");
+    expect(selectionOf(["a"], new Set(), new Set(["b"]))).toBe("all");
+  });
+
+  it("does not count lines left out of a file that is unticked", () => {
+    expect(selectionOf(["b"], new Set(["b"]), new Set(["b"]))).toBe("none");
   });
 });

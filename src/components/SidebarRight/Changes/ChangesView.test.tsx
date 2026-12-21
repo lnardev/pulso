@@ -3,11 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangedFile, GitStatus } from "../../../lib/tauri";
 import { useGitStore } from "../../../store/useGitStore";
+import { useLineSelection } from "../../../store/useLineSelection";
 import { ChangesView } from "./ChangesView";
 
 const ipc = vi.hoisted(() => ({
   gitStatus: vi.fn(),
   gitDiff: vi.fn(async () => "@@ -1 +1 @@\n-old\n+new\n"),
+  gitDiffHead: vi.fn(async () => "@@ -1 +1 @@\n-old\n+new\n"),
   gitBranches: vi.fn(async () => ({ current: "feature/x", local: ["feature/x", "main"], remote: [] })),
   gitCheckoutBranch: vi.fn(async () => {}),
   gitStage: vi.fn(async () => ""),
@@ -40,6 +42,7 @@ describe("ChangesView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useGitStore.setState(useGitStore.getInitialState());
+    useLineSelection.setState(useLineSelection.getInitialState());
     ipc.gitStatus.mockResolvedValue(status(files));
   });
 
@@ -272,8 +275,51 @@ describe("ChangesView", () => {
       await userEvent.type(screen.getByRole("textbox", { name: "Description" }), "Because.");
       await userEvent.click(commitButton(/Commit 2 files/));
 
-      expect(ipc.gitCommit).toHaveBeenCalledWith("/code/api", ["src/main.rs", "docs/after.md"], "Fix it\n\nBecause.");
+      expect(ipc.gitCommit).toHaveBeenCalledWith("/code/api", ["src/main.rs", "docs/after.md"], "Fix it\n\nBecause.", []);
       expect(screen.getByRole("textbox", { name: "Summary" })).toHaveValue("");
+    });
+
+    describe("with lines left out", () => {
+      const leaveOut = (ids: number[], path = "src/main.rs") => {
+        useLineSelection.getState().show("/code/api", path, "the diff", 4);
+        useLineSelection.getState().toggle("/code/api", path, ids);
+      };
+
+      it("shows the file as mixed and sends the lines left out with the commit", async () => {
+        leaveOut([1, 2]);
+        render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+        expect(await screen.findByRole("checkbox", { name: "Include src/main.rs" })).toHaveProperty("indeterminate", true);
+        expect(screen.getByRole("checkbox", { name: "3 changed files" })).toHaveProperty("indeterminate", true);
+        await userEvent.type(screen.getByRole("textbox", { name: "Summary" }), "Part of it");
+        await userEvent.click(commitButton(/Commit 3 files/));
+
+        expect(ipc.gitCommit).toHaveBeenCalledWith("/code/api", ["src/main.rs", "docs/after.md", "logo.png"], "Part of it", [
+          { path: "src/main.rs", diff: "the diff", skipped: [1, 2] },
+        ]);
+        expect(useLineSelection.getState().picks).toEqual({});
+      });
+
+      it("counts a file with every line left out as unticked", async () => {
+        leaveOut([0, 1, 2, 3]);
+        render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+        expect(await screen.findByRole("checkbox", { name: "Include src/main.rs" })).not.toBeChecked();
+        await userEvent.type(screen.getByRole("textbox", { name: "Summary" }), "Rest");
+        await userEvent.click(commitButton(/Commit 2 files/));
+
+        expect(ipc.gitCommit).toHaveBeenCalledWith("/code/api", ["docs/after.md", "logo.png"], "Rest", []);
+      });
+
+      it("puts back all the lines of a mixed file when it is ticked", async () => {
+        leaveOut([1]);
+        render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+        await userEvent.click(await screen.findByRole("checkbox", { name: "Include src/main.rs" }));
+
+        expect(useLineSelection.getState().picks["/code/api\0src/main.rs"].skipped.size).toBe(0);
+        expect(screen.getByRole("checkbox", { name: "Include src/main.rs" })).toBeChecked();
+      });
     });
 
     it("keeps what was written when the commit fails", async () => {

@@ -6,6 +6,7 @@ export const ipc = {
   fsReadFile: vi.fn(async () => ({ text: "x", size: 1 })),
   gitStatus: vi.fn<() => Promise<GitStatus | null>>(async () => null),
   gitDiff: vi.fn(async () => "@@ -1 +1 @@\n+fresh\n"),
+  gitDiffHead: vi.fn(async () => "@@ -1 +1 @@\n+fresh\n"),
   gitPull: vi.fn(async () => ""),
   gitPullAndPush: vi.fn(async () => ""),
   gitPush: vi.fn(async () => ""),

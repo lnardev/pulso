@@ -128,7 +128,7 @@ describe("TerminalPane split", () => {
     act(() => useAppStore.getState().openFile(diffKey("a.ts", "all")));
 
     expect(await screen.findByText("fresh")).toBeInTheDocument();
-    expect(ipc.gitDiff).toHaveBeenCalledWith("/code/api", "a.ts", false);
+    expect(ipc.gitDiffHead).toHaveBeenCalledWith("/code/api", "a.ts");
   });
 
   it("keeps the keyboard where it is when a pane's bar is pressed", async () => {
