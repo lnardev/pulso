@@ -1617,4 +1617,21 @@ mod tests {
         let missing = PartialFile { path: "a".to_string(), diff: String::new(), skipped: vec![] };
         assert!(repo(&dir).commit_picking(&paths(&["new.txt"]), &[missing], "other").is_err());
     }
+
+    #[test]
+    fn picking_lines_keeps_a_missing_final_newline_and_carriage_returns() {
+        let dir = committed("pick-endings");
+        let old = "one\r\ntwo\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\nlast";
+        write(&dir, "crlf.txt", old);
+        commit_all(&dir);
+        write(&dir, "crlf.txt", &old.replace("one", "ONE").replace("last", "LAST"));
+        let diff = diff_head(&dir, "crlf.txt").expect("diff");
+        // Changes: 0 -one, 1 +ONE, 2 -last, 3 +LAST. Only the first line is taken.
+        let partial = PartialFile { path: "crlf.txt".to_string(), diff, skipped: vec![2, 3] };
+
+        repo(&dir).commit_picking(&paths(&["crlf.txt"]), &[partial], "first line").expect("commit");
+
+        let bytes = git_command(&dir).args(["show", "HEAD:crlf.txt"]).output().expect("git").stdout;
+        assert_eq!(String::from_utf8(bytes).expect("utf-8"), old.replace("one", "ONE"));
+    }
 }
