@@ -1,4 +1,4 @@
-import { FileDiff, SquareTerminal } from "lucide-react";
+import { FileDiff, Terminal } from "lucide-react";
 import type { ReactNode } from "react";
 import { parseDiffKey } from "../../lib/changes";
 import { fileIcon } from "../../lib/fileIcons";
@@ -33,7 +33,7 @@ function terminalTab(tab: TerminalTab, state: State): BarTab {
     label: tabLabel(tab, state.workspaces),
     title: tabLabel(tab, state.workspaces),
     selected: shown.file === null && shown.tab === id,
-    icon: <SquareTerminal size={14} className="shrink-0" aria-hidden />,
+    icon: <Terminal size={14} className="shrink-0" aria-hidden />,
     mark: tab.exited && <span role="img" aria-label="Process exited" className="size-1.5 shrink-0 rounded-full bg-muted" />,
     select: () => state.selectTab(id),
     close: () => state.closeTab(id),

@@ -56,4 +56,14 @@ describe("TabBar", () => {
 
     expect(screen.getByRole("tab", { name: "a.ts" })).toHaveAttribute("title", "src/a.ts (staged)");
   });
+
+  it("draws a terminal with the prompt icon, sized to its name, and shows its close button only on hover", () => {
+    render(<TabBar />);
+    const tab = screen.getByRole("tab", { name: "Terminal 1" });
+    const frame = tab.parentElement as HTMLElement;
+
+    expect(tab.querySelector(".lucide-terminal")).not.toBeNull();
+    expect(frame.className).not.toMatch(/(^|\s)w-\d/);
+    expect(screen.getByRole("button", { name: "Close Terminal 1" }).className).toContain("opacity-0");
+  });
 });

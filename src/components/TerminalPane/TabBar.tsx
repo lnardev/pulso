@@ -19,7 +19,7 @@ function Tab({ tab, renaming, onMenu, onNamed }: TabProps) {
 
   return (
     <div
-      className={`group flex h-7 w-44 min-w-24 items-center rounded-md pr-1 ${selected ? "bg-hover text-fg" : "text-muted"}`}
+      className={`group flex h-7 max-w-52 shrink-0 items-center rounded-md pr-1 ${selected ? "bg-hover text-fg" : "text-muted hover:text-fg"}`}
       onContextMenu={(event) => {
         // The name field keeps the system's menu, to paste into it.
         if (renaming) return;
@@ -30,13 +30,13 @@ function Tab({ tab, renaming, onMenu, onNamed }: TabProps) {
       {renaming ? (
         <NameField initial={label} label="Tab name" onDone={onNamed} />
       ) : (
-        <button type="button" role="tab" aria-selected={selected} title={title} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left text-sm" onClick={tab.select}>
+        <button type="button" role="tab" aria-selected={selected} title={title} className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2.5 pr-1 text-left text-sm" onClick={tab.select}>
           {icon}
           <span className="truncate">{label}</span>
           {mark}
         </button>
       )}
-      <button type="button" aria-label={`Close ${label}`} className={`icon-button ${selected ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`} onClick={tab.close}>
+      <button type="button" aria-label={`Close ${label}`} className="icon-button opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={tab.close}>
         <X size={12} aria-hidden />
       </button>
     </div>
