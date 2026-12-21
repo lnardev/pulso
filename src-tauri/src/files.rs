@@ -49,13 +49,26 @@ pub struct FileText {
     pub text: String,
     /// In bytes, as it is on disk.
     pub size: u64,
+    /// When it was last changed on disk, in milliseconds since the epoch.
+    pub modified: u64,
+    /// Valid UTF-8: saving it changes nothing but what was typed.
+    pub editable: bool,
+}
+
+fn modified_ms(metadata: &fs::Metadata) -> u64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 /// The content of one file, to show it. Links are followed.
 pub fn read_text(path: &Path) -> Result<FileText, String> {
     let fail = |error: std::io::Error| format!("cannot read {}: {error}", path.display());
     // A folder has no text, and reading a pipe or a device may never end.
-    if !fs::metadata(path).map_err(fail)?.is_file() {
+    let metadata = fs::metadata(path).map_err(fail)?;
+    if !metadata.is_file() {
         return Err("this is not a file".to_string());
     }
     let mut bytes = Vec::new();
@@ -70,7 +83,37 @@ pub fn read_text(path: &Path) -> Result<FileText, String> {
         return Err("this is a binary file".to_string());
     }
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    Ok(FileText { text, size })
+    // The text carries a replacement character wherever the bytes were not UTF-8.
+    let editable = std::str::from_utf8(&bytes).is_ok();
+    Ok(FileText { text, size, modified: modified_ms(&metadata), editable })
+}
+
+/// Replaces the file with `text` and answers when it was changed. Refused if it changed on
+/// disk since `expected`, the time its text was read. The new content goes to a file beside
+/// it that then takes its place, so that a failure leaves the old one whole. Links are followed.
+pub fn write_text(path: &Path, text: &str, expected: u64) -> Result<u64, String> {
+    let fail = |error: io::Error| format!("cannot write {}: {error}", path.display());
+    if text.len() as u64 > SHOWN_LIMIT {
+        return Err("this text is too large to save here (over 1 MB)".to_string());
+    }
+    let target = fs::canonicalize(path).map_err(fail)?;
+    let metadata = fs::metadata(&target).map_err(fail)?;
+    if !metadata.is_file() {
+        return Err("this is not a file".to_string());
+    }
+    if modified_ms(&metadata) != expected {
+        return Err("this file changed on disk since it was opened".to_string());
+    }
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let temporary = target.with_file_name(format!(".{name}.pulso-{}.tmp", std::process::id()));
+    let replaced = fs::write(&temporary, text)
+        .and_then(|()| fs::set_permissions(&temporary, metadata.permissions()))
+        .and_then(|()| fs::rename(&temporary, &target));
+    if let Err(error) = replaced {
+        let _ = fs::remove_file(&temporary);
+        return Err(fail(error));
+    }
+    fs::metadata(&target).map(|written| modified_ms(&written)).map_err(fail)
 }
 
 /// The bytes of a picture, to draw it. Only what is named as an image is read, and links are followed.
@@ -83,7 +126,8 @@ pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
         return Err("this is not an image".to_string());
     }
     let fail = |error: std::io::Error| format!("cannot read {}: {error}", path.display());
-    if !fs::metadata(path).map_err(fail)?.is_file() {
+    let metadata = fs::metadata(path).map_err(fail)?;
+    if !metadata.is_file() {
         return Err("this is not a file".to_string());
     }
     let mut bytes = Vec::new();
@@ -286,6 +330,11 @@ pub fn fs_read_file(path: String) -> Result<FileText, String> {
     read_text(Path::new(&path))
 }
 
+#[tauri::command(async)]
+pub fn fs_write_file(path: String, text: String, expected: u64) -> Result<u64, String> {
+    write_text(Path::new(&path), &text, expected)
+}
+
 /// Answers with the raw bytes, which reach the interface as they are.
 #[tauri::command(async)]
 pub fn fs_read_image(path: String) -> Result<tauri::ipc::Response, String> {
@@ -377,6 +426,78 @@ mod tests {
         let read = read_text(&root.join("link")).expect("read");
 
         assert_eq!((read.text.as_str(), read.size), ("a\u{fffd}o", 3));
+    }
+
+    #[test]
+    fn only_valid_utf8_can_be_edited_and_the_read_says_when_it_was_changed() {
+        let root = tree("read-editable", &[]);
+        fs::write(root.join("good"), "año").expect("write");
+        fs::write(root.join("latin"), b"a\xf1o").expect("write");
+
+        let good = read_text(&root.join("good")).expect("read");
+        let latin = read_text(&root.join("latin")).expect("read");
+
+        assert!(good.editable && !latin.editable);
+        assert!(good.modified > 0);
+    }
+
+    #[test]
+    fn a_file_is_replaced_whole_keeping_its_permissions_and_leaving_nothing_behind() {
+        let root = tree("write", &[]);
+        let path = root.join("run.sh");
+        fs::write(&path, "old").expect("write");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
+        let read = read_text(&path).expect("read");
+
+        let modified = write_text(&path, "new\n", read.modified).expect("write");
+
+        assert_eq!(fs::read_to_string(&path).expect("read"), "new\n");
+        assert_eq!(fs::metadata(&path).expect("meta").permissions().mode() & 0o777, 0o755);
+        assert_eq!(read_text(&path).expect("read").modified, modified);
+        assert_eq!(names(&root), [("run.sh".to_string(), false)]);
+    }
+
+    #[test]
+    fn a_file_changed_on_disk_since_it_was_read_is_not_overwritten() {
+        let root = tree("write-stale", &[]);
+        let path = root.join("a.txt");
+        fs::write(&path, "mine").expect("write");
+        let read = read_text(&path).expect("read");
+        fs::write(&path, "theirs").expect("write");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        fs::File::options().write(true).open(&path).expect("open").set_modified(later).expect("time");
+
+        let error = write_text(&path, "overwrite", read.modified).expect_err("stale");
+
+        assert!(error.contains("changed on disk"), "{error}");
+        assert_eq!(fs::read_to_string(&path).expect("read"), "theirs");
+    }
+
+    #[test]
+    fn writing_through_a_link_changes_what_it_points_to_and_keeps_the_link() {
+        let root = tree("write-link", &[]);
+        fs::write(root.join("real"), "old").expect("write");
+        symlink(root.join("real"), root.join("link")).expect("link");
+        let read = read_text(&root.join("link")).expect("read");
+
+        write_text(&root.join("link"), "new", read.modified).expect("write");
+
+        assert_eq!(fs::read_to_string(root.join("real")).expect("read"), "new");
+        assert!(fs::symlink_metadata(root.join("link")).expect("meta").file_type().is_symlink());
+    }
+
+    #[test]
+    fn what_is_not_a_file_is_not_written() {
+        let root = tree("write-refused", &["folder/a"]);
+
+        for name in ["folder", "missing"] {
+            assert!(write_text(&root.join(name), "x", 0).is_err(), "{name}");
+        }
+        fs::write(root.join("big"), "x").expect("write");
+        let modified = read_text(&root.join("big")).expect("read").modified;
+        assert!(write_text(&root.join("big"), &"a".repeat(SHOWN_LIMIT as usize + 1), modified).is_err());
+        assert_eq!(fs::read_to_string(root.join("big")).expect("read"), "x");
+        assert!(!root.join("missing").exists());
     }
 
     #[test]

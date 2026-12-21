@@ -150,9 +150,16 @@ export interface FileText {
   text: string;
   /** In bytes, as it is on disk. */
   size: number;
+  /** When it was last changed on disk, in milliseconds since the epoch. */
+  modified: number;
+  /** Valid UTF-8, so that saving it changes nothing but what was typed. */
+  editable: boolean;
 }
 
 export const fsReadFile = (path: string): Promise<FileText> => invoke("fs_read_file", { path });
+
+/** Replaces the file and answers when it was changed; fails if it changed on disk since `expected`, the `modified` it was read with. */
+export const fsWriteFile = (path: string, text: string, expected: number): Promise<number> => invoke("fs_write_file", { path, text, expected });
 
 /** The bytes of a picture, as they are on disk. */
 export const fsReadImage = (path: string): Promise<ArrayBuffer> => invoke("fs_read_image", { path });
