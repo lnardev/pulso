@@ -71,9 +71,11 @@ export interface LineTotals {
   removed: number;
 }
 
-export type ChangeNode =
-  | ({ kind: "folder"; name: string; path: string; children: ChangeNode[] } & LineTotals)
-  | { kind: "file"; name: string; change: Change };
+/** The changed files of one folder, whose whole path names the group; `""` is the root. */
+export interface ChangeGroup extends LineTotals {
+  folder: string;
+  changes: Change[];
+}
 
 export type DiffLineKind = "add" | "del" | "hunk" | "context" | "meta";
 
@@ -100,22 +102,22 @@ export function visibleChanges(files: readonly ChangedFile[], filter: ChangeFilt
   });
 }
 
-/** Folders first, then files, each ordered by name. */
-export function buildChangeTree(changes: readonly Change[], folder = ""): ChangeNode[] {
-  const subfolders = new Map<string, Change[]>();
-  const leaves: ChangeNode[] = [];
+/** The folder a file is in. An untracked folder is reported as `name/` and is a file of its parent. */
+const folderOf = (path: string): string => path.replace(/\/$/, "").split("/").slice(0, -1).join("/");
+
+const byName = (a: Change, b: Change): number => a.file.path.localeCompare(b.file.path);
+
+/** The files by the whole folder they are in, no deeper levels: the folders by path, then the files of the root. */
+export function groupChanges(changes: readonly Change[]): ChangeGroup[] {
+  const folders = new Map<string, Change[]>();
   for (const change of changes) {
-    const [name, ...deeper] = change.file.path.slice(folder.length).split("/");
-    // An untracked repository is reported as `name/`, which is a leaf.
-    if (deeper.join("") === "") leaves.push({ kind: "file", name, change });
-    else subfolders.set(name, [...(subfolders.get(name) ?? []), change]);
+    const folder = folderOf(change.file.path);
+    folders.set(folder, [...(folders.get(folder) ?? []), change]);
   }
-  const folders = [...subfolders].map(([name, inside]): ChangeNode => {
-    const path = `${folder}${name}`;
-    return { kind: "folder", name, path, ...totals(inside), children: buildChangeTree(inside, `${path}/`) };
-  });
-  const byName = (a: ChangeNode, b: ChangeNode): number => a.name.localeCompare(b.name);
-  return [...folders.sort(byName), ...leaves.sort(byName)];
+  const groups = [...folders].map(([folder, inside]): ChangeGroup => ({ folder, changes: inside.sort(byName), ...totals(inside) }));
+  const nested = groups.filter((group) => group.folder !== "").sort((a, b) => a.folder.localeCompare(b.folder));
+  const root = groups.find((group) => group.folder === "");
+  return root ? [...nested, root] : nested;
 }
 
 const LINE_KINDS: Record<string, DiffLineKind> = { "+": "add", "-": "del", " ": "context" };
@@ -219,9 +221,6 @@ export function splitAt(pieces: readonly { content: string; color?: string }[], 
 export const canStage = (file: ChangedFile): boolean => file.unstaged !== null;
 export const canUnstage = (file: ChangedFile): boolean => file.staged !== null;
 export const canDiscard = (file: ChangedFile): boolean => file.unstaged !== null && file.kind !== "conflicted";
-
-/** The paths of the files at or under a node. */
-export const pathsIn = (node: ChangeNode): string[] => (node.kind === "file" ? [node.change.file.path] : node.children.flatMap(pathsIn));
 
 /**
  * Whether all, some or none of `paths` are ticked, given what is unticked. A ticked file
