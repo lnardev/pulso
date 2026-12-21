@@ -261,17 +261,17 @@ describe("terminal names", () => {
   beforeEach(() => useAppStore.setState(useAppStore.getInitialState()));
 
   const labels = (): string[] => {
-    const { tabs, workspaces } = useAppStore.getState();
-    return tabs.map((tab) => tabLabel(tab, workspaces));
+    const { tabs } = useAppStore.getState();
+    return tabs.map((tab) => tabLabel(tab));
   };
 
-  it("takes the name of the workspace, numbering only the ones after the first", () => {
+  it("calls each terminal Terminal and its place in the workspace", () => {
     useAppStore.getState().addWorkspace("/code/api");
     useAppStore.getState().addTab();
     useAppStore.getState().addTab();
     useAppStore.getState().addTab();
 
-    expect(labels()).toEqual(["api", "api 2", "api 3"]);
+    expect(labels()).toEqual(["Terminal 1", "Terminal 2", "Terminal 3"]);
   });
 
   it("keeps each name when another terminal closes, and gives a freed number to the next one", () => {
@@ -279,26 +279,26 @@ describe("terminal names", () => {
     for (let i = 0; i < 3; i += 1) useAppStore.getState().addTab();
     const [first, second] = useAppStore.getState().tabs;
     useAppStore.getState().closeTab(first.id);
-    expect(labels()).toEqual(["api 2", "api 3"]);
+    expect(labels()).toEqual(["Terminal 2", "Terminal 3"]);
 
     useAppStore.getState().addTab();
-    expect(labels()).toEqual(["api 2", "api 3", "api"]);
+    expect(labels()).toEqual(["Terminal 2", "Terminal 3", "Terminal 1"]);
     expect(second.ordinal).toBe(2);
   });
 
-  it("counts apart in each workspace, and follows the name of its workspace", () => {
+  it("counts apart in each workspace, whatever the workspace is called", () => {
     useAppStore.getState().addWorkspace("/code/api");
     useAppStore.getState().addTab();
     useAppStore.getState().addWorkspace("/code/web");
     useAppStore.getState().addTab();
-    expect(labels()).toEqual(["api", "web"]);
+    expect(labels()).toEqual(["Terminal 1", "Terminal 1"]);
 
     const [api] = useAppStore.getState().workspaces;
     useAppStore.getState().renameWorkspace(api.id, "backend");
-    expect(labels()).toEqual(["backend", "web"]);
+    expect(labels()).toEqual(["Terminal 1", "Terminal 1"]);
   });
 
-  it("puts the name the user chose first, and shows the numbered name outside a workspace", () => {
+  it("puts the name the user chose first, and numbers the terminals outside a workspace too", () => {
     useAppStore.getState().addTab();
     useAppStore.getState().addWorkspace("/code/api");
     useAppStore.getState().addTab();

@@ -30,8 +30,8 @@ function terminalTab(tab: TerminalTab, state: State): BarTab {
   const { id, sessionId } = tab;
   return {
     key: id,
-    label: tabLabel(tab, state.workspaces),
-    title: tabLabel(tab, state.workspaces),
+    label: tabLabel(tab),
+    title: tabLabel(tab),
     selected: shown.file === null && shown.tab === id,
     icon: <Terminal size={14} className="shrink-0" aria-hidden />,
     mark: tab.exited && <span role="img" aria-label="Process exited" className="size-1.5 shrink-0 rounded-full bg-muted" />,

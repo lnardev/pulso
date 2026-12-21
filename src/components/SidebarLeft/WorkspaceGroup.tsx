@@ -23,7 +23,7 @@ function colorOf(path: string | undefined): string {
 function SessionRow({ tab, now }: { tab: TerminalTab; now: number }) {
   const active = useAppStore((state) => state.activeTabId === tab.id);
   const selectTab = useAppStore((state) => state.selectTab);
-  const label = useAppStore((state) => tabLabel(tab, state.workspaces));
+  const label = tabLabel(tab);
 
   return (
     <li className="relative pl-5">
