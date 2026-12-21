@@ -2,6 +2,24 @@ import type { ChangedFile, ChangeKind, LineStat } from "./tauri";
 
 export type ChangeFilter = "all" | "staged" | "unstaged";
 
+const FILTERS: readonly ChangeFilter[] = ["all", "staged", "unstaged"];
+const DIFF_PREFIX = "diff://";
+
+/**
+ * What a diff tab is called among the open files: a name no real path can
+ * have, so a file and its diff are two tabs.
+ */
+export const diffKey = (path: string, filter: ChangeFilter): string => `${DIFF_PREFIX}${filter}/${path}`;
+
+/** The file and sides a diff tab shows; `null` for the key of an ordinary file. */
+export function parseDiffKey(key: string): { path: string; filter: ChangeFilter } | null {
+  if (!key.startsWith(DIFF_PREFIX)) return null;
+  const rest = key.slice(DIFF_PREFIX.length);
+  const slash = rest.indexOf("/");
+  const filter = FILTERS.find((entry) => entry === rest.slice(0, slash));
+  return slash > 0 && filter ? { path: rest.slice(slash + 1), filter } : null;
+}
+
 export const CHANGE_MARKS: Record<ChangeKind, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U", conflicted: "C" };
 
 /** The same set with `item` put in, or taken out. */

@@ -24,7 +24,7 @@ export function TerminalPane() {
         className={`flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 ${leftCollapsed && isMacOs ? "pl-20" : ""}`}
       >
         {leftCollapsed && <PanelToggle side="left" />}
-        <h1 className="truncate text-sm">{activeTab ? tabLabel(activeTab) : "Pulso"}</h1>
+        <h1 className="truncate text-sm">{activeTab ? tabLabel(activeTab, workspaces) : "Pulso"}</h1>
         {(workspace ?? machine) && <span className="truncate text-sm text-muted">{(workspace ?? machine)?.name}</span>}
         <div className="ml-auto flex min-w-0 items-center gap-2">
           {workspace && <GitButton key={`git:${workspace.id}`} workspace={workspace} />}

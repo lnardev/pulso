@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { diffKey } from "../../lib/changes";
 import { useAppStore } from "../../store/useAppStore";
 import { TabBar } from "./TabBar";
 
@@ -35,16 +36,24 @@ describe("TabBar", () => {
     render(<TabBar />);
     const tab = (name: string) => screen.getByRole("tab", { name });
 
-    expect(screen.getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["Terminal 2", "notes.md"]);
+    expect(screen.getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["api", "notes.md"]);
     expect(tab("notes.md")).toHaveAttribute("aria-selected", "true");
-    expect(tab("Terminal 2")).toHaveAttribute("aria-selected", "false");
+    expect(tab("api")).toHaveAttribute("aria-selected", "false");
 
-    await user.click(tab("Terminal 2"));
+    await user.click(tab("api"));
     expect(useAppStore.getState().shownFile).toBeNull();
     await user.click(tab("notes.md"));
     expect(useAppStore.getState().shownFile).toBe("/code/api/notes.md");
 
     await user.click(screen.getByRole("button", { name: "Close notes.md" }));
     expect(screen.queryByRole("tab", { name: "notes.md" })).not.toBeInTheDocument();
+  });
+
+  it("names a diff tab after its file, with the whole path as its title", () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().openFile(diffKey("src/a.ts", "staged"));
+    render(<TabBar />);
+
+    expect(screen.getByRole("tab", { name: "a.ts" })).toHaveAttribute("title", "src/a.ts (staged)");
   });
 });

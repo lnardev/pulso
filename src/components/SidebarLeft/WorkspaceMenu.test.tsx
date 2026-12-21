@@ -136,7 +136,7 @@ describe("workspace menu", () => {
     expect(within(group("api")).queryByRole("img", { name: "Unread" })).not.toBeInTheDocument();
 
     await choose(user, "api", /Mark as unread/);
-    await user.click(within(group("api")).getByRole("button", { name: /Terminal 1/ }));
+    await user.click(within(group("api")).getByRole("button", { name: /Running/ }));
     expect(workspace("api")?.unread).toBe(false);
   });
 
