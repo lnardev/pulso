@@ -362,6 +362,13 @@ pub fn diff(cwd: &Path, path: &str, staged: bool) -> Result<String, String> {
     capped_diff(&root, &args)
 }
 
+/// The unified diff of one file from the last commit to the working tree, whatever is staged.
+pub fn diff_head(cwd: &Path, path: &str) -> Result<String, String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    let file = spec(path);
+    capped_diff(&root, &["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--", &file])
+}
+
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct BranchList {
     /// The branch name, or the short commit when the head is detached.
@@ -476,6 +483,11 @@ pub fn git_checkout_branch(cwd: String, branch: String, create: bool) -> Result<
 #[tauri::command(async)]
 pub fn git_status(cwd: String) -> Result<Option<GitStatus>, String> {
     status(Path::new(&cwd))
+}
+
+#[tauri::command(async)]
+pub fn git_diff_head(cwd: String, file_path: String) -> Result<String, String> {
+    diff_head(Path::new(&cwd), &file_path)
 }
 
 #[tauri::command(async)]
