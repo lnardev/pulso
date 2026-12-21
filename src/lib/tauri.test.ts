@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitCheckoutBranch, gitDiff, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyHistory, onPtyOutput, projectClone, projectCreate, projectFolders, machineSessions, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
+import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitCheckoutBranch, gitDiff, gitRestoreStash, gitStashed, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyHistory, onPtyOutput, projectClone, projectCreate, projectFolders, machineSessions, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
 
 const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -25,7 +25,10 @@ describe("PTY IPC contract", () => {
     [() => gitStatus("/code/api"), "git_status", { cwd: "/code/api" }],
     [() => gitDiff("/code/api", "src/a.ts", true), "git_diff", { cwd: "/code/api", filePath: "src/a.ts", staged: true }],
     [() => gitBranches("/code/api"), "git_branches", { cwd: "/code/api" }],
-    [() => gitCheckoutBranch("/code/api", "feature/y", true), "git_checkout_branch", { cwd: "/code/api", branch: "feature/y", create: true }],
+    [() => gitCheckoutBranch("/code/api", "feature/y", true), "git_checkout_branch", { cwd: "/code/api", branch: "feature/y", create: true, leave: false }],
+    [() => gitCheckoutBranch("/code/api", "feature/x", false, true), "git_checkout_branch", { cwd: "/code/api", branch: "feature/x", create: false, leave: true }],
+    [() => gitStashed("/code/api"), "git_stashed", { cwd: "/code/api" }],
+    [() => gitRestoreStash("/code/api"), "git_restore_stash", { cwd: "/code/api" }],
   ])("invokes the backend command %#", async (call, command, args) => {
     await call();
     expect(invoke).toHaveBeenCalledWith(command, args);

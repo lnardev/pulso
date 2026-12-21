@@ -87,9 +87,9 @@ describe("SettingsDialog", () => {
   });
 
   it("changes the sizes, the terminal's weight and its line height", async () => {
-    for (const name of ["interface size", "content size", "code size", "font weight", "line height"]) await click(`Increase ${name}`);
+    for (const name of ["interface size", "content size", "files and changes size", "terminal size", "font weight", "line height"]) await click(`Increase ${name}`);
 
-    expect(appearance()).toMatchObject({ uiSize: 15, contentSize: 15, fontSize: 14, fontWeight: 500, lineHeight: 110 });
+    expect(appearance()).toMatchObject({ uiSize: 15, contentSize: 15, codeSize: 13, fontSize: 14, fontWeight: 500, lineHeight: 110 });
     expect(within(screen.getByRole("group", { name: "Terminal font weight" })).getByText("500")).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toHaveTextContent("Bold text is 700.");
   });

@@ -270,9 +270,15 @@ export interface BranchList {
 
 export const gitBranches = (cwd: string): Promise<BranchList> => invoke("git_branches", { cwd });
 
-/** Switches to a branch, or creates it from the current commit. Local changes are never discarded. */
-export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean): Promise<void> =>
-  invoke("git_checkout_branch", { cwd, branch, create });
+/** Switches to a branch, or creates it from the current commit. Local changes are never discarded: they go along, or with `leave` they stay on the branch they were made on. */
+export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean, leave = false): Promise<void> =>
+  invoke("git_checkout_branch", { cwd, branch, create, leave });
+
+/** How many files were left on the current branch by a switch, `0` if none. */
+export const gitStashed = (cwd: string): Promise<number> => invoke("git_stashed", { cwd });
+
+/** Brings back the changes left on the current branch. */
+export const gitRestoreStash = (cwd: string): Promise<void> => invoke("git_restore_stash", { cwd });
 
 /** Git actions answer with what git printed. The user's hooks run and nothing is forced. */
 /** The lines of a file chosen for a commit: the diff they were numbered from, and the changes left out. */

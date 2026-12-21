@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangedFile, GitStatus } from "../../../lib/tauri";
@@ -12,6 +12,8 @@ const ipc = vi.hoisted(() => ({
   gitDiffHead: vi.fn(async () => "@@ -1 +1 @@\n-old\n+new\n"),
   gitBranches: vi.fn(async () => ({ current: "feature/x", local: ["feature/x", "main"], remote: [] })),
   gitCheckoutBranch: vi.fn(async () => {}),
+  gitStashed: vi.fn(async () => 0),
+  gitRestoreStash: vi.fn(async () => {}),
   gitStage: vi.fn(async () => ""),
   gitUnstage: vi.fn(async () => ""),
   gitDiscard: vi.fn(async () => ""),
@@ -44,6 +46,8 @@ describe("ChangesView", () => {
     useGitStore.setState(useGitStore.getInitialState());
     useLineSelection.setState(useLineSelection.getInitialState());
     ipc.gitStatus.mockResolvedValue(status(files));
+    ipc.gitStashed.mockResolvedValue(0);
+    ipc.gitRestoreStash.mockResolvedValue(undefined);
   });
 
   it("shows the branch, the totals and the changed files by folder", async () => {
@@ -57,6 +61,47 @@ describe("ChangesView", () => {
     expect(screen.getByRole("button", { name: /docs\/before\.md → after\.md/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /logo\.png/ })).not.toHaveTextContent("+");
     expect(ipc.gitStatus).toHaveBeenCalledWith("/code/api");
+  });
+
+  it("marks each file at the end of its row with a square for what happened to it, not with a letter", async () => {
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    const mark = async (name: RegExp) => (await row(name)).closest("[data-change]")?.querySelector("svg[data-status]");
+
+    expect(await mark(/main\.rs/)).toHaveClass("lucide-square-dot");
+    expect(await mark(/logo\.png/)).toHaveClass("lucide-square-plus");
+    expect(await mark(/before\.md/)).toHaveClass("lucide-square-arrow-right");
+    expect(await row(/main\.rs/)).not.toHaveTextContent(/^M/);
+  });
+
+  it("says in words what happened to each file, besides the square that shows it", async () => {
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    const changeOf = async (name: RegExp) => (await row(name)).closest("[data-change]");
+
+    expect(await changeOf(/main\.rs/)).toHaveTextContent("modified");
+    expect(await changeOf(/logo\.png/)).toHaveTextContent("untracked");
+    expect(await changeOf(/before\.md/)).toHaveTextContent("renamed");
+  });
+
+  it("gives Changes and History an icon each, which stays when a narrow panel hides their names", async () => {
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    await row(/main\.rs/);
+
+    for (const name of [/^Changes/, /^History/]) {
+      const tab = screen.getByRole("tab", { name });
+      expect(tab.querySelector("svg")).not.toBeNull();
+      expect(tab).toHaveAttribute("title");
+    }
+  });
+
+  it("names a folder by its whole path, with its files right under it and no folders inside", async () => {
+    const deep: ChangedFile = { path: "src/components/Panel/Tab.tsx", oldPath: null, kind: "modified", staged: null, unstaged: { added: 4, removed: 1 } };
+    ipc.gitStatus.mockResolvedValue(status([deep, files[0]]));
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+    const group = await screen.findByRole("button", { name: /^src\/components\/Panel.*\+4.*-1/ });
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /Tab\.tsx/ })).toHaveAttribute("title", "src/components/Panel/Tab.tsx");
+    expect(screen.queryByRole("button", { name: /^components/ })).not.toBeInTheDocument();
   });
 
   it("draws a guide line down each open folder of the changes", async () => {
@@ -99,9 +144,43 @@ describe("ChangesView", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Branch feature/x" }));
     await userEvent.click(await screen.findByRole("option", { name: "main" }));
+    await userEvent.click(screen.getByRole("button", { name: "Bring my changes" }));
 
     expect(await screen.findByRole("button", { name: "Branch main" })).toBeInTheDocument();
     expect(screen.getByText("No changes")).toBeInTheDocument();
+  });
+
+  it("offers to bring back the changes left on this branch, and stops offering once they are back", async () => {
+    ipc.gitStashed.mockResolvedValue(2);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+    await screen.findByRole("button", { name: "Restore" });
+    expect(screen.getByText(/2 changed files were left on/)).toHaveTextContent("feature/x");
+    expect(ipc.gitStashed).toHaveBeenCalledWith("/code/api");
+
+    ipc.gitStashed.mockResolvedValue(0);
+    await userEvent.click(screen.getByRole("button", { name: "Restore" }));
+
+    expect(ipc.gitRestoreStash).toHaveBeenCalledWith("/code/api");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Restore" })).not.toBeInTheDocument());
+  });
+
+  it("says why the left changes could not be brought back, and keeps the offer", async () => {
+    ipc.gitStashed.mockResolvedValue(1);
+    ipc.gitRestoreStash.mockRejectedValue("conflict in a");
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Restore" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("conflict in a");
+    expect(screen.getByText(/1 changed file was left on/)).toBeInTheDocument();
+  });
+
+  it("shows no offer when nothing was left", async () => {
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    await row(/main\.rs/);
+
+    expect(screen.queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
   });
 
   it("reads the repository again on refresh", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeTree, changeIds, commitKey, inlineChanges, splitAt, syncAction, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, pathsIn, since, selectionOf, totals, visibleChanges } from "./changes";
+import { changeIds, groupChanges, commitKey, inlineChanges, splitAt, syncAction, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, since, selectionOf, totals, visibleChanges } from "./changes";
 import type { ChangedFile, LineStat } from "./tauri";
 
 const stat = (added: number | null, removed: number | null): LineStat => ({ added, removed });
@@ -35,15 +35,25 @@ describe("visibleChanges", () => {
   });
 });
 
-describe("buildChangeTree", () => {
-  it("groups by folder, folders first, with the lines of everything inside", () => {
-    const tree = buildChangeTree(visibleChanges(files, "all"));
+describe("groupChanges", () => {
+  it("groups the files by the whole folder they are in, ordered by name, with the lines of what is inside", () => {
+    const groups = groupChanges(visibleChanges(files, "all"));
 
-    expect(tree.map((node) => node.name)).toEqual(["src", "logo.png", "README.md"]);
-    const [src] = tree;
-    if (src.kind !== "folder") throw new Error("expected a folder");
-    expect([src.path, src.added, src.removed]).toEqual(["src", 8, 3]);
-    expect(src.children.map((node) => node.name)).toEqual(["lib", "b.ts"]);
+    expect(groups.map((group) => group.folder)).toEqual(["src", "src/lib", ""]);
+    const [src, lib, root] = groups;
+    expect([src.added, src.removed]).toEqual([3, 3]);
+    expect(src.changes.map((change) => change.file.path)).toEqual(["src/b.ts"]);
+    expect(lib.changes.map((change) => change.file.path)).toEqual(["src/lib/a.ts"]);
+    expect(root.changes.map((change) => change.file.path)).toEqual(["logo.png", "README.md"]);
+  });
+
+  it("leaves the files of the root for last, and a new folder is a file of its parent", () => {
+    const groups = groupChanges(visibleChanges([file("z.ts", null, stat(1, 0)), file("app/", null, stat(null, null)), file("app/a.ts", null, stat(1, 0))], "all"));
+
+    expect(groups.map((group) => [group.folder, group.changes.map((change) => change.file.path)])).toEqual([
+      ["app", ["app/a.ts"]],
+      ["", ["app/", "z.ts"]],
+    ]);
   });
 });
 
@@ -90,16 +100,6 @@ describe("diffKey", () => {
 
   it.each(["/code/api/a.ts", "C:\\code\\a.ts", "diff:/a.ts", "diff://nope/a.ts"])("does not take %s for a diff", (path) => {
     expect(parseDiffKey(path)).toBeNull();
-  });
-});
-
-describe("pathsIn", () => {
-  it("lists the files under a folder, and a file by itself", () => {
-    const tree = buildChangeTree(visibleChanges([file("src/a.ts", null, stat(1, 0)), file("src/ui/b.ts", null, stat(1, 0)), file("c.ts", null, stat(1, 0))], "all"));
-    const folder = tree.find((node) => node.kind === "folder");
-
-    expect(pathsIn(folder!)).toEqual(["src/ui/b.ts", "src/a.ts"]);
-    expect(pathsIn(tree.find((node) => node.kind === "file")!)).toEqual(["c.ts"]);
   });
 });
 

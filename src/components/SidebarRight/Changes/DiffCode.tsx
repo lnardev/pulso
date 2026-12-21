@@ -3,22 +3,13 @@ import { changeIds, type DiffLine, type DiffLineKind, inlineChanges, selectionOf
 import type { Coloring, Token } from "../../../lib/highlight";
 import { type Paint, useColoring } from "../../../lib/useColoring";
 
-/** Until the colours are ready, the app's own. */
-const PLAIN: Record<DiffLineKind, string> = {
-  add: "bg-green-950 text-green-300",
-  del: "bg-red-950 text-red-300",
-  hunk: "bg-[#388bfd1a] text-muted",
-  context: "",
-  meta: "text-muted",
-};
-
-/** Translucent, to sit on any highlight theme's background. */
+/** Only the added and removed lines are tinted; the rest stays on the colours of the window. Translucent, to sit over any of them. */
 const TINTED: Record<DiffLineKind, string> = {
   add: "bg-[#2ea0432e]",
   del: "bg-[#f851492e]",
-  hunk: "bg-[#388bfd1a] opacity-80",
+  hunk: "text-muted",
   context: "",
-  meta: "opacity-60",
+  meta: "text-muted",
 };
 
 /** The columns of line numbers, a shade deeper than the line they belong to. */
@@ -26,7 +17,7 @@ const GUTTER: Record<DiffLineKind, string> = {
   add: "bg-[#2ea04340]",
   del: "bg-[#f8514940]",
   hunk: "",
-  context: "bg-[#8b949e1a]",
+  context: "",
   meta: "",
 };
 
@@ -189,11 +180,10 @@ function Line({ line, pick, choosing, comment, commenting, tokens, style, range 
   );
 }
 
-/** The lines of a diff of `path`, coloured with the highlight theme. */
+/** The lines of a diff of `path`, on the colours of the window, its words coloured by the highlight theme. */
 export function DiffCode({ lines, path, picking, onComment }: { lines: readonly DiffLine[]; path: string; picking?: Picking; onComment?: OnComment }) {
   // `lines` must keep its identity between renders, or it is coloured again each time.
   const coloring = useColoring(paintDiff, lines, path);
-  const styles = coloring ? TINTED : PLAIN;
   const ranges = useMemo(() => inlineChanges(lines), [lines]);
   const { ids, hunks } = useMemo(() => changeIds(lines), [lines]);
   // The line under which the box is open, and what was typed in it; they outlive a new reading of the diff while the line is still there.
@@ -211,7 +201,7 @@ export function DiffCode({ lines, path, picking, onComment }: { lines: readonly 
   };
 
   return (
-    <pre className="w-max min-w-full select-text font-mono code-text" style={coloring ? { background: coloring.background, color: coloring.foreground } : undefined}>
+    <pre className="w-max min-w-full select-text bg-bg font-mono code-text text-fg">
       {lines.map((line, index) => (
         <Fragment key={index}>
           <Line
@@ -221,7 +211,7 @@ export function DiffCode({ lines, path, picking, onComment }: { lines: readonly 
             comment={commentOf(line, index)}
             commenting={onComment !== undefined}
             tokens={coloring?.lines[index] ?? null}
-            style={styles[line.kind]}
+            style={TINTED[line.kind]}
             range={ranges.get(index) ?? null}
           />
           {onComment && draft && open === index && (

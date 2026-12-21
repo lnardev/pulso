@@ -21,8 +21,10 @@ export interface Appearance {
   contentSize: number;
   /** The font of code, diffs and terminals; empty for the built-in list. */
   fontFamily: string;
-  /** The size of code, diffs and terminals. */
+  /** The size of the terminal. */
   fontSize: number;
+  /** The size of the code in Files and of the diffs in Changes. */
+  codeSize: number;
   fontWeight: number;
   /** Percentage of the terminal font's own line height. */
   lineHeight: number;
@@ -40,6 +42,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   contentSize: 14,
   fontFamily: "",
   fontSize: 13,
+  codeSize: 12,
   fontWeight: 400,
   lineHeight: 100,
   syntaxTheme: "github",
@@ -52,6 +55,7 @@ export const LIMITS = {
   uiBrightness: { min: 50, max: 100, step: 5 },
   contentSize: { min: 10, max: 28, step: 1 },
   fontSize: { min: 8, max: 32, step: 1 },
+  codeSize: { min: 8, max: 32, step: 1 },
   fontWeight: { min: 100, max: 900, step: 100 },
   lineHeight: { min: 100, max: 200, step: 10 },
 } as const;
@@ -89,6 +93,7 @@ export function parseAppearance(saved: unknown): Appearance {
     contentSize: within(fields.contentSize, "contentSize"),
     fontFamily: written(fields.fontFamily),
     fontSize: within(fields.fontSize, "fontSize"),
+    codeSize: within(fields.codeSize, "codeSize"),
     fontWeight: within(fields.fontWeight, "fontWeight"),
     lineHeight: within(fields.lineHeight, "lineHeight"),
     syntaxTheme: oneOf(fields.syntaxTheme, SYNTAX_THEMES, DEFAULT_APPEARANCE.syntaxTheme),

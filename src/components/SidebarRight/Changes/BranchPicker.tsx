@@ -4,10 +4,13 @@ import type { BranchList } from "../../../lib/tauri";
 import { useBranches } from "../../../lib/useBranches";
 import { useDismiss } from "../../../lib/useDismiss";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
+import { BUTTON, Modal } from "../../TerminalPane/Modal";
 
 interface Props {
   root: string;
   current: string;
+  /** How many files have changes not yet committed. */
+  changes: number;
 }
 
 type Choose = (branch: string, create: boolean) => void | Promise<void>;
@@ -15,8 +18,10 @@ type Choose = (branch: string, create: boolean) => void | Promise<void>;
 const ROW = "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm hover:bg-hover disabled:opacity-50";
 
 /** Whether the picker shows, and what choosing a branch does. */
-function usePicker({ root, current }: Props) {
+function usePicker({ root, current, changes }: Props) {
   const [asked, setAsked] = useState(false);
+  // The branch waiting for the answer to whether the changes go with it.
+  const [pending, setPending] = useState<string | null>(null);
   const running = useGitStore((state) => isBusy(state, root));
   const error = useGitStore((state) => state.switches[root]?.error ?? null);
   // A failure shows itself, even if the picker was closed while git was working.
@@ -27,19 +32,54 @@ function usePicker({ root, current }: Props) {
     useGitStore.getState().dismissSwitchError(root);
   };
 
-  const choose: Choose = async (branch, create) => {
-    if (!create && branch === current) return close();
-    await useGitStore.getState().switchBranch(root, branch, create);
+  const switchTo = async (branch: string, create: boolean, leave: boolean): Promise<void> => {
+    await useGitStore.getState().switchBranch(root, branch, create, leave);
     if (!useGitStore.getState().switches[root]?.error) setAsked(false);
   };
 
-  return { open, running, error, close, choose, toggle: () => (open ? close() : setAsked(true)) };
+  // Creating a branch starts from the same work, so only switching to another one asks.
+  const choose: Choose = async (branch, create) => {
+    if (!create && branch === current) return close();
+    if (!create && changes > 0) return setPending(branch);
+    await switchTo(branch, create, false);
+  };
+
+  const confirm = async (leave: boolean): Promise<void> => {
+    if (pending === null) return;
+    setPending(null);
+    await switchTo(pending, false, leave);
+  };
+
+  return { open, running, error, close, choose, pending, confirm, cancel: () => setPending(null), toggle: () => (open ? close() : setAsked(true)) };
 }
 
-export function BranchPicker({ root, current }: Props) {
-  const { open, running, error, close, choose, toggle } = usePicker({ root, current });
+/** Warns that the uncommitted changes go along to the other branch. */
+function BringChanges({ branch, from, changes, onConfirm, onCancel }: { branch: string; from: string; changes: number; onConfirm: (leave: boolean) => void; onCancel: () => void }) {
+  return (
+    <Modal title={`Switch to ${branch}?`} onClose={onCancel}>
+      <p className="text-sm text-muted">
+        You have {changes} changed {changes === 1 ? "file" : "files"} that have not been committed. Bring them with you to <span className="font-mono text-fg">{branch}</span>, where a commit would include them, or leave them on <span className="font-mono text-fg">{from}</span> and find them here when you come back.
+      </p>
+      <div className="flex justify-end gap-2">
+        <button type="button" className={BUTTON} onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className={BUTTON} onClick={() => onConfirm(true)}>
+          Leave my changes
+        </button>
+        <button type="button" autoFocus className="rounded-md bg-accent px-3 py-1.5 text-sm text-white" onClick={() => onConfirm(false)}>
+          Bring my changes
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function BranchPicker({ root, current, changes }: Props) {
+  const { open, running, error, close, choose, pending, confirm, cancel, toggle } = usePicker({ root, current, changes });
   const wrapper = useRef<HTMLDivElement>(null);
-  useDismiss(wrapper, open, close);
+  // The question is outside the picker, so a click on it must not close the picker.
+  useDismiss(wrapper, open && pending === null, close);
 
   return (
     <div ref={wrapper} className="relative min-w-0">
@@ -54,7 +94,8 @@ export function BranchPicker({ root, current }: Props) {
         <span className="truncate">{current}</span>
         <ChevronDown size={12} aria-hidden />
       </button>
-      {open && <BranchMenu root={root} current={current} running={running} switchError={error} onChoose={choose} />}
+      {open && <BranchMenu root={root} current={current} changes={changes} running={running} switchError={error} onChoose={choose} />}
+      {pending !== null && <BringChanges branch={pending} from={current} changes={changes} onConfirm={(leave) => void confirm(leave)} onCancel={cancel} />}
     </div>
   );
 }

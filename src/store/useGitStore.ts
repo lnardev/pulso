@@ -23,7 +23,7 @@ interface GitState {
   refresh: (cwd: string) => Promise<void>;
   /** By folder. Kept here so it outlives the picker that started it. */
   switches: Readonly<Record<string, BranchSwitch>>;
-  switchBranch: (cwd: string, branch: string, create: boolean) => Promise<void>;
+  switchBranch: (cwd: string, branch: string, create: boolean, leave: boolean) => Promise<void>;
   dismissSwitchError: (cwd: string) => void;
   /** By folder, like the switches. */
   runs: Readonly<Record<string, GitRun>>;
@@ -63,12 +63,12 @@ export const useGitStore = create<GitState>()((set, get) => ({
     }
   },
   switches: {},
-  switchBranch: async (cwd, branch, create) => {
+  switchBranch: async (cwd, branch, create, leave) => {
     if (isBusy(get(), cwd)) return;
     const record = (state: BranchSwitch): void => set({ switches: { ...get().switches, [cwd]: state } });
     record({ running: true, error: null });
     try {
-      await gitCheckoutBranch(cwd, branch, create);
+      await gitCheckoutBranch(cwd, branch, create, leave);
       record({ running: false, error: null });
     } catch (failure) {
       record({ running: false, error: String(failure) });

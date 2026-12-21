@@ -81,6 +81,8 @@ pub fn run() {
             git::git_diff_head,
             git::git_branches,
             git::git_checkout_branch,
+            git::git_stashed,
+            git::git_restore_stash,
             history::git_log,
             history::git_commit_files,
             history::git_commit_diff,

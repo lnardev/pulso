@@ -10,8 +10,8 @@ vi.mock("../../../lib/tauri", () => ipc);
 const names = () => screen.queryAllByRole("option").map((option) => option.textContent);
 const search = () => screen.getByRole("textbox", { name: "Search branches" });
 
-async function open(): Promise<void> {
-  render(<BranchPicker root="/code/api" current="main" />);
+async function open(changes = 0): Promise<void> {
+  render(<BranchPicker root="/code/api" current="main" changes={changes} />);
   await userEvent.click(screen.getByRole("button", { name: "Branch main" }));
   await screen.findByRole("option", { name: "main" });
 }
@@ -45,7 +45,7 @@ describe("BranchPicker", () => {
     await open();
     await userEvent.click(screen.getByRole("option", { name: "origin/topic" }));
 
-    expect(ipc.gitCheckoutBranch).toHaveBeenCalledWith("/code/api", "origin/topic", false);
+    expect(ipc.gitCheckoutBranch).toHaveBeenCalledWith("/code/api", "origin/topic", false, false);
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
@@ -62,7 +62,7 @@ describe("BranchPicker", () => {
     await userEvent.type(search(), "feature/y");
     await userEvent.click(screen.getByRole("button", { name: "Create branch feature/y" }));
 
-    expect(ipc.gitCheckoutBranch).toHaveBeenCalledWith("/code/api", "feature/y", true);
+    expect(ipc.gitCheckoutBranch).toHaveBeenCalledWith("/code/api", "feature/y", true, false);
   });
 
   it.each(["feature/x", "topic", "origin/topic"])("does not offer to create %s, which exists", async (name) => {
@@ -83,7 +83,7 @@ describe("BranchPicker", () => {
 
   it("says why the branches cannot be listed", async () => {
     ipc.gitBranches.mockRejectedValue("cannot run git");
-    render(<BranchPicker root="/code/api" current="main" />);
+    render(<BranchPicker root="/code/api" current="main" changes={0} />);
     await userEvent.click(screen.getByRole("button", { name: "Branch main" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("cannot run git");
@@ -123,5 +123,66 @@ describe("BranchPicker", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Branch main" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  describe("with changes not yet committed", () => {
+    it("asks before switching, and does not switch until told to", async () => {
+      await open(3);
+      await userEvent.click(screen.getByRole("option", { name: "feature/x" }));
+
+      const dialog = screen.getByRole("dialog", { name: "Switch to feature/x?" });
+      expect(dialog).toHaveTextContent("3 changed files");
+      expect(ipc.gitCheckoutBranch).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole("button", { name: "Bring my changes" }));
+
+      expect(ipc.gitCheckoutBranch).toHaveBeenCalledWith("/code/api", "feature/x", false, false);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("puts the changes aside on this branch when asked to leave them", async () => {
+      await open(3);
+      await userEvent.click(screen.getByRole("option", { name: "feature/x" }));
+
+      expect(screen.getByRole("dialog")).toHaveTextContent("main");
+      await userEvent.click(screen.getByRole("button", { name: "Leave my changes" }));
+
+      expect(ipc.gitCheckoutBranch).toHaveBeenCalledWith("/code/api", "feature/x", false, true);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("says file in the singular for one change", async () => {
+      await open(1);
+      await userEvent.click(screen.getByRole("option", { name: "feature/x" }));
+
+      expect(screen.getByRole("dialog")).toHaveTextContent("1 changed file ");
+    });
+
+    it("stays on the branch when cancelled", async () => {
+      await open(2);
+      await userEvent.click(screen.getByRole("option", { name: "feature/x" }));
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      expect(ipc.gitCheckoutBranch).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(search()).toBeInTheDocument();
+    });
+
+    it("keeps the question open when it is clicked, which is outside the picker", async () => {
+      await open(2);
+      await userEvent.click(screen.getByRole("option", { name: "feature/x" }));
+      await userEvent.click(screen.getByRole("dialog"));
+
+      expect(screen.getByRole("dialog", { name: "Switch to feature/x?" })).toBeInTheDocument();
+    });
+
+    it("does not ask to create a branch, which starts from the same work", async () => {
+      await open(2);
+      await userEvent.type(search(), "feature/y");
+      await userEvent.click(screen.getByRole("button", { name: "Create branch feature/y" }));
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(ipc.gitCheckoutBranch).toHaveBeenCalledWith("/code/api", "feature/y", true, false);
+    });
   });
 });

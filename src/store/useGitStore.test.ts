@@ -49,14 +49,14 @@ describe("useGitStore", () => {
     gitStatus.mockResolvedValue(on("main"));
     await state().refresh("/code/api");
 
-    const first = state().switchBranch("/code/api", "topic", false);
-    await state().switchBranch("/code/api", "other", false);
+    const first = state().switchBranch("/code/api", "topic", false, false);
+    await state().switchBranch("/code/api", "other", false, false);
     expect(state().switches["/code/api"]).toEqual({ running: true, error: null });
     gitStatus.mockResolvedValue(on("topic"));
     finish();
     await first;
 
-    expect(gitCheckoutBranch.mock.calls).toEqual([["/code/api", "topic", false]]);
+    expect(gitCheckoutBranch.mock.calls).toEqual([["/code/api", "topic", false, false]]);
     expect(state().switches["/code/api"]).toEqual({ running: false, error: null });
     expect(state().status?.branch).toBe("topic");
   });
@@ -66,7 +66,7 @@ describe("useGitStore", () => {
     gitCheckoutBranch.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
     gitStatus.mockResolvedValue(on("main"));
     await state().refresh("/code/api");
-    const late = state().switchBranch("/code/api", "topic", false);
+    const late = state().switchBranch("/code/api", "topic", false, false);
 
     await state().refresh("/code/web");
     finish();
@@ -78,7 +78,7 @@ describe("useGitStore", () => {
 
   it("keeps why a switch failed until it is dismissed", async () => {
     gitCheckoutBranch.mockRejectedValue("would be overwritten");
-    await state().switchBranch("/code/api", "topic", false);
+    await state().switchBranch("/code/api", "topic", false, false);
     expect(state().switches["/code/api"]).toEqual({ running: false, error: "would be overwritten" });
 
     state().dismissSwitchError("/code/api");
@@ -94,7 +94,7 @@ describe("useGitStore", () => {
 
     const first = state().run("/code/api", action);
     expect(await state().run("/code/api", action)).toBe(false);
-    await state().switchBranch("/code/api", "other", false);
+    await state().switchBranch("/code/api", "other", false, false);
     expect(state().runs["/code/api"]).toEqual({ running: true, output: null, error: null });
     finish("done");
 
@@ -135,7 +135,7 @@ describe("useGitStore", () => {
 
   it("starts no action while a branch is being switched", async () => {
     gitCheckoutBranch.mockImplementation(() => new Promise(() => {}));
-    void state().switchBranch("/code/api", "other", false);
+    void state().switchBranch("/code/api", "other", false, false);
     const action = vi.fn(async () => "");
 
     expect(await state().run("/code/api", action)).toBe(false);

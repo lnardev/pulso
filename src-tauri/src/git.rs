@@ -455,10 +455,40 @@ fn existing_target<'a>(root: &Path, branch: &'a str) -> Result<Vec<&'a str>, Str
     Ok(vec!["--no-guess", local])
 }
 
+/// What marks a stash as left by a switch, and on which branch.
+fn stash_message(branch: &str) -> String {
+    format!("pulso:{branch}")
+}
+
+/// The `stash@{n}` that holds the changes left on `branch`, the newest first.
+fn stash_of(root: &Path, branch: &str) -> Result<Option<String>, String> {
+    let wanted = stash_message(branch);
+    let listing = text(root, &["stash", "list", "--format=%gs"])?;
+    Ok(listing
+        .lines()
+        .position(|subject| subject.split_once(": ").is_some_and(|(_, message)| message == wanted))
+        .map(|index| format!("stash@{{{index}}}")))
+}
+
+/// Applies `stash` and drops it, with what was staged still staged when git can; git keeps it if they conflict.
+fn pop_stash(root: &Path, stash: &str) -> Result<(), String> {
+    text(root, &["stash", "pop", "--index", stash]).or_else(|_| text(root, &["stash", "pop", stash])).map(drop)
+}
+
+/// Puts the uncommitted changes aside under the current branch. Returns whether there were any.
+fn leave_changes(root: &Path) -> Result<bool, String> {
+    let message = stash_message(&current_branch(root)?);
+    let before = text(root, &["rev-parse", "-q", "--verify", "refs/stash"]).ok();
+    text(root, &["stash", "push", "--include-untracked", "-m", &message])?;
+    Ok(text(root, &["rev-parse", "-q", "--verify", "refs/stash"]).ok() != before)
+}
+
 /// Switches to `branch`, or creates it from the current commit. Git is never
 /// forced and ignored files are never written over, so local content is either
-/// carried over or the switch is refused.
-pub fn checkout(cwd: &Path, branch: &str, create: bool) -> Result<(), String> {
+/// carried over or the switch is refused. With `leave`, the uncommitted changes
+/// are put aside on the branch they were made on instead of being carried over;
+/// if the switch is refused they are given back.
+pub fn checkout(cwd: &Path, branch: &str, create: bool, leave: bool) -> Result<(), String> {
     let root = repository(cwd)?.ok_or("not a git repository")?;
     check_branch_name(&root, branch)?;
     let mut args = vec!["switch", "--no-overwrite-ignore"];
@@ -467,7 +497,31 @@ pub fn checkout(cwd: &Path, branch: &str, create: bool) -> Result<(), String> {
     } else {
         existing_target(&root, branch)?
     });
-    text(&root, &args).map(drop)
+    let left = leave && leave_changes(&root)?;
+    let switched = text(&root, &args).map(drop);
+    if let (Err(refusal), true) = (&switched, left) {
+        pop_stash(&root, "stash@{0}").map_err(|failure| format!("{refusal}\nYour changes are still in the stash: {failure}"))?;
+    }
+    switched
+}
+
+/// How many files were left on the current branch by a switch; the newest stash counts.
+pub fn stashed(cwd: &Path) -> Result<usize, String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    let Some(stash) = stash_of(&root, &current_branch(&root)?)? else {
+        return Ok(0);
+    };
+    // Older git cannot show the untracked files of a stash, which are kept in its third parent.
+    let tracked = text(&root, &["stash", "show", "--name-only", &stash])?.lines().count();
+    let untracked = text(&root, &["ls-tree", "-r", "--name-only", &format!("{stash}^3")]).map_or(0, |files| files.lines().count());
+    Ok(tracked + untracked)
+}
+
+/// Brings back the changes left on the current branch. Git keeps them if they conflict.
+pub fn restore_stash(cwd: &Path) -> Result<(), String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    let stash = stash_of(&root, &current_branch(&root)?)?.ok_or("there is nothing left on this branch")?;
+    pop_stash(&root, &stash)
 }
 
 #[tauri::command(async)]
@@ -476,8 +530,18 @@ pub fn git_branches(cwd: String) -> Result<BranchList, String> {
 }
 
 #[tauri::command(async)]
-pub fn git_checkout_branch(cwd: String, branch: String, create: bool) -> Result<(), String> {
-    checkout(Path::new(&cwd), &branch, create)
+pub fn git_checkout_branch(cwd: String, branch: String, create: bool, leave: bool) -> Result<(), String> {
+    checkout(Path::new(&cwd), &branch, create, leave)
+}
+
+#[tauri::command(async)]
+pub fn git_stashed(cwd: String) -> Result<usize, String> {
+    stashed(Path::new(&cwd))
+}
+
+#[tauri::command(async)]
+pub fn git_restore_stash(cwd: String) -> Result<(), String> {
+    restore_stash(Path::new(&cwd))
 }
 
 #[tauri::command(async)]
@@ -686,7 +750,7 @@ pub(crate) mod tests {
     #[test]
     fn each_side_of_a_file_has_its_own_diff() {
         let dir = init("diff");
-        write(&dir, "sub/a*.txt", "one\n");
+        write(&dir, "sub/a*.txt", "base\n");
         write(&dir, "sub/ab.txt", "other\n");
         commit_all(&dir);
         write(&dir, "sub/a*.txt", "one\nstaged\n");
@@ -782,7 +846,7 @@ pub(crate) mod tests {
         run(&dir, &["branch", "other"]);
         write(&dir, "a", "edited\n");
 
-        checkout(&dir, "other", false).expect("switch");
+        checkout(&dir, "other", false, false).expect("switch");
 
         assert_eq!(current(&dir), "other");
         assert_eq!(fs::read_to_string(dir.join("a")).expect("a"), "edited\n");
@@ -797,7 +861,7 @@ pub(crate) mod tests {
         run(&dir, &["switch", "-q", "main"]);
         write(&dir, "a", "mine\n");
 
-        let error = checkout(&dir, "other", false).expect_err("refused");
+        let error = checkout(&dir, "other", false, false).expect_err("refused");
 
         assert!(error.contains("overwritten"), "{error}");
         assert_eq!(current(&dir), "main");
@@ -805,13 +869,94 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn leaving_changes_puts_them_aside_on_the_branch_they_were_made_on() {
+        let dir = committed("leave-changes");
+        run(&dir, &["branch", "other"]);
+        write(&dir, "a", "edited\n");
+        write(&dir, "new", "untracked\n");
+
+        checkout(&dir, "other", false, true).expect("switch");
+
+        assert_eq!(current(&dir), "other");
+        assert_eq!(fs::read_to_string(dir.join("a")).expect("a"), "base\n");
+        assert!(!dir.join("new").exists());
+        assert_eq!(stashed(&dir).expect("count"), 0, "not on main any more");
+
+        checkout(&dir, "main", false, false).expect("back");
+        assert_eq!(stashed(&dir).expect("count"), 2);
+
+        restore_stash(&dir).expect("restore");
+        assert_eq!(fs::read_to_string(dir.join("a")).expect("a"), "edited\n");
+        assert_eq!(fs::read_to_string(dir.join("new")).expect("new"), "untracked\n");
+        assert_eq!(stashed(&dir).expect("count"), 0);
+    }
+
+    #[test]
+    fn a_refused_switch_gives_the_left_changes_back() {
+        let dir = committed("leave-refused");
+        write(&dir, "a", "mine\n");
+
+        let error = checkout(&dir, "missing", false, true).expect_err("refused");
+
+        assert!(!error.is_empty());
+        assert_eq!(fs::read_to_string(dir.join("a")).expect("a"), "mine\n");
+        assert_eq!(stashed(&dir).expect("count"), 0);
+    }
+
+    #[test]
+    fn restoring_keeps_what_was_staged() {
+        let dir = committed("leave-staged");
+        run(&dir, &["branch", "other"]);
+        write(&dir, "a", "edited\n");
+        run(&dir, &["add", "a"]);
+        checkout(&dir, "other", false, true).expect("switch");
+        checkout(&dir, "main", false, false).expect("back");
+
+        restore_stash(&dir).expect("restore");
+
+        let file = read_status(&dir).files.into_iter().find(|file| file.path == "a").expect("a");
+        assert!(file.staged.is_some(), "still staged");
+        assert!(file.unstaged.is_none(), "not also unstaged");
+    }
+
+    #[test]
+    fn a_switch_refused_after_the_changes_were_put_aside_gives_them_back() {
+        let dir = committed("leave-worktree");
+        run(&dir, &["branch", "other"]);
+        let elsewhere = empty_dir("leave-worktree-other").join("tree");
+        run(&dir, &["worktree", "add", "-q", elsewhere.to_str().expect("path"), "other"]);
+        write(&dir, "a", "mine\n");
+        write(&dir, "new", "untracked\n");
+
+        let error = checkout(&dir, "other", false, true).expect_err("in use elsewhere");
+
+        assert!(!error.is_empty());
+        assert_eq!(current(&dir), "main");
+        assert_eq!(fs::read_to_string(dir.join("a")).expect("a"), "mine\n");
+        assert_eq!(fs::read_to_string(dir.join("new")).expect("new"), "untracked\n");
+        assert_eq!(stashed(&dir).expect("count"), 0);
+    }
+
+    #[test]
+    fn another_branchs_stash_is_not_offered_here() {
+        let dir = committed("leave-other");
+        run(&dir, &["branch", "other"]);
+        write(&dir, "a", "edited\n");
+        checkout(&dir, "other", false, true).expect("switch");
+
+        let error = restore_stash(&dir).expect_err("nothing here");
+
+        assert!(error.contains("nothing"), "{error}");
+    }
+
+    #[test]
     fn a_new_branch_is_created_once() {
         let dir = committed("create-branch");
 
-        checkout(&dir, "feature/new", true).expect("create");
+        checkout(&dir, "feature/new", true, false).expect("create");
         assert_eq!(current(&dir), "feature/new");
 
-        let error = checkout(&dir, "main", true).expect_err("it exists");
+        let error = checkout(&dir, "main", true, false).expect_err("it exists");
         assert!(error.contains("already exists"), "{error}");
         assert_eq!(current(&dir), "feature/new");
     }
@@ -824,7 +969,7 @@ pub(crate) mod tests {
 
         for name in ["-", "-x", "--force", "--detach", "a..b", "with space", "@{-1}", "@", ""] {
             for create in [false, true] {
-                assert!(checkout(&dir, name, create).is_err(), "{name:?} {create}");
+                assert!(checkout(&dir, name, create, false).is_err(), "{name:?} {create}");
             }
         }
         assert_eq!(current(&dir), "main");
@@ -836,12 +981,12 @@ pub(crate) mod tests {
         let dir = committed("track-remote");
         with_remote(&dir);
 
-        checkout(&dir, "origin/topic", false).expect("track");
+        checkout(&dir, "origin/topic", false, false).expect("track");
         assert_eq!(current(&dir), "topic");
         assert_eq!(read_status(&dir).upstream.as_deref(), Some("origin/topic"));
 
         run(&dir, &["switch", "-q", "main"]);
-        checkout(&dir, "origin/topic", false).expect("the local one already exists");
+        checkout(&dir, "origin/topic", false, false).expect("the local one already exists");
         assert_eq!(current(&dir), "topic");
     }
 
@@ -857,9 +1002,9 @@ pub(crate) mod tests {
         let main = text(&dir, &["rev-parse", "main"]).expect("main");
         run(&dir, &["update-ref", "refs/remotes/origin/-Cmain", "HEAD"]);
 
-        assert!(checkout(&dir, "origin/-Cmain", false).is_err(), "no local one");
+        assert!(checkout(&dir, "origin/-Cmain", false, false).is_err(), "no local one");
         run(&dir, &["update-ref", "refs/heads/-Cmain", "HEAD"]);
-        assert!(checkout(&dir, "origin/-Cmain", false).is_err(), "a local one");
+        assert!(checkout(&dir, "origin/-Cmain", false, false).is_err(), "a local one");
 
         assert_eq!(text(&dir, &["rev-parse", "main"]).expect("main"), main);
         assert_eq!(current(&dir), "dev");
@@ -878,7 +1023,7 @@ pub(crate) mod tests {
         write(&dir, "local.conf", "mine\n");
 
         for branch in ["other", "origin/settings"] {
-            let error = checkout(&dir, branch, false).expect_err("refused");
+            let error = checkout(&dir, branch, false, false).expect_err("refused");
             assert!(error.contains("overwritten"), "{branch}: {error}");
         }
         assert_eq!(current(&dir), "main");
@@ -891,10 +1036,10 @@ pub(crate) mod tests {
         with_remote(&dir);
         run(&dir, &["remote", "add", "upstream", "/elsewhere"]);
         run(&dir, &["update-ref", "refs/remotes/upstream/topic", "HEAD"]);
-        checkout(&dir, "origin/topic", false).expect("track origin");
+        checkout(&dir, "origin/topic", false, false).expect("track origin");
         run(&dir, &["switch", "-q", "main"]);
 
-        let error = checkout(&dir, "upstream/topic", false).expect_err("another one");
+        let error = checkout(&dir, "upstream/topic", false, false).expect_err("another one");
 
         assert!(error.contains("does not track 'upstream/topic'"), "{error}");
         assert_eq!(current(&dir), "main");

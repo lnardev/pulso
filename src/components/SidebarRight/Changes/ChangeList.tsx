@@ -1,12 +1,22 @@
-import { ChevronDown, ChevronRight, Minus, Plus, Undo2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Minus, Plus, SquareArrowRight, SquareDot, SquareMinus, SquarePlus, SquareX, Undo2, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { type Change, CHANGE_MARKS, type ChangeNode, canDiscard, canStage, canUnstage, pathsIn, selectionOf, toggled } from "../../../lib/changes";
-import type { ChangedFile } from "../../../lib/tauri";
+import { type Change, type ChangeGroup, canDiscard, canStage, canUnstage, selectionOf, toggled } from "../../../lib/changes";
+import type { ChangedFile, ChangeKind } from "../../../lib/tauri";
 import { Indent } from "../Indent";
 import { LineCounts } from "./LineCounts";
 
 /** The middle of the arrow of a folder: the padding of its row, then half the arrow. */
 const ARROW = 16 + 7;
+
+/** The square at the end of a row: what happened to the file, and in which colour. */
+const STATUS: Record<ChangeKind, { Icon: LucideIcon; color: string }> = {
+  modified: { Icon: SquareDot, color: "text-amber-400" },
+  added: { Icon: SquarePlus, color: "text-green-400" },
+  untracked: { Icon: SquarePlus, color: "text-green-400" },
+  deleted: { Icon: SquareMinus, color: "text-red-400" },
+  renamed: { Icon: SquareArrowRight, color: "text-sky-400" },
+  conflicted: { Icon: SquareX, color: "text-red-400" },
+};
 
 /** What a row can do to its file. */
 export interface FileActions {
@@ -39,45 +49,42 @@ export function TickBox({ label, paths, actions }: { label: string; paths: strin
   );
 }
 
-interface Actions {
-  files: FileActions;
-  closed: ReadonlySet<string>;
-  toggle: (path: string) => void;
-  select: (path: string) => void;
-}
-
-/** The changed files by folder. Folders start open. */
-export function ChangeTree({ nodes, onSelect, actions }: { nodes: ChangeNode[]; onSelect: (path: string) => void; actions: FileActions }) {
+/** The changed files by the whole folder they are in. Folders start open. */
+export function ChangeList({ groups, onSelect, actions }: { groups: ChangeGroup[]; onSelect: (path: string) => void; actions: FileActions }) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
 
-  const toggle = (path: string): void => setClosed((current) => toggled(current, path));
+  const toggle = (folder: string): void => setClosed((current) => toggled(current, folder));
 
-  return <Level nodes={nodes} actions={{ files: actions, closed, toggle, select: onSelect }} />;
-}
-
-function Level({ nodes, actions }: { nodes: ChangeNode[]; actions: Actions }) {
   return (
     <ul>
-      {nodes.map((node) =>
-        node.kind === "file" ? (
-          <li key={node.change.file.path}>
-            <FileRow name={node.name} change={node.change} select={actions.select} actions={actions.files} />
-          </li>
+      {groups.map((group) =>
+        group.folder === "" ? (
+          group.changes.map((change) => (
+            <li key={change.file.path}>
+              <FileRow name={nameOf(change.file.path)} change={change} select={onSelect} actions={actions} />
+            </li>
+          ))
         ) : (
-          <li key={node.path}>
+          <li key={group.folder}>
             <div className="flex items-center pl-4 hover:bg-hover">
-              <TickBox label={`Include folder ${node.path}`} paths={pathsIn(node)} actions={actions.files} />
-              <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-2.5 pr-4 text-left text-base" aria-expanded={!actions.closed.has(node.path)} onClick={() => actions.toggle(node.path)}>
-                {actions.closed.has(node.path) ? <ChevronRight size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
-                <span className="truncate">{node.name}</span>
+              <TickBox label={`Include folder ${group.folder}`} paths={group.changes.map((change) => change.file.path)} actions={actions} />
+              <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-2.5 pr-4 text-left text-base" aria-expanded={!closed.has(group.folder)} title={group.folder} onClick={() => toggle(group.folder)}>
+                {closed.has(group.folder) ? <ChevronRight size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                <span className="truncate">{group.folder}</span>
                 <span className="ml-auto pl-2">
-                  <LineCounts added={node.added} removed={node.removed} />
+                  <LineCounts added={group.added} removed={group.removed} />
                 </span>
               </button>
             </div>
-            {!actions.closed.has(node.path) && (
+            {!closed.has(group.folder) && (
               <Indent arrow={ARROW}>
-                <Level nodes={node.children} actions={actions} />
+                <ul>
+                  {group.changes.map((change) => (
+                    <li key={change.file.path}>
+                      <FileRow name={nameOf(change.file.path)} change={change} select={onSelect} actions={actions} />
+                    </li>
+                  ))}
+                </ul>
               </Indent>
             )}
           </li>
@@ -87,8 +94,12 @@ function Level({ nodes, actions }: { nodes: ChangeNode[]; actions: Actions }) {
   );
 }
 
+/** The last name of a path; an untracked folder, reported as `name/`, keeps its name. */
+const nameOf = (path: string): string => path.replace(/\/$/, "").split("/").pop() ?? path;
+
 function FileRow({ name, change, select, actions }: { name: string; change: Change; select: (path: string) => void; actions: FileActions }) {
   const { file, added, removed, counted } = change;
+  const status = STATUS[file.kind];
   const label = file.oldPath ? `${file.oldPath} → ${name}` : name;
   const act = (title: string, Icon: typeof Plus, shown: boolean, run: (file: ChangedFile) => void) =>
     shown && (
@@ -98,12 +109,9 @@ function FileRow({ name, change, select, actions }: { name: string; change: Chan
     );
 
   return (
-    <div className="group flex items-center pl-4 hover:bg-hover">
+    <div data-change className="group flex items-center pl-4 hover:bg-hover">
       <TickBox label={`Include ${file.path}`} paths={[file.path]} actions={actions} />
       <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-2.5 pr-2 text-left text-base" title={file.path} onClick={() => select(file.path)}>
-        <span title={file.kind} className={`w-4 shrink-0 font-mono text-sm ${file.kind === "conflicted" ? "text-red-400" : "text-muted"}`}>
-          {CHANGE_MARKS[file.kind]}
-        </span>
         <span className="truncate">{label}</span>
         {counted && (
           <span className="ml-auto pl-2">
@@ -115,6 +123,10 @@ function FileRow({ name, change, select, actions }: { name: string; change: Chan
         {act("Discard changes", Undo2, canDiscard(file), actions.discard)}
         {act("Unstage", Minus, canUnstage(file), actions.unstage)}
         {act("Stage", Plus, canStage(file), actions.stage)}
+      </span>
+      <span title={file.kind} className="mr-3 flex shrink-0">
+        <status.Icon data-status size={14} aria-hidden className={status.color} />
+        <span className="sr-only">{file.kind}</span>
       </span>
     </div>
   );
