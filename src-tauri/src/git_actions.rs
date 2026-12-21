@@ -7,9 +7,11 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use serde::Deserialize;
 use tauri::State;
 
-use crate::git::{git_command, has_ref, repository, spec, status, text, ChangeKind, ChangedFile};
+use crate::line_pick::apply_selection;
+use crate::git::{diff_head, git_command, has_ref, repository, spec, status, text, ChangeKind, ChangedFile};
 use crate::process::Running;
 use crate::pty::PtyManager;
 
@@ -220,13 +222,18 @@ impl Repo {
 
     /// Commits from an index of its own, holding `HEAD` plus the chosen entries,
     /// so that what else is staged stays out of the commit and in the index.
-    fn commit_apart(&self, chosen: &[&ChangedFile], message: &str) -> Result<String, String> {
+    fn commit_apart(&self, chosen: &[&ChangedFile], picks: &[Pick], message: &str) -> Result<String, String> {
         let name = format!("pulso-index-{}-{}", std::process::id(), INDEXES.fetch_add(1, Ordering::Relaxed));
         let path = text(&self.root, &["rev-parse", "--git-path", &name])?;
         let index = Scratch(self.root.join(path.trim_end()));
         let base = if self.resolves("HEAD") { "HEAD" } else { "--empty" };
         self.indexed(&index.0, &["read-tree", base], None)?;
         self.copy_entries(&index.0, chosen)?;
+        for pick in picks {
+            let blob = self.local(&["hash-object", "-w", "--stdin"], Some(pick.content.clone()))?;
+            let entry = format!("{},{},{}", pick.mode, blob.trim_end(), pick.path);
+            self.indexed(&index.0, &["update-index", "--add", "--cacheinfo", &entry], None)?;
+        }
         self.indexed(&index.0, &["commit", "-F", "-"], Some(message.to_string()))
     }
 
@@ -251,25 +258,65 @@ impl Repo {
         self.indexed(index, &["update-index", "-z", "--index-info"], Some(entries)).map(drop)
     }
 
-    /// Commits the chosen files and only them, whatever else is staged.
-    pub fn commit(&self, paths: &[String], message: &str) -> Result<String, String> {
+    /// The content a file of `partial` has in the commit: the last commit's, with only the
+    /// chosen changes of its diff. Refused unless the file is still as the diff showed it.
+    fn pick(&self, partial: &PartialFile) -> Result<Pick, String> {
+        let name = &partial.path;
+        let fresh = diff_head(&self.root, name)?;
+        if fresh != partial.diff {
+            return Err(format!("'{name}' changed since its lines were chosen: look at it again"));
+        }
+        if fresh.contains("\nBinary files ") || fresh.ends_with("diff cut at 2 MiB\n") {
+            return Err(format!("the lines of '{name}' cannot be chosen: it is binary or too large"));
+        }
+        let listed = text(&self.root, &["ls-tree", "-z", "HEAD", "--", name])?;
+        let mode = listed.split(' ').next().filter(|mode| ["100644", "100755"].contains(mode));
+        let mode = mode.ok_or_else(|| format!("'{name}' is not a plain file of the last commit"))?;
+        let held = git_command(&self.root).args(["cat-file", "blob", &format!("HEAD:{name}")]).output().map_err(|error| error.to_string())?;
+        let old = String::from_utf8(held.stdout).map_err(|_| format!("the lines of '{name}' cannot be chosen: it is not UTF-8 text"))?;
+        let skipped: HashSet<u32> = partial.skipped.iter().copied().collect();
+        let content = apply_selection(&old, &fresh, &skipped)?;
+        Ok(Pick { path: name.clone(), mode: mode.to_string(), content })
+    }
+
+    /// Commits the chosen files; those named in `partial` with only the changes picked in
+    /// them. What was left out stays in the working tree as changes not yet staged.
+    pub fn commit_picking(&self, paths: &[String], partial: &[PartialFile], message: &str) -> Result<String, String> {
         if paths.is_empty() || message.trim().is_empty() {
             return Err("choose files and write a message".to_string());
         }
         let files = status(&self.root)?.ok_or("not a git repository")?.files;
         let chosen = chosen(&files, paths)?;
         self.require_resolved(&chosen)?;
+        let picked: HashSet<&str> = partial.iter().map(|file| file.path.as_str()).collect();
+        if let Some(name) = picked.iter().find(|name| !chosen.iter().any(|file| file.path == **name && file.kind == ChangeKind::Modified)) {
+            return Err(format!("the lines of '{name}' cannot be chosen: it is not a changed file of the commit"));
+        }
+        // With both sides the index may hold a version found nowhere else, which the commit would drop.
+        if let Some(file) = chosen.iter().find(|file| picked.contains(file.path.as_str()) && file.staged.is_some() && file.unstaged.is_some()) {
+            return Err(format!("'{}' has staged and unstaged changes: stage or unstage it first", file.path));
+        }
+        let picks = partial.iter().map(|file| self.pick(file)).collect::<Result<Vec<_>, _>>()?;
+        let whole: Vec<&ChangedFile> = chosen.iter().copied().filter(|file| !picked.contains(file.path.as_str())).collect();
         let taken: HashSet<&str> = chosen.iter().map(|file| file.path.as_str()).collect();
-        let apart = files.iter().any(|file| file.staged.is_some() && !taken.contains(file.path.as_str()));
+        let apart = !picks.is_empty() || files.iter().any(|file| file.staged.is_some() && !taken.contains(file.path.as_str()));
         // Git cannot conclude these with part of what they staged.
         if apart && ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].iter().any(|head| self.resolves(head)) {
             return Err("a merge, cherry-pick or revert is under way: tick every staged file to commit it".to_string());
         }
-        self.stage(&chosen)?;
-        if apart {
-            return self.commit_apart(&chosen, message);
+        self.stage(&whole)?;
+        if !apart {
+            return self.local(&["commit", "-F", "-"], Some(message.to_string()));
         }
-        self.local(&["commit", "-F", "-"], Some(message.to_string()))
+        let committed = self.commit_apart(&whole, &picks, message)?;
+        // The index still holds what it held before: bring it to the commit, so that what was
+        // not picked shows as a change that is not staged.
+        let names: Vec<String> = picks.iter().map(|pick| spec(&pick.path)).collect();
+        // The commit is made by now: a failure here is told, not turned into a failed commit.
+        match self.in_batches(&["reset", "-q", "--"], &names) {
+            Ok(()) => Ok(committed),
+            Err(error) => Ok(format!("{committed}\nthe index could not be brought up to date: {error}")),
+        }
     }
 
     /// Stages the working tree side of the chosen files, and only them.
@@ -499,6 +546,22 @@ pub fn git_last_fetched(cwd: String) -> Result<Option<i64>, String> {
     last_fetched(Path::new(&cwd))
 }
 
+/// The lines picked in a file: what its diff was when they were chosen, and the changes left out.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartialFile {
+    pub path: String,
+    pub diff: String,
+    pub skipped: Vec<u32>,
+}
+
+/// A file as the commit will hold it.
+struct Pick {
+    path: String,
+    mode: String,
+    content: String,
+}
+
 /// Actions wait for hooks and for the network, so they run on their own threads.
 async fn act(
     running: State<'_, Running>,
@@ -524,8 +587,9 @@ pub async fn git_commit(
     cwd: String,
     paths: Vec<String>,
     message: String,
+    partial: Option<Vec<PartialFile>>,
 ) -> Result<String, String> {
-    act(running, manager, cwd, move |repo| repo.commit(&paths, &message)).await
+    act(running, manager, cwd, move |repo| repo.commit_picking(&paths, &partial.unwrap_or_default(), &message)).await
 }
 
 #[tauri::command]
@@ -771,7 +835,7 @@ mod tests {
         run(&dir, &["add", "staged-before"]);
         write(&dir, "-new*", "new\n");
 
-        repo(&dir).commit(&paths(&["a", "-new*"]), "two files").expect("commit");
+        repo(&dir).commit_picking(&paths(&["a", "-new*"]), &[], "two files").expect("commit");
 
         assert_eq!(last_changes(&dir), "A\t-new*\nM\ta");
         assert_eq!(pending(&dir), ["staged-before"]);
@@ -784,7 +848,7 @@ mod tests {
         write(&dir, "staged-before", "kept in the index\n");
         run(&dir, &["add", "staged-before"]);
 
-        repo(&dir).commit(&paths(&["a", "a"]), "one file").expect("commit");
+        repo(&dir).commit_picking(&paths(&["a", "a"]), &[], "one file").expect("commit");
 
         assert_eq!(last_changes(&dir), "M\ta");
         assert_eq!(pending(&dir), ["staged-before"]);
@@ -802,7 +866,7 @@ mod tests {
         std::fs::remove_file(dir.join("removed")).expect("remove");
         write(&dir, "other", "left alone\n");
 
-        repo(&dir).commit(&paths(&["new name", "gone", "removed"]), "move").expect("commit");
+        repo(&dir).commit_picking(&paths(&["new name", "gone", "removed"]), &[], "move").expect("commit");
 
         assert_eq!(last_changes(&dir), "D\tgone\nA\tnew name\nD\told name\nD\tremoved");
         assert_eq!(pending(&dir), ["other"]);
@@ -814,7 +878,7 @@ mod tests {
         write(&dir, "folder/a", "a\n");
         let message = "Subject\n\n# not a comment\n$(touch nothing) \"quoted\"";
 
-        repo(&dir).commit(&paths(&["folder/a"]), message).expect("commit");
+        repo(&dir).commit_picking(&paths(&["folder/a"]), &[], message).expect("commit");
 
         assert_eq!(git(&dir, &["log", "-1", "--format=%B"]), message);
     }
@@ -825,9 +889,9 @@ mod tests {
         write(&dir, "a", "edited\n");
         let repo = repo(&dir);
 
-        assert!(repo.commit(&[], "message").is_err());
-        assert!(repo.commit(&paths(&["a"]), "  \n ").is_err());
-        let error = repo.commit(&paths(&["a", "missing"]), "message").expect_err("unknown");
+        assert!(repo.commit_picking(&[], &[], "message").is_err());
+        assert!(repo.commit_picking(&paths(&["a"]), &[], "  \n ").is_err());
+        let error = repo.commit_picking(&paths(&["a", "missing"]), &[], "message").expect_err("unknown");
 
         assert_eq!(error, "'missing' has no changes");
         assert_eq!(git(&dir, &["rev-list", "--count", "HEAD"]), "1");
@@ -839,7 +903,7 @@ mod tests {
         hook(&dir, "pre-commit", "#!/bin/sh\necho 'lint failed'\nexit 1\n");
         write(&dir, "a", "edited\n");
 
-        let error = repo(&dir).commit(&paths(&["a"]), "message").expect_err("rejected");
+        let error = repo(&dir).commit_picking(&paths(&["a"]), &[], "message").expect_err("rejected");
 
         assert!(error.contains("lint failed"), "{error}");
         assert_eq!(git(&dir, &["rev-list", "--count", "HEAD"]), "1");
@@ -856,11 +920,11 @@ mod tests {
         commit_all(&dir);
         assert!(text(&dir, &["merge", "other"]).is_err());
 
-        let error = repo(&dir).commit(&paths(&["a"]), "merge").expect_err("unresolved");
+        let error = repo(&dir).commit_picking(&paths(&["a"]), &[], "merge").expect_err("unresolved");
         assert_eq!(error, "'a' still has conflict markers");
 
         write(&dir, "a", "both\n");
-        repo(&dir).commit(&paths(&["a"]), "merge").expect("commit");
+        repo(&dir).commit_picking(&paths(&["a"]), &[], "merge").expect("commit");
         assert_eq!(git(&dir, &["rev-list", "--merges", "--count", "HEAD"]), "1");
     }
 
@@ -973,7 +1037,7 @@ mod tests {
         hook(&dir, "pre-commit", "#!/bin/sh\necho \"locale=${LC_ALL:-unset}\"\n");
         write(&dir, "a", "edited\n");
 
-        let said = repo(&dir).commit(&paths(&["a"]), "message").expect("commit");
+        let said = repo(&dir).commit_picking(&paths(&["a"]), &[], "message").expect("commit");
 
         let locale = std::env::var("LC_ALL").unwrap_or_else(|_| "unset".to_string());
         assert!(said.contains(&format!("locale={locale}")), "{said}");
@@ -1124,7 +1188,7 @@ mod tests {
         let mut repo = repo(&dir);
         repo.search_path = Some(format!("{}:/usr/bin:/bin", bin.display()));
 
-        let said = repo.commit(&paths(&["a"]), "message").expect("commit");
+        let said = repo.commit_picking(&paths(&["a"]), &[], "message").expect("commit");
 
         assert!(said.contains("helper ran"), "{said}");
     }
@@ -1143,7 +1207,7 @@ mod tests {
         write(&dir, "local.conf", "new secret\n");
         write(&dir, "a", "left out\n");
 
-        repo(&dir).commit(&paths(&["local.conf"]), "untrack").expect("commit");
+        repo(&dir).commit_picking(&paths(&["local.conf"]), &[], "untrack").expect("commit");
 
         assert_eq!(last_changes(&dir), "D\tlocal.conf");
         assert_eq!(pending(&dir), ["a"]);
@@ -1155,7 +1219,7 @@ mod tests {
         run(&dir, &["mv", "a", "a.example"]);
         write(&dir, "a", "private\n");
 
-        repo(&dir).commit(&paths(&["a.example"]), "rename").expect("commit");
+        repo(&dir).commit_picking(&paths(&["a.example"]), &[], "rename").expect("commit");
 
         assert_eq!(last_changes(&dir), "D\ta\nA\ta.example");
         assert_eq!(pending(&dir), ["a"]);
@@ -1173,7 +1237,7 @@ mod tests {
         run(&dir, &["add", "source", "copy"]);
         write(&dir, "source", &format!("{lines}staged\nnot staged\n"));
 
-        repo(&dir).commit(&paths(&["copy"]), "copy").expect("commit");
+        repo(&dir).commit_picking(&paths(&["copy"]), &[], "copy").expect("commit");
 
         assert_eq!(last_changes(&dir), "A\tcopy");
         assert_eq!(git(&dir, &["show", ":source"]), format!("{lines}staged"));
@@ -1191,7 +1255,7 @@ mod tests {
         write(&dir, "staged", "kept in the index\n");
         run(&dir, &["add", "staged"]);
 
-        repo(&dir).commit(&paths(&["new name", "gone"]), "move").expect("commit");
+        repo(&dir).commit_picking(&paths(&["new name", "gone"]), &[], "move").expect("commit");
 
         assert_eq!(last_changes(&dir), "D\tgone\nA\tnew name\nD\told name");
         assert_eq!(git(&dir, &["status", "--porcelain"]), "A  staged");
@@ -1204,7 +1268,7 @@ mod tests {
         write(&dir, "b", "b\n");
         run(&dir, &["add", "b"]);
 
-        repo(&dir).commit(&paths(&["a"]), "only a").expect("commit");
+        repo(&dir).commit_picking(&paths(&["a"]), &[], "only a").expect("commit");
 
         assert_eq!(git(&dir, &["ls-tree", "--name-only", "HEAD"]), "a");
         assert_eq!(git(&dir, &["status", "--porcelain"]), "A  b");
@@ -1216,7 +1280,7 @@ mod tests {
         std::fs::remove_file(dir.join("a")).expect("remove");
         write(&dir, "a/inner", "left out\n");
 
-        repo(&dir).commit(&paths(&["a"]), "drop a").expect("commit");
+        repo(&dir).commit_picking(&paths(&["a"]), &[], "drop a").expect("commit");
 
         assert_eq!(last_changes(&dir), "D\ta");
         assert_eq!(pending(&dir), ["a/inner"]);
@@ -1230,7 +1294,7 @@ mod tests {
         write(&dir, ".git/info/exclude", "shared/\n");
         write(&dir, "shared/settings", "two\n");
 
-        repo(&dir).commit(&paths(&["shared/settings"]), "settings").expect("commit");
+        repo(&dir).commit_picking(&paths(&["shared/settings"]), &[], "settings").expect("commit");
 
         assert_eq!(last_changes(&dir), "M\tshared/settings");
     }
@@ -1243,7 +1307,7 @@ mod tests {
         run(&inner, &["init", "-q"]);
         run(&inner, &["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "inner"]);
 
-        repo(&dir).commit(&paths(&["inner/"]), "link").expect("commit");
+        repo(&dir).commit_picking(&paths(&["inner/"]), &[], "link").expect("commit");
 
         assert!(git(&dir, &["ls-tree", "HEAD", "inner"]).starts_with("160000 commit"));
     }
@@ -1253,7 +1317,7 @@ mod tests {
         let dir = committed("fix-untrack");
         run(&dir, &["rm", "-q", "--cached", "a"]);
 
-        repo(&dir).commit(&paths(&["a"]), "untrack").expect("commit");
+        repo(&dir).commit_picking(&paths(&["a"]), &[], "untrack").expect("commit");
 
         assert_eq!(last_changes(&dir), "D\ta");
         assert_eq!(read(&dir, "a"), "base\n");
@@ -1275,14 +1339,14 @@ mod tests {
     }
 
     fn assert_left_to_git(dir: &Path) {
-        let error = repo(dir).commit(&paths(&["a"]), "merge").expect_err("unresolved");
+        let error = repo(dir).commit_picking(&paths(&["a"]), &[], "merge").expect_err("unresolved");
         assert_eq!(error, "'a' is in conflict: resolve it and git add it first");
         assert_eq!(read_status(dir).files[0].kind, ChangeKind::Conflicted);
 
         // Keeping our side would leave nothing changed, so it settles on another.
         write(dir, "a", "settled\n");
         run(dir, &["add", "a"]);
-        repo(dir).commit(&paths(&["a"]), "merge").expect("commit");
+        repo(dir).commit_picking(&paths(&["a"]), &[], "merge").expect("commit");
     }
 
     #[test]
@@ -1316,7 +1380,7 @@ mod tests {
         run(&dir, &["add", "other-work"]);
         let before = git(&dir, &["status", "--porcelain"]);
 
-        let error = repo(&dir).commit(&paths(&["a"]), "merge").expect_err("partial");
+        let error = repo(&dir).commit_picking(&paths(&["a"]), &[], "merge").expect_err("partial");
 
         assert!(error.contains("tick every staged file"), "{error}");
         assert_eq!(git(&dir, &["status", "--porcelain"]), before);
@@ -1329,7 +1393,7 @@ mod tests {
         write(&dir, "a", "both\n");
         write(&dir, "notes", "mine\n");
 
-        repo(&dir).commit(&paths(&["a"]), "merge").expect("commit");
+        repo(&dir).commit_picking(&paths(&["a"]), &[], "merge").expect("commit");
 
         assert_eq!(git(&dir, &["rev-list", "--merges", "--count", "HEAD"]), "1");
         assert_eq!(pending(&dir), ["notes"]);
@@ -1470,5 +1534,119 @@ mod tests {
     #[test]
     fn the_last_fetch_of_a_folder_outside_a_repository_is_an_error() {
         assert_eq!(last_fetched(&empty_dir("fetch-none")), Err("not a git repository".to_string()));
+    }
+
+    const TEN: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
+
+    /// A repository whose `ten.txt` has line 2 and line 9 changed: four changes, in two hunks.
+    fn two_edits(name: &str) -> (PathBuf, PartialFile) {
+        let dir = committed(name);
+        write(&dir, "ten.txt", TEN);
+        commit_all(&dir);
+        write(&dir, "ten.txt", &TEN.replace("2\n", "TWO\n").replace("9\n", "NINE\n"));
+        let diff = diff_head(&dir, "ten.txt").expect("diff");
+        (dir, PartialFile { path: "ten.txt".to_string(), diff, skipped: vec![2, 3] })
+    }
+
+    #[test]
+    fn a_commit_takes_only_the_picked_lines_of_a_file() {
+        let (dir, partial) = two_edits("pick-lines");
+
+        repo(&dir).commit_picking(&paths(&["ten.txt"]), &[partial], "line two").expect("commit");
+
+        assert_eq!(git(&dir, &["show", "HEAD:ten.txt"]), TEN.replace("2\n", "TWO\n").trim_end());
+        // The working tree keeps both edits, and the one left out is still to be staged.
+        assert!(fs::read_to_string(dir.join("ten.txt")).expect("read").contains("NINE"));
+        let file = read_status(&dir).files.remove(0);
+        assert_eq!((file.path.as_str(), file.staged.is_none(), file.unstaged.is_some()), ("ten.txt", true, true));
+        assert_eq!(git(&dir, &["diff", "HEAD", "--numstat"]), "1\t1\tten.txt");
+    }
+
+    #[test]
+    fn picking_lines_leaves_other_staged_files_staged_and_whole_files_whole() {
+        let (dir, partial) = two_edits("pick-others");
+        write(&dir, "other", "staged\n");
+        run(&dir, &["add", "other"]);
+        write(&dir, "a", "whole\n");
+
+        repo(&dir).commit_picking(&paths(&["ten.txt", "a"]), &[partial], "mixed").expect("commit");
+
+        assert_eq!(git(&dir, &["show", "HEAD:a"]), "whole");
+        assert_eq!(git(&dir, &["diff", "--cached", "--name-only"]), "other");
+        assert_eq!(last_changes(&dir), "M\ta\nM\tten.txt");
+    }
+
+    #[test]
+    fn what_was_staged_in_a_picked_file_is_not_lost_from_the_working_tree() {
+        let (dir, partial) = two_edits("pick-staged");
+        run(&dir, &["add", "ten.txt"]);
+
+        repo(&dir).commit_picking(&paths(&["ten.txt"]), &[partial], "line two").expect("commit");
+
+        let file = read_status(&dir).files.remove(0);
+        assert!(file.staged.is_none() && file.unstaged.is_some(), "{file:?}");
+        assert!(fs::read_to_string(dir.join("ten.txt")).expect("read").contains("NINE"));
+    }
+
+    #[test]
+    fn lines_chosen_on_a_file_that_changed_since_are_refused() {
+        let (dir, partial) = two_edits("pick-stale");
+        write(&dir, "ten.txt", &TEN.replace("2\n", "ZWEI\n").replace("9\n", "NINE\n"));
+        let before = git(&dir, &["rev-parse", "HEAD"]);
+
+        let result = repo(&dir).commit_picking(&paths(&["ten.txt"]), &[partial], "stale");
+
+        assert!(result.expect_err("refused").contains("changed since"));
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), before);
+    }
+
+    #[test]
+    fn lines_can_only_be_picked_in_a_changed_file_that_was_committed_before() {
+        let dir = committed("pick-kinds");
+        write(&dir, "new.txt", "one\n");
+        let diff = "@@ -0,0 +1 @@\n+one\n".to_string();
+        let partial = PartialFile { path: "new.txt".to_string(), diff, skipped: vec![] };
+
+        assert!(repo(&dir).commit_picking(&paths(&["new.txt"]), &[partial], "new").is_err());
+        let missing = PartialFile { path: "a".to_string(), diff: String::new(), skipped: vec![] };
+        assert!(repo(&dir).commit_picking(&paths(&["new.txt"]), &[missing], "other").is_err());
+    }
+
+    #[test]
+    fn picking_lines_keeps_a_missing_final_newline_and_carriage_returns() {
+        let dir = committed("pick-endings");
+        let old = "one\r\ntwo\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\nlast";
+        write(&dir, "crlf.txt", old);
+        commit_all(&dir);
+        write(&dir, "crlf.txt", &old.replace("one", "ONE").replace("last", "LAST"));
+        let diff = diff_head(&dir, "crlf.txt").expect("diff");
+        // Changes: 0 -one, 1 +ONE, 2 -last, 3 +LAST. Only the first line is taken.
+        let partial = PartialFile { path: "crlf.txt".to_string(), diff, skipped: vec![2, 3] };
+
+        repo(&dir).commit_picking(&paths(&["crlf.txt"]), &[partial], "first line").expect("commit");
+
+        let bytes = git_command(&dir).args(["show", "HEAD:crlf.txt"]).output().expect("git").stdout;
+        assert_eq!(String::from_utf8(bytes).expect("utf-8"), old.replace("one", "ONE"));
+    }
+
+    #[test]
+    fn lines_are_not_picked_in_a_file_with_staged_and_unstaged_changes() {
+        let dir = committed("pick-both-sides");
+        write(&dir, "ten.txt", TEN);
+        commit_all(&dir);
+        write(&dir, "ten.txt", &TEN.replace("2\n", "STAGED\n"));
+        run(&dir, &["add", "ten.txt"]);
+        let staged = git(&dir, &["rev-parse", ":ten.txt"]);
+        write(&dir, "ten.txt", &TEN.replace("2\n", "WORKTREE\n").replace("9\n", "NINE\n"));
+        let diff = diff_head(&dir, "ten.txt").expect("diff");
+        let partial = PartialFile { path: "ten.txt".to_string(), diff, skipped: vec![2, 3] };
+        let before = git(&dir, &["rev-parse", "HEAD"]);
+
+        let result = repo(&dir).commit_picking(&paths(&["ten.txt"]), &[partial], "pick");
+
+        assert!(result.expect_err("refused").contains("stage or unstage"));
+        // Nothing moved: the staged version is still the one in the index.
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), before);
+        assert_eq!(git(&dir, &["rev-parse", ":ten.txt"]), staged);
     }
 }

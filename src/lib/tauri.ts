@@ -234,6 +234,9 @@ export const gitCommitFiles = (cwd: string, hash: string): Promise<CommitFile[]>
 export const gitCommitDiff = (cwd: string, hash: string, filePath: string, oldPath: string | null): Promise<string> =>
   invoke("git_commit_diff", { cwd, hash, filePath, oldPath });
 
+/** The diff of one file from the last commit to the working tree, whatever is staged. */
+export const gitDiffHead = (cwd: string, filePath: string): Promise<string> => invoke("git_diff_head", { cwd, filePath });
+
 export const gitDiff = (cwd: string, filePath: string, staged: boolean): Promise<string> => invoke("git_diff", { cwd, filePath, staged });
 
 /** Stages the working tree side of the files, by path from the repository root. */
@@ -262,9 +265,19 @@ export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean):
   invoke("git_checkout_branch", { cwd, branch, create });
 
 /** Git actions answer with what git printed. The user's hooks run and nothing is forced. */
-/** Commits those files and no others; `message` is kept as written. */
-export const gitCommit = (cwd: string, paths: string[], message: string): Promise<string> =>
-  invoke("git_commit", { cwd, paths, message });
+/** The lines of a file chosen for a commit: the diff they were numbered from, and the changes left out. */
+export interface PartialFile {
+  path: string;
+  diff: string;
+  skipped: number[];
+}
+
+/**
+ * Commits those files and no others; `message` is kept as written. A file in `partial` goes
+ * in with only the changes not left out.
+ */
+export const gitCommit = (cwd: string, paths: string[], message: string, partial: PartialFile[] = []): Promise<string> =>
+  invoke("git_commit", { cwd, paths, message, partial });
 
 /** Reads what `origin` has now. Nothing in the working tree changes. */
 export const gitFetch = (cwd: string): Promise<string> => invoke("git_fetch", { cwd });

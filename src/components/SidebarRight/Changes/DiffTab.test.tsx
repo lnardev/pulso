@@ -4,7 +4,7 @@ import type { GitStatus } from "../../../lib/tauri";
 import { useGitStore } from "../../../store/useGitStore";
 import { DiffTab } from "./DiffTab";
 
-const ipc = vi.hoisted(() => ({ gitDiff: vi.fn(async () => "@@ -0,0 +1 @@\n+new\n") }));
+const ipc = vi.hoisted(() => ({ gitDiffHead: vi.fn(async () => "@@ -0,0 +1 @@\n+new\n") }));
 vi.mock("../../../lib/tauri", () => ipc);
 // Colouring is `DiffCode`'s subject; here each line stays in one piece.
 vi.mock("../../../lib/highlight", () => ({ colorDiff: () => new Promise(() => {}) }));

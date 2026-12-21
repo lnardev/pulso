@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { type ChangeFilter, parseDiff } from "../../../lib/changes";
-import { type ChangedFile, gitDiff } from "../../../lib/tauri";
-import { DiffCode } from "./DiffCode";
+import { type ChangeFilter, changeIds, parseDiff } from "../../../lib/changes";
+import { type ChangedFile, gitDiff, gitDiffHead } from "../../../lib/tauri";
+import { useLineSelection } from "../../../store/useLineSelection";
+import { DiffCode, type Picking } from "./DiffCode";
 
 /** Rendering a whole 2 MiB diff would freeze the panel. */
 const MAX_LINES = 5000;
 
 interface Side {
-  staged: boolean;
+  /** `null` for the whole change from the last commit, whatever is staged. */
+  staged: boolean | null;
   text: string;
 }
+
+/** A modified file, seen whole, has its lines chosen for the commit. */
+const picksLines = (file: ChangedFile, filter: ChangeFilter): boolean => filter === "all" && file.kind === "modified";
 
 function useDiffs(root: string, file: ChangedFile, filter: ChangeFilter): { sides: Side[] | null; error: string | null } {
   const [sides, setSides] = useState<Side[] | null>(null);
@@ -21,7 +26,10 @@ function useDiffs(root: string, file: ChangedFile, filter: ChangeFilter): { side
       ...(file.staged && filter !== "unstaged" ? [true] : []),
       ...(file.unstaged && filter !== "staged" ? [false] : []),
     ];
-    Promise.all(wanted.map(async (staged) => ({ staged, text: await gitDiff(root, file.path, staged) })))
+    const read: Promise<Side[]> = picksLines(file, filter)
+      ? gitDiffHead(root, file.path).then((text) => [{ staged: null, text }])
+      : Promise.all(wanted.map(async (staged) => ({ staged, text: await gitDiff(root, file.path, staged) })));
+    read
       .then((found) => {
         if (!current) return;
         setSides(found);
@@ -38,7 +46,7 @@ function useDiffs(root: string, file: ChangedFile, filter: ChangeFilter): { side
   return { sides, error };
 }
 
-export function DiffLines({ diff, path }: { diff: string; path: string }) {
+export function DiffLines({ diff, path, picking }: { diff: string; path: string; picking?: Picking }) {
   const lines = useMemo(() => parseDiff(diff), [diff]);
   const shown = useMemo(() => lines.slice(0, MAX_LINES), [lines]);
   if (lines.some((line) => line.kind === "meta" && line.text.startsWith("Binary files"))) {
@@ -46,10 +54,25 @@ export function DiffLines({ diff, path }: { diff: string; path: string }) {
   }
   return (
     <>
-      <DiffCode lines={shown} path={path} />
+      <DiffCode lines={shown} path={path} picking={picking} />
       {lines.length > MAX_LINES && <p className="px-3 py-1 text-xs text-muted">Showing the first {MAX_LINES} lines</p>}
     </>
   );
+}
+
+/** The whole change of a file, with a box on each line to take it in or out of the commit. */
+function PickedDiff({ root, file, text }: { root: string; file: ChangedFile; text: string }) {
+  const picked = useLineSelection((state) => state.picks[`${root}\0${file.path}`]);
+  const total = useMemo(() => changeIds(parseDiff(text)).ids.filter((id) => id !== null).length, [text]);
+
+  useEffect(() => {
+    if (total > 0) useLineSelection.getState().show(root, file.path, text, total);
+  }, [root, file.path, text, total]);
+
+  // Until the choice is registered for this very diff, the lines are not offered.
+  const picking: Picking | undefined =
+    picked?.diff === text ? { skipped: picked.skipped, onToggle: (ids) => useLineSelection.getState().toggle(root, file.path, ids) } : undefined;
+  return <DiffLines diff={text} path={file.path} picking={picking} />;
 }
 
 export function DiffView({ root, file, filter }: { root: string; file: ChangedFile; filter: ChangeFilter }) {
@@ -72,7 +95,7 @@ export function DiffView({ root, file, filter }: { root: string; file: ChangedFi
         {sides?.map((side) => (
           <div key={String(side.staged)}>
             {sides.length > 1 && <h3 className="px-3 py-1 text-xs text-muted">{side.staged ? "Staged" : "Unstaged"}</h3>}
-            <DiffLines diff={side.text} path={file.path} />
+            {side.staged === null ? <PickedDiff root={root} file={file} text={side.text} /> : <DiffLines diff={side.text} path={file.path} />}
           </div>
         ))}
       </div>

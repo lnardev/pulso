@@ -9,6 +9,7 @@ mod hooks;
 mod hosting;
 mod ide;
 mod keyboard;
+mod line_pick;
 mod machines;
 mod process;
 mod project;
@@ -76,6 +77,7 @@ pub fn run() {
             project::project_clone,
             git::git_status,
             git::git_diff,
+            git::git_diff_head,
             git::git_branches,
             git::git_checkout_branch,
             history::git_log,

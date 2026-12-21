@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { commitMessage } from "../../../lib/changes";
-import { gitCommit } from "../../../lib/tauri";
+import { gitCommit, type PartialFile } from "../../../lib/tauri";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
+import { useLineSelection } from "../../../store/useLineSelection";
 
 const FIELD = "w-full rounded-md border border-border bg-surface px-2 py-1.5 text-sm";
 
@@ -10,10 +11,12 @@ interface Props {
   branch: string;
   /** The files that go in this commit. */
   paths: string[];
+  /** Of those, the files that go in with only some of their lines. */
+  partial: PartialFile[];
 }
 
 /** The summary and description of a commit, and the button that makes it. A failed commit keeps both. */
-export function CommitBox({ root, branch, paths }: Props) {
+export function CommitBox({ root, branch, paths, partial }: Props) {
   const [summary, setSummary] = useState("");
   const [description, setDescription] = useState("");
   const [failure, setFailure] = useState<string | null>(null);
@@ -22,10 +25,11 @@ export function CommitBox({ root, branch, paths }: Props) {
 
   const commit = async (): Promise<void> => {
     setFailure(null);
-    const done = await useGitStore.getState().run(root, () => gitCommit(root, paths, commitMessage(summary, description)));
+    const done = await useGitStore.getState().run(root, () => gitCommit(root, paths, commitMessage(summary, description), partial));
     if (done) {
       setSummary("");
       setDescription("");
+      useLineSelection.getState().clear(root);
     } else setFailure(useGitStore.getState().runs[root]?.error ?? "The commit failed");
   };
 

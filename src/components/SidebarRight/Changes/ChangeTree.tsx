@@ -13,6 +13,8 @@ export interface FileActions {
   disabled: boolean;
   /** The files left out of the commit. */
   excluded: ReadonlySet<string>;
+  /** The files in it with some of their lines left out. */
+  mixed: ReadonlySet<string>;
   /** Ticks these paths, or unticks them if they all are. */
   tick: (paths: string[]) => void;
   stage: (file: ChangedFile) => void;
@@ -22,7 +24,7 @@ export interface FileActions {
 
 /** The box that puts files in the commit. A folder with only some of them ticked shows a dash. */
 export function TickBox({ label, paths, actions }: { label: string; paths: string[]; actions: FileActions }) {
-  const state = selectionOf(paths, actions.excluded);
+  const state = selectionOf(paths, actions.excluded, actions.mixed);
   return (
     <input
       type="checkbox"

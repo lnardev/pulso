@@ -223,11 +223,33 @@ export const canDiscard = (file: ChangedFile): boolean => file.unstaged !== null
 /** The paths of the files at or under a node. */
 export const pathsIn = (node: ChangeNode): string[] => (node.kind === "file" ? [node.change.file.path] : node.children.flatMap(pathsIn));
 
-/** Whether all, some or none of `paths` are ticked, given what is unticked. */
-export function selectionOf(paths: readonly string[], excluded: ReadonlySet<string>): "all" | "some" | "none" {
-  const ticked = paths.filter((path) => !excluded.has(path)).length;
-  if (ticked === 0) return "none";
-  return ticked === paths.length ? "all" : "some";
+/**
+ * Whether all, some or none of `paths` are ticked, given what is unticked. A ticked file
+ * with some of its lines left out (`partial`) counts as only some.
+ */
+export function selectionOf(paths: readonly string[], excluded: ReadonlySet<string>, partial: ReadonlySet<string> = new Set()): "all" | "some" | "none" {
+  const ticked = paths.filter((path) => !excluded.has(path));
+  if (ticked.length === 0) return "none";
+  return ticked.length === paths.length && !ticked.some((path) => partial.has(path)) ? "all" : "some";
+}
+
+/**
+ * The number of each changed line of a diff, in the order the diff lists them, and for each
+ * hunk (by the index of its header) the numbers of its lines. Other lines have none.
+ */
+export function changeIds(lines: readonly DiffLine[]): { ids: (number | null)[]; hunks: Map<number, number[]> } {
+  const hunks = new Map<number, number[]>();
+  let [count, hunk] = [0, -1];
+  const ids = lines.map((line, index) => {
+    if (line.kind === "hunk") {
+      hunk = index;
+      hunks.set(hunk, []);
+    }
+    if (line.kind !== "add" && line.kind !== "del") return null;
+    hunks.get(hunk)?.push(count);
+    return count++;
+  });
+  return { ids, hunks };
 }
 
 /** The summary, then the description after a blank line. */
