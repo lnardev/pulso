@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { baseName, parentPath } from "./paths";
+import { baseName, parentPath, relativePath } from "./paths";
 
 const on = (system: string): void => {
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue(system);
@@ -32,5 +32,15 @@ describe("paths", () => {
     on("Mac");
     expect(baseName("/")).toBe("/");
     expect(parentPath("notes.md")).toBe("");
+  });
+
+  it("names a path from the folder it is in, and keeps the whole path when it is elsewhere", () => {
+    on("Mac");
+    expect(relativePath("/code/api", "/code/api/src/main.rs")).toBe("src/main.rs");
+    expect(relativePath("/code/api/", "/code/api/src")).toBe("src");
+    expect(relativePath("/code/api", "/code/api")).toBe("");
+    expect(relativePath("/code/api", "/code/apiary/x.md")).toBe("/code/apiary/x.md");
+    on("Windows");
+    expect(relativePath("C:\\code\\api", "C:\\code\\api\\src\\main.rs")).toBe("src\\main.rs");
   });
 });

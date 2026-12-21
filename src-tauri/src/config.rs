@@ -18,6 +18,9 @@ pub struct Workspace {
     pub unread: bool,
     #[serde(default)]
     pub labels: Vec<String>,
+    /// More folders shown beside `path`, such as the other half of a project.
+    #[serde(default)]
+    pub folders: Vec<String>,
 }
 
 /// Another computer, reached over ssh.
@@ -105,6 +108,7 @@ mod tests {
                 pinned: false,
                 unread: false,
                 labels: Vec::new(),
+                folders: Vec::new(),
             }],
             ide: Some("zed".into()),
             shell: Some("/bin/zsh".into()),
@@ -140,6 +144,18 @@ mod tests {
         let old = load(&path).expect("load");
         assert_eq!((old.workspaces[0].pinned, old.workspaces[0].unread), (false, false));
         assert!(old.workspaces[0].labels.is_empty());
+    }
+
+    #[test]
+    fn the_extra_folders_of_a_workspace_are_kept_and_none_in_a_file_that_does_not_say() {
+        let path = temp_dir("folders").join("config.json");
+        let mut config = sample();
+        config.workspaces[0].folders = vec!["/code/web".into(), "/code/docs".into()];
+        save(&path, &config).expect("save");
+        assert_eq!(load(&path), Ok(config));
+
+        fs::write(&path, r#"{"workspaces":[{"id":"w1","name":"api","path":"/a"}]}"#).expect("write");
+        assert!(load(&path).expect("load").workspaces[0].folders.is_empty());
     }
 
     #[test]

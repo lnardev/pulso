@@ -4,7 +4,7 @@ import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from "../lib/
 import { type Direction, paneIds, resizeSplit, splitPane } from "../lib/panes";
 import type { Agent, AppConfig, Machine, PtyLink, Workspace } from "../lib/tauri";
 import { arrange, type Panes, paneOf, panesOf, withPanes } from "./arrange";
-import { baseName } from "../lib/paths";
+import { baseName, relativePath } from "../lib/paths";
 
 export type PanelSide = "left" | "right";
 
@@ -115,6 +115,10 @@ interface AppState extends AppConfig {
   togglePinned: (id: string) => void;
   markUnread: (id: string) => void;
   toggleLabel: (id: string, label: string) => void;
+  /** Shows another folder beside the workspace's own; one it already shows is ignored. */
+  addFolder: (id: string, path: string) => void;
+  /** Stops showing it. The folder itself, and the workspace's own one, are not touched. */
+  removeFolder: (id: string, path: string) => void;
   /** The projects ticked to act on together; `null` outside that mode. */
   selection: string[] | null;
   /** Ticks or unticks a project, starting the selection with it. */
@@ -333,6 +337,18 @@ export const useAppStore = create<AppState>()((set) => {
     set((state) => ({
       workspaces: updateWorkspace(state.workspaces, id, { labels: toggled(state.workspaces.find((workspace) => workspace.id === id)?.labels ?? [], label) }),
     })),
+  addFolder: (id, path) =>
+    set((state) => {
+      const workspace = state.workspaces.find((entry) => entry.id === id);
+      const added = path.trim();
+      const known = workspace && [workspace.path, ...(workspace.folders ?? [])].some((folder) => relativePath(folder, added) === "");
+      return !workspace || !added || known ? {} : { workspaces: updateWorkspace(state.workspaces, id, { folders: [...(workspace.folders ?? []), added] }) };
+    }),
+  removeFolder: (id, path) =>
+    set((state) => {
+      const workspace = state.workspaces.find((entry) => entry.id === id);
+      return workspace?.folders ? { workspaces: updateWorkspace(state.workspaces, id, { folders: workspace.folders.filter((folder) => folder !== path) }) } : {};
+    }),
   selection: null,
   toggleSelected: (id) => set((state) => ({ selection: toggled(state.selection ?? [], id) })),
   endSelection: () => set({ selection: null }),

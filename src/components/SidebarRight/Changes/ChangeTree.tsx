@@ -3,7 +3,7 @@ import { useState } from "react";
 import { type Change, CHANGE_MARKS, type ChangeNode, toggled } from "../../../lib/changes";
 import { LineCounts } from "./LineCounts";
 
-const ROW = "flex w-full items-center gap-1 rounded-md px-1 py-0.5 text-left text-sm hover:bg-hover";
+const ROW = "flex w-full items-center gap-2.5 px-4 py-1.5 text-left text-sm hover:bg-hover";
 
 interface Actions {
   closed: ReadonlySet<string>;
@@ -38,7 +38,7 @@ function Level({ nodes, actions }: { nodes: ChangeNode[]; actions: Actions }) {
               </span>
             </button>
             {!actions.closed.has(node.path) && (
-              <div className="pl-3">
+              <div className="pl-4">
                 <Level nodes={node.children} actions={actions} />
               </div>
             )}
@@ -55,7 +55,7 @@ function FileRow({ name, change, select }: { name: string; change: Change; selec
 
   return (
     <button type="button" className={ROW} title={file.path} onClick={() => select(file.path)}>
-      <span title={file.kind} className={`w-3 shrink-0 font-mono text-xs ${file.kind === "conflicted" ? "text-red-400" : "text-muted"}`}>
+      <span title={file.kind} className={`w-4 shrink-0 font-mono text-xs ${file.kind === "conflicted" ? "text-red-400" : "text-muted"}`}>
         {CHANGE_MARKS[file.kind]}
       </span>
       <span className="truncate">{label}</span>

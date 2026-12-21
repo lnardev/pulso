@@ -23,7 +23,7 @@ export function SidebarRight() {
       {workspace && (
         // Hidden rather than unmounted, so the file tree keeps its open folders.
         <div hidden={view !== "files"} className="flex min-h-0 flex-1 flex-col">
-          <FileTree key={workspace.id} root={workspace.path} />
+          <FileTree key={workspace.id} root={workspace.path} folders={workspace.folders ?? []} workspaceId={workspace.id} />
         </div>
       )}
       {workspace && view !== "files" && (

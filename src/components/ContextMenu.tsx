@@ -11,16 +11,18 @@ interface ItemProps {
   /** Shown at the end: an id, a branch or the keys that do the same. */
   hint?: string;
   disabled?: boolean;
+  /** For what cannot be taken back easily. */
+  danger?: boolean;
   /** Set on an entry that opens a list of its own: whether it is open. */
   expanded?: boolean;
   onPick: () => void;
 }
 
-export function MenuItem({ icon: Icon, label, hint, disabled, expanded, onPick }: ItemProps) {
+export function MenuItem({ icon: Icon, label, hint, disabled, danger, expanded, onPick }: ItemProps) {
   const opens = expanded !== undefined;
   return (
-    <button type="button" role="menuitem" aria-haspopup={opens ? "menu" : undefined} aria-expanded={expanded} disabled={disabled} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 disabled:hover:bg-transparent" onClick={onPick}>
-      <Icon size={14} className="shrink-0 text-muted" aria-hidden />
+    <button type="button" role="menuitem" aria-haspopup={opens ? "menu" : undefined} aria-expanded={expanded} disabled={disabled} className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 disabled:hover:bg-transparent ${danger ? "text-red-400" : ""}`} onClick={onPick}>
+      <Icon size={14} className={`shrink-0 ${danger ? "" : "text-muted"}`} aria-hidden />
       {label}
       {hint && <span className="ml-auto max-w-40 truncate pl-3 font-mono text-xs text-muted">{hint}</span>}
       {opens && <ChevronRight size={14} className="ml-auto text-muted" aria-hidden />}

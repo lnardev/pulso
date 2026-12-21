@@ -25,3 +25,4 @@ pulso-daemon = { path = "daemon" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tauri-plugin-updater = "2"
+trash = "5.4.2"
