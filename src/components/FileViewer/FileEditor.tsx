@@ -13,13 +13,12 @@ interface Props {
   disk: FileText;
   reload: () => void;
   onPoint: (position: Position) => void;
-  onDone: () => void;
 }
 
 const button = "rounded-full border border-border px-3 py-0.5 hover:text-fg disabled:opacity-40 disabled:hover:text-muted";
 
 /** The editor of a text file, which keeps what was typed until it is saved and never writes over what changed on disk. */
-export function FileEditor({ path, disk, reload, onPoint, onDone }: Props) {
+export function FileEditor({ path, disk, reload, onPoint }: Props) {
   const draft = useAppStore((state) => state.drafts[path]);
   const setDraft = useAppStore((state) => state.setDraft);
   // The version on disk that what is typed sits over, and the text the editor started with.
@@ -86,32 +85,31 @@ export function FileEditor({ path, disk, reload, onPoint, onDone }: Props) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-xs text-muted">
-        {(conflict || error) && (
-          <p role="alert" className="min-w-0 truncate text-red-400" title={error ?? undefined}>
-            {error ?? "This file changed on disk since you opened it."}
-          </p>
-        )}
-        {conflict && (
-          <>
-            <button type="button" className={button} onClick={() => void latest(overwrite)}>
-              Overwrite
+      {(draft || conflict || error) && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-xs text-muted">
+          {(conflict || error) && (
+            <p role="alert" className="min-w-0 truncate text-red-400" title={error ?? undefined}>
+              {error ?? "This file changed on disk since you opened it."}
+            </p>
+          )}
+          {conflict && (
+            <>
+              <button type="button" className={button} onClick={() => void latest(overwrite)}>
+                Overwrite
+              </button>
+              <button type="button" className={button} onClick={() => void latest((fresh) => { adopt(fresh); reload(); })}>
+                Reload
+              </button>
+            </>
+          )}
+          {draft && (
+            <button type="button" className={`${button} ml-auto shrink-0`} disabled={busy} onClick={() => void write(base.modified)}>
+              Save
             </button>
-            <button type="button" className={button} onClick={() => void latest((fresh) => { adopt(fresh); reload(); })}>
-              Reload
-            </button>
-          </>
-        )}
-        <div className="ml-auto flex shrink-0 gap-2">
-          <button type="button" className={button} disabled={!draft || busy} onClick={() => void write(base.modified)}>
-            Save
-          </button>
-          <button type="button" className={button} disabled={Boolean(draft)} title={draft ? "Save or reload first" : undefined} onClick={onDone}>
-            Done
-          </button>
+          )}
         </div>
-      </div>
-      <CodeEditor key={start.revision} initial={start.text} onChange={change} onSave={() => void write(base.modified)} onPoint={onPoint} />
+      )}
+      <CodeEditor key={start.revision} initial={start.text} path={path} onChange={change} onSave={() => void write(base.modified)} onPoint={onPoint} />
     </div>
   );
 }

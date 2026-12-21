@@ -47,28 +47,12 @@ export function FileView({ file }: { file: FileTab }) {
 function TextView({ file }: { file: FileTab }) {
   const { content, error, reload } = useFileText(file.path);
   const [position, setPosition] = useState<Position>({ line: 1, column: 1 });
-  const setFileSource = useAppStore((state) => state.setFileSource);
-  // A file left with typed text that is not saved comes back in its editor.
-  const [editing, setEditing] = useState(() => file.path in useAppStore.getState().drafts);
-  // Whether editing took a markdown file from its rendered page to its source.
-  const [flipped, setFlipped] = useState(false);
-  const preview = isMarkdown(file.path) && !file.source && !editing;
-  const edit = (): void => {
-    // A markdown file is edited as it is written.
-    const toSource = isMarkdown(file.path) && !file.source;
-    if (toSource) setFileSource(file.path, true);
-    setFlipped(toSource);
-    setEditing(true);
-  };
-  const done = (): void => {
-    if (flipped) setFileSource(file.path, false);
-    setFlipped(false);
-    setEditing(false);
-  };
+  const draft = useAppStore((state) => state.drafts[file.path]);
+  const preview = isMarkdown(file.path) && !file.source;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <ViewBar file={file} content={content} position={preview ? null : position} onEdit={editing ? undefined : edit} />
+      <ViewBar file={file} content={content} position={preview ? null : position} />
       {error && (
         <p role="alert" className="select-text break-words px-3 py-3 text-sm text-red-400">
           {error}
@@ -76,17 +60,18 @@ function TextView({ file }: { file: FileTab }) {
       )}
       {content && preview && (
         <Suspense fallback={null}>
-          <MarkdownPreview text={content.text} />
+          <MarkdownPreview text={draft?.text ?? content.text} />
         </Suspense>
       )}
-      {content && !preview && !editing && <CodeView text={content.text} path={file.path} onPoint={setPosition} />}
-      {content && editing && <FileEditor path={file.path} disk={content} reload={reload} onPoint={setPosition} onDone={done} />}
+      {/* Text that can be saved as it is opens in the editor; anything else is only shown. */}
+      {content && !preview && content.editable && <FileEditor path={file.path} disk={content} reload={reload} onPoint={setPosition} />}
+      {content && !preview && !content.editable && <CodeView text={content.text} path={file.path} onPoint={setPosition} />}
     </div>
   );
 }
 
 /** What is known about the file, and what can be done with it; `position` is `null` in a preview. */
-function ViewBar({ file, content, position, onEdit }: { file: FileTab; content: FileText | null; position: Position | null; onEdit?: () => void }) {
+function ViewBar({ file, content, position }: { file: FileTab; content: FileText | null; position: Position | null }) {
   return (
     <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-1 text-xs text-muted">
       {content && <Measures content={content} />}
@@ -96,12 +81,7 @@ function ViewBar({ file, content, position, onEdit }: { file: FileTab; content: 
             Ln {position.line}, Col {position.column}
           </span>
         )}
-        {isMarkdown(file.path) && onEdit && <ModeToggle file={file} />}
-        {content?.editable && onEdit && (
-          <button type="button" className="shrink-0 rounded-full border border-border px-3 py-0.5 hover:text-fg" onClick={onEdit}>
-            Edit
-          </button>
-        )}
+        {isMarkdown(file.path) && <ModeToggle file={file} />}
         <OpenFile path={file.path} />
       </div>
     </div>

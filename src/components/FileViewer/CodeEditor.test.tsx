@@ -1,15 +1,28 @@
 import { EditorView } from "@codemirror/view";
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CodeEditor } from "./CodeEditor";
+
+const highlight = vi.hoisted(() => ({ colorFile: vi.fn() }));
+vi.mock("../../lib/highlight", () => highlight);
+
+/** Paints the first word of each line red and the rest white, as a theme would. */
+highlight.colorFile.mockImplementation(async (text: string) => ({
+  background: "#101010",
+  foreground: "#eeeeee",
+  lines: text.replaceAll("\r", "").split("\n").map((line) => {
+    const [first, ...rest] = line.split(" ");
+    return [{ content: first, color: "#ff0000" }, ...(rest.length > 0 ? [{ content: ` ${rest.join(" ")}`, color: "#ffffff" }] : [])];
+  }),
+}));
 
 function mount(text = "one\ntwo\n") {
   const onChange = vi.fn();
   const onSave = vi.fn();
   const onPoint = vi.fn();
-  const { container } = render(<CodeEditor initial={text} onChange={onChange} onSave={onSave} onPoint={onPoint} />);
+  const { container } = render(<CodeEditor initial={text} path="a.ts" onChange={onChange} onSave={onSave} onPoint={onPoint} />);
   const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor") as HTMLElement) as EditorView;
-  return { view, onChange, onSave, onPoint, content: container.querySelector(".cm-content") as HTMLElement };
+  return { view, onChange, onSave, onPoint, container, content: container.querySelector(".cm-content") as HTMLElement };
 }
 
 describe("CodeEditor", () => {
@@ -52,5 +65,24 @@ describe("CodeEditor", () => {
     act(() => view.dispatch({ selection: { anchor: 5 } }));
 
     expect(onPoint).toHaveBeenLastCalledWith({ line: 2, column: 2 });
+  });
+
+  it("colours the text with the highlight theme, and keeps the colours of what it did not touch while typing", async () => {
+    const { view, container } = mount("let a\nlet b\n");
+    const reds = () => [...container.querySelectorAll<HTMLElement>(".cm-content span")].filter((span) => span.style.color === "rgb(255, 0, 0)").map((span) => span.textContent);
+
+    await waitFor(() => expect(reds()).toEqual(["let", "let"]));
+
+    act(() => view.dispatch({ changes: { from: 0, insert: "const " } }));
+    // Until it is coloured again, what was already coloured stays so.
+    expect(reds().length).toBeGreaterThan(0);
+    await waitFor(() => expect(reds()).toEqual(["const", "let"]));
+  });
+
+  it("takes the background and the text colour of the theme", async () => {
+    const { container } = mount();
+
+    await waitFor(() => expect((container.firstChild as HTMLElement).style.background).toBe("rgb(16, 16, 16)"));
+    expect((container.firstChild as HTMLElement).style.color).toBe("rgb(238, 238, 238)");
   });
 });

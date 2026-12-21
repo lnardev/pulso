@@ -1,16 +1,13 @@
 import { memo, useMemo } from "react";
-import type { FileColoring, Token } from "../../lib/highlight";
+import type { Token } from "../../lib/highlight";
 import { linesOf } from "../../lib/text";
-import { type Paint, useColoring } from "../../lib/useColoring";
+import { useColoring } from "../../lib/useColoring";
+import { paintFile } from "./paintFile";
 
 export interface Position {
   line: number;
   column: number;
 }
-
-// Loaded when first needed, so the highlighter does not slow down the start.
-const paintFile: Paint<string, FileColoring> = async (text, path, theme, light) =>
-  (await import("../../lib/highlight")).colorFile(text, path, theme, light);
 
 /** Where the caret was left, counted in the text of its line. */
 function caret(): Position | null {

@@ -53,38 +53,42 @@ describe("editing a file", () => {
     ipc.openInIde.mockResolvedValue(undefined);
   });
 
-  it("offers to edit text that can be saved as it is, and not a file that is not UTF-8", async () => {
-    await show(path, onDisk("a\u{fffd}o", 10, false));
-    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  it("opens text that can be saved as it is already in the editor, with nothing to save", async () => {
+    await show();
+
+    expect(editor().value).toBe("one");
+    expect(screen.queryByRole("button", { name: /^(Edit|Done|Save)$/ })).not.toBeInTheDocument();
   });
 
-  it("opens the editor over the text on disk, and leaves it only when nothing is unsaved", async () => {
+  it("shows a file that is not UTF-8 as it is, without an editor", async () => {
+    await show(path, onDisk("a\u{fffd}o", 10, false));
+
+    expect(screen.queryByRole("textbox", { name: "Editor" })).not.toBeInTheDocument();
+    expect(screen.getByText("a\u{fffd}o")).toBeInTheDocument();
+  });
+
+  it("offers to save once something is typed, and takes the offer back when it is undone", async () => {
     await show();
-    await press("Edit");
-    expect(editor().value).toBe("one");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
     type("one!");
     expect(useAppStore.getState().drafts[path]).toEqual({ text: "one!", saved: "one", modified: 10 });
-    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 
     type("one");
     expect(useAppStore.getState().drafts).toEqual({});
-    await press("Done");
-    expect(screen.queryByRole("textbox", { name: "Editor" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   });
 
-  it("saves what was typed over the version it was read from, then lets the editor close", async () => {
+  it("saves what was typed over the version it was read from", async () => {
     writes(20, 21);
     await show();
-    await press("Edit");
     type("two");
 
     await press("Save");
 
     expect(ipc.fsWriteFile).toHaveBeenCalledWith(path, "two", 10);
     expect(useAppStore.getState().drafts).toEqual({});
-    expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     // Saved again from the new version, not from the one it was first read at.
     type("three");
     await press("Save");
@@ -94,7 +98,6 @@ describe("editing a file", () => {
   it("saves with the shortcut of the editor", async () => {
     writes(20);
     await show();
-    await press("Edit");
     type("two");
 
     await act(async () => {
@@ -107,7 +110,6 @@ describe("editing a file", () => {
   it("says why it could not save, and keeps what was typed", async () => {
     ipc.fsWriteFile.mockRejectedValue("cannot write /code/api/a.ts: Permission denied");
     await show();
-    await press("Edit");
     type("two");
 
     await press("Save");
@@ -119,7 +121,6 @@ describe("editing a file", () => {
   it("does not overwrite a file that changed on disk: it offers to write over it or to read it again", async () => {
     ipc.fsWriteFile.mockRejectedValueOnce("this file changed on disk since it was opened");
     await show();
-    await press("Edit");
     type("mine");
     await press("Save");
     expect(await screen.findByRole("alert")).toHaveTextContent("changed on disk");
@@ -136,7 +137,6 @@ describe("editing a file", () => {
   it("reads the file again on Reload, dropping what was typed", async () => {
     ipc.fsWriteFile.mockRejectedValueOnce("this file changed on disk since it was opened");
     await show();
-    await press("Edit");
     type("mine");
     await press("Save");
     await screen.findByRole("alert");
@@ -151,7 +151,6 @@ describe("editing a file", () => {
 
   it("follows a change on disk while nothing was typed, and warns when something was", async () => {
     await show();
-    await press("Edit");
     ipc.fsReadFile.mockResolvedValue(onDisk("changed outside", 50));
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
@@ -169,7 +168,6 @@ describe("editing a file", () => {
 
   it("brings back what was typed when the tab comes forward again", async () => {
     const first = await show();
-    await press("Edit");
     type("kept");
     first.unmount();
 
@@ -179,38 +177,20 @@ describe("editing a file", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
-  it("edits a markdown file as source", async () => {
+  it("edits a markdown file as source, and shows what was typed in its preview", async () => {
     await show("/code/api/notes.md", onDisk("# Title", 10));
-    await press("Edit");
+    expect(screen.queryByRole("textbox", { name: "Editor" })).not.toBeInTheDocument();
 
-    expect(editor().value).toBe("# Title");
-    expect(useAppStore.getState().files[0].source).toBe(true);
-  });
+    await press("Source");
+    type("# Typed title");
+    await press("Preview");
 
-  it("goes back to the rendered page of a markdown file when editing is done", async () => {
-    await show("/code/api/notes.md", onDisk("# Title", 10));
-    await press("Edit");
-
-    await press("Done");
-
-    expect(useAppStore.getState().files[0].source).toBe(false);
-  });
-
-  it("keeps the source view of a markdown file that was already shown as source", async () => {
-    useAppStore.getState().openFile("/code/api/notes.md");
-    useAppStore.getState().setFileSource("/code/api/notes.md", true);
-    await show("/code/api/notes.md", onDisk("# Title", 10));
-    await press("Edit");
-
-    await press("Done");
-
-    expect(useAppStore.getState().files[0].source).toBe(true);
+    expect(await screen.findByRole("heading", { name: "Typed title" })).toBeInTheDocument();
   });
 
   it("will not write over a file that stopped being UTF-8 text while the conflict was open", async () => {
     ipc.fsWriteFile.mockRejectedValueOnce("this file changed on disk since it was opened");
     await show();
-    await press("Edit");
     type("mine");
     await press("Save");
     await screen.findByRole("alert");
@@ -225,7 +205,6 @@ describe("editing a file", () => {
   it("takes an error that only mentions the words as a failure, not as a conflict", async () => {
     ipc.fsWriteFile.mockRejectedValue("cannot write /code/api/changed on disk.txt: Permission denied");
     await show();
-    await press("Edit");
     type("two");
 
     await press("Save");
