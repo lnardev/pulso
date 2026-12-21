@@ -150,6 +150,9 @@ export function parseDiff(diff: string): DiffLine[] {
   });
 }
 
+const isHighSurrogate = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
+const isLowSurrogate = (unit: number): boolean => unit >= 0xdc00 && unit <= 0xdfff;
+
 /** Where two versions of a line differ in the new one, past what they share at both ends. */
 function differing(before: string, after: string): { old: [number, number]; now: [number, number] } | null {
   const shortest = Math.min(before.length, after.length);
@@ -157,6 +160,9 @@ function differing(before: string, after: string): { old: [number, number]; now:
   while (start < shortest && before[start] === after[start]) start++;
   let end = 0;
   while (end < shortest - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  // A character made of two units is changed whole, not cut between them.
+  if (start > 0 && isHighSurrogate(before.charCodeAt(start - 1))) start--;
+  if (end > 0 && isLowSurrogate(before.charCodeAt(before.length - end))) end--;
   // Nothing in common leaves nothing to point at: the whole line is the change.
   if (start === 0 && end === 0) return null;
   return { old: [start, before.length - end], now: [start, after.length - end] };

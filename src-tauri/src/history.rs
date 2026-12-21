@@ -121,7 +121,8 @@ fn parse_numstat(listing: &str) -> HashMap<String, LineStat> {
 pub fn commit_files(cwd: &Path, hash: &str) -> Result<Vec<CommitFile>, String> {
     let root = repository(cwd)?.ok_or("not a git repository")?;
     let hash = checked_hash(hash)?;
-    let show = |flag: &str| text(&root, &["show", "--no-color", "--format=", "-M", "-z", flag, hash]);
+    // A merge is read against its first parent: what it brought into the branch.
+    let show = |flag: &str| text(&root, &["show", "--no-color", "--format=", "-m", "--first-parent", "-M", "-z", flag, hash]);
     let counts = parse_numstat(&show("--numstat")?);
     Ok(parse_name_status(&show("--name-status")?)
         .into_iter()
@@ -139,7 +140,7 @@ pub fn commit_diff(cwd: &Path, hash: &str, path: &str, old_path: Option<&str>) -
     let root = repository(cwd)?.ok_or("not a git repository")?;
     let hash = checked_hash(hash)?;
     let (file, old) = (spec(path), old_path.map(spec));
-    let mut args = vec!["show", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", "-M", hash, "--", &file];
+    let mut args = vec!["show", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", "-m", "--first-parent", "-M", hash, "--", &file];
     args.extend(old.as_deref());
     capped_diff(&root, &args)
 }
@@ -281,5 +282,26 @@ mod tests {
 
         assert!(commit_files(&dir, "--output=/tmp/x").is_err());
         assert!(commit_diff(&dir, "HEAD", "a.txt", None).is_err());
+    }
+
+    #[test]
+    fn a_merge_commit_shows_what_it_brought_in() {
+        let dir = init("history-merge");
+        write(&dir, "a.txt", "1\n");
+        commit(&dir, "base");
+        run(&dir, &["switch", "-q", "-c", "topic"]);
+        write(&dir, "topic.txt", "new\n");
+        commit(&dir, "on topic");
+        run(&dir, &["switch", "-q", "main"]);
+        write(&dir, "main.txt", "other\n");
+        commit(&dir, "on main");
+        run(&dir, &["merge", "-q", "--no-ff", "-m", "merge topic", "topic"]);
+        let hash = log(&dir, 1).expect("log").remove(0).hash;
+
+        let files = commit_files(&dir, &hash).expect("files");
+        let diff = commit_diff(&dir, &hash, "topic.txt", None).expect("diff");
+
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["topic.txt"]);
+        assert!(diff.contains("+new"), "{diff}");
     }
 }

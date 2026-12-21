@@ -202,6 +202,13 @@ describe("inlineChanges", () => {
     expect(found.get(3)).toEqual([3, 4]);
   });
 
+  it("never cuts a character in two, as with emoji that share half of their code", () => {
+    const found = changes("@@ -1 +1 @@\n-x\u{1F600}y\n+x\u{1F601}y\n");
+
+    expect(found.get(1)).toEqual([1, 3]);
+    expect(found.get(2)).toEqual([1, 3]);
+  });
+
   it("leaves a block alone when its sides do not pair up, or a line has nothing in common", () => {
     expect(changes("@@ -1 +1,2 @@\n-a\n+b\n+c\n").size).toBe(0);
     expect(changes("@@ -1 +1 @@\n-abc\n+xyz\n").size).toBe(0);
