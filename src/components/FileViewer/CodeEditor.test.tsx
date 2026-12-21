@@ -85,4 +85,12 @@ describe("CodeEditor", () => {
     await waitFor(() => expect((container.firstChild as HTMLElement).style.background).toBe("rgb(16, 16, 16)"));
     expect((container.firstChild as HTMLElement).style.color).toBe("rgb(238, 238, 238)");
   });
+
+  it("can be typed in and selected although the window turns the selection of text off", () => {
+    mount();
+
+    const styles = [...document.querySelectorAll("style")].map((style) => style.textContent).join("\n");
+    expect(styles).toMatch(/\.cm-content[^{]*\{[^}]*user-select: text/);
+    expect(styles).toMatch(/\.cm-content[^{]*\{[^}]*-webkit-user-select: text/);
+  });
 });

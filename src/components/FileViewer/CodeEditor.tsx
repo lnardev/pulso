@@ -42,7 +42,8 @@ const theme = EditorView.theme({
   "&": { height: "100%", color: "inherit", backgroundColor: "transparent" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.6" },
-  ".cm-content": { caretColor: "currentColor", paddingBlock: "0.5rem" },
+  // The window turns the selection of text off; without this WebKit lets neither a caret nor typing into the editor.
+  ".cm-content": { caretColor: "currentColor", paddingBlock: "0.5rem", userSelect: "text", WebkitUserSelect: "text" },
   ".cm-cursor": { borderLeftColor: "currentColor" },
   ".cm-gutters": { color: "var(--color-muted)", backgroundColor: "transparent", border: "none" },
   ".cm-lineNumbers .cm-gutterElement": { paddingInline: "0 1rem", minWidth: "3.5rem", textAlign: "right" },
