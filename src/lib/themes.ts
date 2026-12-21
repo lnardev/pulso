@@ -98,11 +98,12 @@ function quoted(name: string): string | null {
 }
 
 /** Applies the fonts, weight and sizes of the interface, the rendered text and the code. */
-export function applyType({ uiFont, uiSize, uiWeight, contentSize, fontFamily, fontSize }: Appearance): void {
+export function applyType({ uiFont, uiSize, uiWeight, uiBrightness, contentSize, fontFamily, fontSize }: Appearance): void {
   const code = quoted(fontFamily);
   const variables: Record<string, string | null> = {
     "--ui-font": quoted(uiFont),
     "--ui-weight": String(uiWeight),
+    "--ui-brightness": `${uiBrightness}%`,
     "--font-mono": code && `${code}, ui-monospace, Menlo, monospace`,
     "--text-xs": `${uiSize - 2}px`,
     "--text-sm": `${uiSize}px`,

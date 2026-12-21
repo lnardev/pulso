@@ -101,6 +101,13 @@ describe("SettingsDialog", () => {
     expect(within(screen.getByRole("group", { name: "Interface weight" })).getByText("400")).toBeInTheDocument();
   });
 
+  it("sets how bright the interface text is, without touching the terminal", async () => {
+    await click("Increase text brightness");
+
+    expect(appearance()).toMatchObject({ uiBrightness: 90, fontWeight: 400 });
+    expect(within(screen.getByRole("group", { name: "Text brightness" })).getByText("90%")).toBeInTheDocument();
+  });
+
   it("offers the fonts of this computer, the monospaced ones first for code", async () => {
     await waitFor(() => expect(options(fontSelect("Code font"))).toEqual(["System default", "Cascadia Code", "Menlo", "Inter"]));
     expect(options(fontSelect("Interface font"))).toEqual(["System default", "Cascadia Code", "Inter", "Menlo"]);
