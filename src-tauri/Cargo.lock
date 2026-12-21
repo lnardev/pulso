@@ -2513,7 +2513,7 @@ dependencies = [
 
 [[package]]
 name = "pulso"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "notify",
  "pulso-daemon",
