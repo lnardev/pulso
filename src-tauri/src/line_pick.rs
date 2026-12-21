@@ -11,77 +11,108 @@ fn hunk_start(header: &str) -> Result<usize, String> {
     Ok(if count == 0 { start } else { start.saturating_sub(1) })
 }
 
+const MISFIT: &str = "the diff does not fit the file";
+
+/// The file being rebuilt, and where the walk through the old one and the diff has got to.
+struct Rebuild<'a> {
+    kept: Vec<&'a str>,
+    skipped: &'a HashSet<u32>,
+    out: String,
+    /// The next line of the old file not yet copied or dropped.
+    next: usize,
+    /// The number of the next change.
+    number: u32,
+    /// The kind of the last line of the diff, and whether it went in.
+    last: Option<(char, bool)>,
+}
+
+impl Rebuild<'_> {
+    /// A line that follows one with no newline at its end starts a new line of its own.
+    fn push(&mut self, text: &str) {
+        if !self.out.is_empty() && !self.out.ends_with('\n') {
+            self.out.push('\n');
+        }
+        self.out.push_str(text);
+    }
+
+    /// The old line at `next`, which a context or a removed line stands for.
+    fn old_line(&mut self) -> Result<&str, String> {
+        let text = self.kept.get(self.next).copied().ok_or(MISFIT)?;
+        self.next += 1;
+        Ok(text)
+    }
+
+    /// Copies the old lines before `start`, where a hunk begins.
+    fn copy_to(&mut self, start: usize) -> Result<(), String> {
+        let before: Vec<&str> = self.kept.get(self.next..start).ok_or(MISFIT)?.to_vec();
+        before.into_iter().for_each(|text| self.push(text));
+        self.next = start;
+        self.last = None;
+        Ok(())
+    }
+
+    /// One line of a hunk.
+    fn line(&mut self, line: &str) -> Result<(), String> {
+        match line.chars().next() {
+            Some(' ') => {
+                let text = self.old_line()?.to_string();
+                self.push(&text);
+                self.last = Some((' ', true));
+            }
+            Some('-') => {
+                let text = self.old_line()?.to_string();
+                // A removal left out keeps the old line.
+                let skip = self.skipped.contains(&self.number);
+                if skip {
+                    self.push(&text);
+                }
+                self.last = Some(('-', skip));
+                self.number += 1;
+            }
+            Some('+') => {
+                let take = !self.skipped.contains(&self.number);
+                if take {
+                    self.push(&format!("{}\n", &line[1..]));
+                }
+                self.last = Some(('+', take));
+                self.number += 1;
+            }
+            // The line before has no newline at its end.
+            Some('\\') => {
+                if self.last == Some(('+', true)) {
+                    self.out.pop();
+                }
+            }
+            _ => return Err(MISFIT.to_string()),
+        }
+        Ok(())
+    }
+}
+
 /// `old` with the changes of `diff` applied, except those numbered in `skipped`. The
 /// changes are numbered from 0 in the order the diff lists them. With none skipped the
 /// result is the file the diff leads to; with all skipped, `old`.
 pub fn apply_selection(old: &str, diff: &str, skipped: &HashSet<u32>) -> Result<String, String> {
-    let kept: Vec<&str> = old.split_inclusive('\n').collect();
-    let mut out = String::with_capacity(old.len());
-    let (mut next, mut number) = (0usize, 0u32);
-    let mut last: Option<(char, bool)> = None;
+    let mut rebuild = Rebuild { kept: old.split_inclusive('\n').collect(), skipped, out: String::with_capacity(old.len()), next: 0, number: 0, last: None };
     let mut lines: Vec<&str> = diff.split('\n').collect();
     if lines.last() == Some(&"") {
         lines.pop();
     }
-    // A line that follows one with no newline at its end starts a new line of its own.
-    let push = |out: &mut String, text: &str| {
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(text);
-    };
     let mut inside = false;
     for line in lines {
         if line.starts_with("@@") {
-            let start = hunk_start(line)?;
-            let before = kept.get(next..start).ok_or("the diff does not fit the file")?;
-            before.iter().for_each(|text| push(&mut out, text));
-            next = start;
+            rebuild.copy_to(hunk_start(line)?)?;
             inside = true;
-            last = None;
-            continue;
-        }
-        if !inside {
-            continue;
-        }
-        match line.chars().next() {
-            Some(' ') => {
-                push(&mut out, kept.get(next).ok_or("the diff does not fit the file")?);
-                next += 1;
-                last = Some((' ', true));
-            }
-            Some('-') => {
-                let text = kept.get(next).ok_or("the diff does not fit the file")?;
-                next += 1;
-                let skip = skipped.contains(&number);
-                if skip {
-                    push(&mut out, text);
-                }
-                number += 1;
-                last = Some(('-', skip));
-            }
-            Some('+') => {
-                let take = !skipped.contains(&number);
-                if take {
-                    push(&mut out, &format!("{}\n", &line[1..]));
-                }
-                number += 1;
-                last = Some(('+', take));
-            }
-            Some('\\') => {
-                // The line before has no newline at its end.
-                if last == Some(('+', true)) {
-                    out.pop();
-                }
-            }
-            _ => return Err("the diff does not fit the file".to_string()),
+        } else if inside {
+            rebuild.line(line)?;
         }
     }
-    if let Some(&bad) = skipped.iter().find(|&&id| id >= number) {
+    if let Some(&bad) = skipped.iter().find(|&&id| id >= rebuild.number) {
         return Err(format!("there is no change number {bad}"));
     }
-    kept[next.min(kept.len())..].iter().for_each(|text| push(&mut out, text));
-    Ok(out)
+    let rest: Vec<&str> = rebuild.kept[rebuild.next.min(rebuild.kept.len())..].to_vec();
+    rest.into_iter().for_each(|text| rebuild.push(text));
+    Ok(rebuild.out)
 }
 
 #[cfg(test)]

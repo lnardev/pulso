@@ -230,7 +230,7 @@ impl Repo {
         self.indexed(&index.0, &["read-tree", base], None)?;
         self.copy_entries(&index.0, chosen)?;
         for pick in picks {
-            let blob = text_in(&self.root, &["hash-object", "-w", "--stdin"], &pick.content)?;
+            let blob = self.local(&["hash-object", "-w", "--stdin"], Some(pick.content.clone()))?;
             let entry = format!("{},{},{}", pick.mode, blob.trim_end(), pick.path);
             self.indexed(&index.0, &["update-index", "--add", "--cacheinfo", &entry], None)?;
         }
@@ -292,6 +292,10 @@ impl Repo {
         if let Some(name) = picked.iter().find(|name| !chosen.iter().any(|file| file.path == **name && file.kind == ChangeKind::Modified)) {
             return Err(format!("the lines of '{name}' cannot be chosen: it is not a changed file of the commit"));
         }
+        // With both sides the index may hold a version found nowhere else, which the commit would drop.
+        if let Some(file) = chosen.iter().find(|file| picked.contains(file.path.as_str()) && file.staged.is_some() && file.unstaged.is_some()) {
+            return Err(format!("'{}' has staged and unstaged changes: stage or unstage it first", file.path));
+        }
         let picks = partial.iter().map(|file| self.pick(file)).collect::<Result<Vec<_>, _>>()?;
         let whole: Vec<&ChangedFile> = chosen.iter().copied().filter(|file| !picked.contains(file.path.as_str())).collect();
         let taken: HashSet<&str> = chosen.iter().map(|file| file.path.as_str()).collect();
@@ -308,8 +312,11 @@ impl Repo {
         // The index still holds what it held before: bring it to the commit, so that what was
         // not picked shows as a change that is not staged.
         let names: Vec<String> = picks.iter().map(|pick| spec(&pick.path)).collect();
-        self.in_batches(&["reset", "-q", "--"], &names)?;
-        Ok(committed)
+        // The commit is made by now: a failure here is told, not turned into a failed commit.
+        match self.in_batches(&["reset", "-q", "--"], &names) {
+            Ok(()) => Ok(committed),
+            Err(error) => Ok(format!("{committed}\nthe index could not be brought up to date: {error}")),
+        }
     }
 
     /// Stages the working tree side of the chosen files, and only them.
@@ -553,19 +560,6 @@ struct Pick {
     path: String,
     mode: String,
     content: String,
-}
-
-/// The output of a local git command that reads `input`.
-fn text_in(root: &Path, args: &[&str], input: &str) -> Result<String, String> {
-    let mut child = git_command(root).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|error| error.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        std::io::Write::write_all(&mut stdin, input.as_bytes()).map_err(|error| error.to_string())?;
-    }
-    let output = child.wait_with_output().map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Actions wait for hooks and for the network, so they run on their own threads.
@@ -1633,5 +1627,26 @@ mod tests {
 
         let bytes = git_command(&dir).args(["show", "HEAD:crlf.txt"]).output().expect("git").stdout;
         assert_eq!(String::from_utf8(bytes).expect("utf-8"), old.replace("one", "ONE"));
+    }
+
+    #[test]
+    fn lines_are_not_picked_in_a_file_with_staged_and_unstaged_changes() {
+        let dir = committed("pick-both-sides");
+        write(&dir, "ten.txt", TEN);
+        commit_all(&dir);
+        write(&dir, "ten.txt", &TEN.replace("2\n", "STAGED\n"));
+        run(&dir, &["add", "ten.txt"]);
+        let staged = git(&dir, &["rev-parse", ":ten.txt"]);
+        write(&dir, "ten.txt", &TEN.replace("2\n", "WORKTREE\n").replace("9\n", "NINE\n"));
+        let diff = diff_head(&dir, "ten.txt").expect("diff");
+        let partial = PartialFile { path: "ten.txt".to_string(), diff, skipped: vec![2, 3] };
+        let before = git(&dir, &["rev-parse", "HEAD"]);
+
+        let result = repo(&dir).commit_picking(&paths(&["ten.txt"]), &[partial], "pick");
+
+        assert!(result.expect_err("refused").contains("stage or unstage"));
+        // Nothing moved: the staged version is still the one in the index.
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), before);
+        assert_eq!(git(&dir, &["rev-parse", ":ten.txt"]), staged);
     }
 }
