@@ -25,7 +25,7 @@ describe("confirmAndCloseFile", () => {
   });
 
   it("asks before dropping changes that are not saved, and keeps the file open on a no", async () => {
-    useAppStore.getState().setUnsaved(path, true);
+    useAppStore.getState().setDraft(path, { text: "typed", modified: 1 });
     ipc.confirmCloseUnsaved.mockResolvedValueOnce(false);
 
     await confirmAndCloseFile(path);

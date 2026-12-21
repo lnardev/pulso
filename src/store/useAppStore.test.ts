@@ -310,31 +310,28 @@ describe("terminal names", () => {
   });
 });
 
-describe("unsaved files", () => {
+describe("drafts of files", () => {
   const state = () => useAppStore.getState();
+  const path = "/code/api/a.ts";
 
   beforeEach(() => {
     useAppStore.setState(useAppStore.getInitialState());
     state().addWorkspace("/code/api");
     state().addTab();
-    state().openFile("/code/api/a.ts");
+    state().openFile(path);
   });
 
-  it("remembers which files hold changes that are not saved, and forgets them when saved", () => {
-    state().setUnsaved("/code/api/a.ts", true);
-    expect(state().unsaved).toEqual(["/code/api/a.ts"]);
+  it("keeps the text typed in a file and when its disk copy was read, until it is saved", () => {
+    state().setDraft(path, { text: "typed", modified: 7 });
+    expect(state().drafts[path]).toEqual({ text: "typed", modified: 7 });
 
-    const before = state().unsaved;
-    state().setUnsaved("/code/api/a.ts", true);
-    expect(state().unsaved).toBe(before);
-
-    state().setUnsaved("/code/api/a.ts", false);
-    expect(state().unsaved).toEqual([]);
+    state().setDraft(path, null);
+    expect(state().drafts).toEqual({});
   });
 
-  it("forgets the changes of a file whose tab closes", () => {
-    state().setUnsaved("/code/api/a.ts", true);
-    state().closeFile("/code/api/a.ts");
-    expect(state().unsaved).toEqual([]);
+  it("forgets the draft of a file whose tab closes", () => {
+    state().setDraft(path, { text: "typed", modified: 7 });
+    state().closeFile(path);
+    expect(state().drafts).toEqual({});
   });
 });

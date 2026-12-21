@@ -59,6 +59,11 @@ function freeOrdinal(tabs: readonly TerminalTab[], workspaceId: string | null): 
   return ordinal;
 }
 
+export interface Draft {
+  text: string;
+  modified: number;
+}
+
 export interface FileTab {
   path: string;
   workspaceId: string;
@@ -165,9 +170,10 @@ interface AppState extends AppConfig {
   /** Opens a file of the current workspace in a tab, or brings its tab forward. */
   openFile: (path: string) => void;
   closeFile: (path: string) => void;
-  /** The files with changes typed in their editor that are not on disk yet. */
-  unsaved: string[];
-  setUnsaved: (path: string, unsaved: boolean) => void;
+  /** What was typed in the editor of a file and is not on disk yet, with the `modified` its text was read at. */
+  drafts: Record<string, Draft>;
+  /** `null` drops the draft. */
+  setDraft: (path: string, draft: Draft | null) => void;
   setFileSource: (path: string, source: boolean) => void;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
@@ -278,9 +284,9 @@ const withoutFile = (state: AppState, path: string) => {
   const closing = state.files.find(isFile(path, state.activeWorkspaceId));
   if (!closing) return {};
   const files = state.files.filter((file) => file !== closing);
-  const unsaved = state.unsaved.filter((entry) => entry !== path);
-  if (state.shownFile !== path) return { files, unsaved };
-  return { files, unsaved, shownFile: neighbourOf(state.files, closing)?.path ?? null };
+  const { [path]: _dropped, ...drafts } = state.drafts;
+  if (state.shownFile !== path) return { files, drafts };
+  return { files, drafts, shownFile: neighbourOf(state.files, closing)?.path ?? null };
 };
 
 export const useAppStore = create<AppState>()((set) => {
@@ -432,9 +438,12 @@ export const useAppStore = create<AppState>()((set) => {
       return { shownFile: path, files: [...state.files, { path, workspaceId, source: false, paneId: panesOf(state).focused }] };
     }),
   closeFile: (path) => move((state) => withoutFile(state, path)),
-  unsaved: [],
-  setUnsaved: (path, unsaved) =>
-    set((state) => (state.unsaved.includes(path) === unsaved ? {} : { unsaved: unsaved ? [...state.unsaved, path] : state.unsaved.filter((entry) => entry !== path) })),
+  drafts: {},
+  setDraft: (path, draft) =>
+    set((state) => {
+      const { [path]: _dropped, ...others } = state.drafts;
+      return { drafts: draft ? { ...others, [path]: draft } : others };
+    }),
   setFileSource: (path, source) =>
     set((state) => ({
       files: state.files.map((file) => (isFile(path, state.activeWorkspaceId)(file) ? { ...file, source } : file)),

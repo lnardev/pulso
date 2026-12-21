@@ -57,7 +57,7 @@ function fileTab(file: FileTab, state: State): BarTab {
     selected: shownIn(state, paneOf(file)).file === path,
     icon: <Icon size={14} className={`shrink-0 ${color}`} aria-hidden />,
     select: () => state.openFile(path),
-    mark: state.unsaved.includes(path) && <span role="img" aria-label="Unsaved changes" className="size-1.5 shrink-0 rounded-full bg-accent" />,
+    mark: path in state.drafts && <span role="img" aria-label="Unsaved changes" className="size-1.5 shrink-0 rounded-full bg-accent" />,
     close: () => void confirmAndCloseFile(path),
     copy: { label: diff || commit ? "Copy file path" : "Copy path", value: diff?.path ?? commit?.path ?? path },
   };
