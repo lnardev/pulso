@@ -93,4 +93,76 @@ describe("DiffCode", () => {
       expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     });
   });
+
+  describe("commenting on a line", () => {
+    const ask = (name: string) => screen.getByRole("button", { name });
+    const box = () => screen.getByRole("textbox", { name: "Comment" });
+
+    it("has no button to comment when nothing takes the comments", () => {
+      render(<DiffCode lines={LINES} path="a.ts" />);
+
+      expect(screen.queryByRole("button", { name: /^Comment on/ })).not.toBeInTheDocument();
+    });
+
+    it("offers a button on each line of code, and none on a hunk header", () => {
+      render(<DiffCode lines={LINES} path="a.ts" onComment={vi.fn()} />);
+
+      expect(ask("Comment on removed line 1")).toBeInTheDocument();
+      expect(ask("Comment on added line 1")).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: /^Comment on/ })).toHaveLength(2);
+    });
+
+    it("opens a box under the line, and hands over the line and the text, then closes", async () => {
+      const onComment = vi.fn(async () => null);
+      render(<DiffCode lines={LINES} path="a.ts" onComment={onComment} />);
+
+      await userEvent.click(ask("Comment on added line 1"));
+      expect(screen.getByRole("button", { name: "Comment" })).toBeDisabled();
+      await userEvent.type(box(), "Why 2?");
+      await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+      expect(onComment).toHaveBeenCalledWith(LINES[2], "Why 2?");
+      expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
+    });
+
+    it("keeps the box and the text, and says why, when the comment could not be sent", async () => {
+      const onComment = vi.fn(async () => "There is no terminal running to send it to.");
+      render(<DiffCode lines={LINES} path="a.ts" onComment={onComment} />);
+
+      await userEvent.click(ask("Comment on added line 1"));
+      await userEvent.type(box(), "Why 2?");
+      await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("no terminal");
+      expect(box()).toHaveValue("Why 2?");
+    });
+
+    it("sends with Ctrl+Enter, and closes with Cancel or Escape without sending", async () => {
+      const onComment = vi.fn(async () => null);
+      render(<DiffCode lines={LINES} path="a.ts" onComment={onComment} />);
+
+      await userEvent.click(ask("Comment on added line 1"));
+      await userEvent.type(box(), "one{Control>}{Enter}{/Control}");
+      expect(onComment).toHaveBeenCalledWith(LINES[2], "one");
+
+      await userEvent.click(ask("Comment on removed line 1"));
+      await userEvent.type(box(), "two");
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
+
+      await userEvent.click(ask("Comment on removed line 1"));
+      await userEvent.keyboard("{Escape}");
+      expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
+      expect(onComment).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows one box at a time", async () => {
+      render(<DiffCode lines={LINES} path="a.ts" onComment={vi.fn()} />);
+
+      await userEvent.click(ask("Comment on removed line 1"));
+      await userEvent.click(ask("Comment on added line 1"));
+
+      expect(screen.getAllByRole("textbox", { name: "Comment" })).toHaveLength(1);
+    });
+  });
 });
