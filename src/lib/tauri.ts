@@ -212,6 +212,18 @@ export const gitStatus = (cwd: string): Promise<GitStatus | null> => invoke("git
 
 export const gitDiff = (cwd: string, filePath: string, staged: boolean): Promise<string> => invoke("git_diff", { cwd, filePath, staged });
 
+/** Stages the working tree side of the files, by path from the repository root. */
+export const gitStage = (cwd: string, paths: string[]): Promise<string> => invoke("git_stage", { cwd, paths });
+
+/** Takes the files out of the index; their content on disk stays. */
+export const gitUnstage = (cwd: string, paths: string[]): Promise<string> => invoke("git_unstage", { cwd, paths });
+
+/** Throws away the unstaged changes: new files go to the Trash, edits to tracked files are lost. */
+export const gitDiscard = (cwd: string, paths: string[]): Promise<string> => invoke("git_discard", { cwd, paths });
+
+export const confirmDiscard = (what: string): Promise<boolean> =>
+  confirm(`Discard the changes in ${what}? Edits to tracked files cannot be undone; new files go to the Trash.`, { title: "Discard changes", kind: "warning" });
+
 export interface BranchList {
   current: string;
   local: string[];
