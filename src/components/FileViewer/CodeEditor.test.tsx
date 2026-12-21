@@ -79,11 +79,15 @@ describe("CodeEditor", () => {
     await waitFor(() => expect(reds()).toEqual(["const", "let"]));
   });
 
-  it("takes the background and the text colour of the theme", async () => {
-    const { container } = mount();
+  it("keeps the background and the plain text of the interface, and the colours of the words from the theme", async () => {
+    const { container } = mount("let a\n");
+    const host = container.firstChild as HTMLElement;
 
-    await waitFor(() => expect((container.firstChild as HTMLElement).style.background).toBe("rgb(16, 16, 16)"));
-    expect((container.firstChild as HTMLElement).style.color).toBe("rgb(238, 238, 238)");
+    await waitFor(() => expect(container.querySelector<HTMLElement>('.cm-content span[style*="color"]')).not.toBeNull());
+
+    expect(host.style.background).toBe("");
+    expect(host.style.color).toBe("");
+    expect(host).toHaveClass("bg-bg", "text-fg");
   });
 
   it("can be typed in and selected although the window turns the selection of text off", () => {

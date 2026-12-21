@@ -68,13 +68,12 @@ function lineEnding(text: string): string {
   return text.includes("\r") && !text.includes("\n") ? "\r" : "\n";
 }
 
-/** A plain-text editor with numbered lines and undo, coloured with the colours of the window. */
+/** A plain-text editor with numbered lines and undo, on the colours of the window, its words coloured by the highlight theme. */
 export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   // The text the colours are made for: it follows the typing a moment late.
   const [snapshot, setSnapshot] = useState(initial);
-  const [look, setLook] = useState<{ background: string; foreground: string } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const coloring = useColoring(paintFile, snapshot, path);
   const recolor = (text: string): void => {
@@ -88,7 +87,6 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
   useEffect(() => {
     const editor = view.current;
     if (!editor || !coloring) return;
-    setLook({ background: coloring.background, foreground: coloring.foreground });
     // Text typed since then is coloured by the next round.
     if (editor.state.sliceDoc() === snapshot) editor.dispatch({ effects: setColors.of(coloring.lines) });
   }, [coloring, snapshot]);
@@ -156,5 +154,5 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
     // `initial` is only the starting text.
   }, []);
 
-  return <div ref={host} className="min-h-0 flex-1 overflow-hidden font-mono code-text" style={look ? { background: look.background, color: look.foreground } : undefined} />;
+  return <div ref={host} className="min-h-0 flex-1 overflow-hidden bg-bg font-mono code-text text-fg" />;
 }
