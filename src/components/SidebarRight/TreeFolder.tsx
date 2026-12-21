@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fileIcon } from "../../lib/fileIcons";
 import { NameField } from "../NameField";
+import { Indent } from "./Indent";
 import { type FileNode, fsReadDir } from "../../lib/tauri";
 
 export interface TreeState {
@@ -20,6 +21,9 @@ export interface TreeState {
   /** `name` is `null` when nothing is to change. */
   endRename: (node: FileNode, name: string | null) => void;
 }
+
+/** The middle of the arrow of a folder: the padding of its row, then half the arrow. */
+const ARROW = 16 + 7;
 
 export const NOTE = "px-2 py-0.5 text-xs";
 
@@ -66,9 +70,9 @@ export function TreeFolder({ path, tree }: { path: string; tree: TreeState }) {
         <li key={node.path}>
           <Row node={node} tree={tree} />
           {node.isDir && tree.expanded.has(node.path) && (
-            <div className="pl-4">
+            <Indent arrow={ARROW}>
               <TreeFolder path={node.path} tree={tree} />
-            </div>
+            </Indent>
           )}
         </li>
       ))}

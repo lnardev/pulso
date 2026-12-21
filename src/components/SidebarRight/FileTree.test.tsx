@@ -56,6 +56,19 @@ describe("FileTree", () => {
     expect(ipc.fsReadDir).toHaveBeenLastCalledWith("/code/api/src");
   });
 
+  it("draws a guide line down each open folder, and none for a closed one", async () => {
+    const { container } = render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
+    const src = await button("src");
+    expect(container.querySelectorAll("[data-guide]")).toHaveLength(0);
+
+    await userEvent.click(src);
+    await button("main.rs");
+    expect(container.querySelectorAll("[data-guide]")).toHaveLength(1);
+
+    await userEvent.click(src);
+    expect(container.querySelectorAll("[data-guide]")).toHaveLength(0);
+  });
+
   it("reads the open folders again when the disk changes", async () => {
     render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     await userEvent.click(await button("src"));
