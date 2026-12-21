@@ -309,3 +309,32 @@ describe("terminal names", () => {
     expect(home.workspaceId).toBeNull();
   });
 });
+
+describe("unsaved files", () => {
+  const state = () => useAppStore.getState();
+
+  beforeEach(() => {
+    useAppStore.setState(useAppStore.getInitialState());
+    state().addWorkspace("/code/api");
+    state().addTab();
+    state().openFile("/code/api/a.ts");
+  });
+
+  it("remembers which files hold changes that are not saved, and forgets them when saved", () => {
+    state().setUnsaved("/code/api/a.ts", true);
+    expect(state().unsaved).toEqual(["/code/api/a.ts"]);
+
+    const before = state().unsaved;
+    state().setUnsaved("/code/api/a.ts", true);
+    expect(state().unsaved).toBe(before);
+
+    state().setUnsaved("/code/api/a.ts", false);
+    expect(state().unsaved).toEqual([]);
+  });
+
+  it("forgets the changes of a file whose tab closes", () => {
+    state().setUnsaved("/code/api/a.ts", true);
+    state().closeFile("/code/api/a.ts");
+    expect(state().unsaved).toEqual([]);
+  });
+});

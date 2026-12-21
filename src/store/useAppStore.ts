@@ -165,6 +165,9 @@ interface AppState extends AppConfig {
   /** Opens a file of the current workspace in a tab, or brings its tab forward. */
   openFile: (path: string) => void;
   closeFile: (path: string) => void;
+  /** The files with changes typed in their editor that are not on disk yet. */
+  unsaved: string[];
+  setUnsaved: (path: string, unsaved: boolean) => void;
   setFileSource: (path: string, source: boolean) => void;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
@@ -275,8 +278,9 @@ const withoutFile = (state: AppState, path: string) => {
   const closing = state.files.find(isFile(path, state.activeWorkspaceId));
   if (!closing) return {};
   const files = state.files.filter((file) => file !== closing);
-  if (state.shownFile !== path) return { files };
-  return { files, shownFile: neighbourOf(state.files, closing)?.path ?? null };
+  const unsaved = state.unsaved.filter((entry) => entry !== path);
+  if (state.shownFile !== path) return { files, unsaved };
+  return { files, unsaved, shownFile: neighbourOf(state.files, closing)?.path ?? null };
 };
 
 export const useAppStore = create<AppState>()((set) => {
@@ -428,6 +432,9 @@ export const useAppStore = create<AppState>()((set) => {
       return { shownFile: path, files: [...state.files, { path, workspaceId, source: false, paneId: panesOf(state).focused }] };
     }),
   closeFile: (path) => move((state) => withoutFile(state, path)),
+  unsaved: [],
+  setUnsaved: (path, unsaved) =>
+    set((state) => (state.unsaved.includes(path) === unsaved ? {} : { unsaved: unsaved ? [...state.unsaved, path] : state.unsaved.filter((entry) => entry !== path) })),
   setFileSource: (path, source) =>
     set((state) => ({
       files: state.files.map((file) => (isFile(path, state.activeWorkspaceId)(file) ? { ...file, source } : file)),

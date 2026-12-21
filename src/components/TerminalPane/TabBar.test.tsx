@@ -28,6 +28,16 @@ describe("TabBar", () => {
     expect(screen.getByRole("img", { name: "Process exited" })).toBeInTheDocument();
   });
 
+  it("flags a file with changes that are not saved", () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addTab();
+    useAppStore.getState().openFile("/code/api/a.ts");
+    useAppStore.getState().setUnsaved("/code/api/a.ts", true);
+    render(<TabBar />);
+
+    expect(screen.getByRole("img", { name: "Unsaved changes" })).toBeInTheDocument();
+  });
+
   it("lists the open files after the terminals and brings either to the front", async () => {
     const user = userEvent.setup();
     useAppStore.getState().addWorkspace("/code/api");
