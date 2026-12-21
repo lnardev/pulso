@@ -1,11 +1,12 @@
 import { Minus, Plus, RefreshCw, Undo2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { buildChangeTree, canDiscard, canStage, canUnstage, type ChangeFilter, totals, visibleChanges } from "../../../lib/changes";
+import { buildChangeTree, canDiscard, canStage, canUnstage, type ChangeFilter, selectionOf, totals, visibleChanges } from "../../../lib/changes";
 import { baseName } from "../../../lib/paths";
 import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
 import { BranchPicker } from "./BranchPicker";
 import { ChangeTree, type FileActions } from "./ChangeTree";
+import { CommitBox } from "./CommitBox";
 import { LineCounts } from "./LineCounts";
 
 const FILTERS: Record<ChangeFilter, string> = { all: "All changes", staged: "Staged", unstaged: "Unstaged" };
@@ -56,6 +57,17 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
   const [filter, setFilter] = useState<ChangeFilter>("all");
   const [failure, setFailure] = useState<string | null>(null);
   const busy = useGitStore((state) => isBusy(state, root));
+  // What is unticked, so that a file that appears meanwhile starts ticked.
+  const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
+  const everything = status.files.map((file) => file.path);
+  const included = everything.filter((path) => !excluded.has(path));
+  const tick = (paths: string[]): void =>
+    setExcluded((current) => {
+      const next = new Set(current);
+      const all = selectionOf(paths, current) === "all";
+      for (const path of paths) all ? next.add(path) : next.delete(path);
+      return next;
+    });
   const changes = visibleChanges(status.files, filter);
   const files = changes.map((change) => change.file);
   const pathsOf = (applies: (file: ChangedFile) => boolean): string[] => files.filter(applies).map((file) => file.path);
@@ -75,6 +87,8 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
   };
   const actions: FileActions = {
     disabled: busy,
+    excluded,
+    tick,
     stage: (file) => void stage([file.path]),
     unstage: (file) => void unstage([file.path]),
     discard: (file) => void discard([file.path], baseName(file.path)),
@@ -115,6 +129,17 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
           <LineCounts {...totals(changes)} />
         </span>
       </div>
+      <label className="flex shrink-0 items-center gap-2.5 border-b border-border px-4 py-1.5 text-sm">
+        <input
+          type="checkbox"
+          checked={selectionOf(everything, excluded) === "all"}
+          ref={(box) => {
+            if (box) box.indeterminate = selectionOf(everything, excluded) === "some";
+          }}
+          onChange={() => tick(everything)}
+        />
+        {everything.length} changed files
+      </label>
       {failure && (
         <p role="alert" className="flex items-start gap-2 break-words px-3 py-1 text-sm text-red-400">
           <span className="min-w-0 flex-1">{failure}</span>
@@ -127,6 +152,7 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
       <div className="min-h-0 flex-1 overflow-auto pb-2">
         <ChangeTree nodes={buildChangeTree(changes)} onSelect={(path) => onOpen(path, filter)} actions={actions} />
       </div>
+      <CommitBox root={root} branch={status.branch} paths={included} />
     </>
   );
 }

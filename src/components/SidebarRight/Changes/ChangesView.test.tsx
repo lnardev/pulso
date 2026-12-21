@@ -13,6 +13,7 @@ const ipc = vi.hoisted(() => ({
   gitStage: vi.fn(async () => ""),
   gitUnstage: vi.fn(async () => ""),
   gitDiscard: vi.fn(async () => ""),
+  gitCommit: vi.fn(async () => "[feature/x abc] done"),
   confirmDiscard: vi.fn(async () => true),
 }));
 vi.mock("../../../lib/tauri", () => ipc);
@@ -205,5 +206,59 @@ describe("ChangesView", () => {
     arrange();
     render(<ChangesView root="/code/api" onOpen={onOpen} />);
     expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+  describe("committing", () => {
+    const box = () => screen.getByRole("group", { name: "Commit" });
+    const commitButton = (name: RegExp) => within(box()).getByRole("button", { name });
+
+    it("ticks every file at first and counts them in the button", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+
+      expect(await screen.findByRole("checkbox", { name: "3 changed files" })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Include src/main.rs" })).toBeChecked();
+      expect(commitButton(/Commit 3 files to feature\/x/)).toBeDisabled();
+    });
+
+    it("unticks a file, a folder or all of them", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      const all = await screen.findByRole("checkbox", { name: "3 changed files" });
+
+      await userEvent.click(screen.getByRole("checkbox", { name: "Include src/main.rs" }));
+      expect(all).toHaveProperty("indeterminate", true);
+      expect(commitButton(/Commit 2 files/)).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("checkbox", { name: "Include folder docs" }));
+      expect(commitButton(/Commit 1 file to/)).toBeInTheDocument();
+
+      await userEvent.click(all);
+      expect(all).toBeChecked();
+      expect(commitButton(/Commit 3 files/)).toBeInTheDocument();
+      await userEvent.click(all);
+      expect(all).not.toBeChecked();
+      expect(commitButton(/Commit 0 files/)).toBeDisabled();
+    });
+
+    it("commits only the ticked files with the summary and the description", async () => {
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+      await userEvent.click(await screen.findByRole("checkbox", { name: "Include logo.png" }));
+
+      await userEvent.type(screen.getByRole("textbox", { name: "Summary" }), "Fix it");
+      await userEvent.type(screen.getByRole("textbox", { name: "Description" }), "Because.");
+      await userEvent.click(commitButton(/Commit 2 files/));
+
+      expect(ipc.gitCommit).toHaveBeenCalledWith("/code/api", ["src/main.rs", "docs/after.md"], "Fix it\n\nBecause.");
+      expect(screen.getByRole("textbox", { name: "Summary" })).toHaveValue("");
+    });
+
+    it("keeps what was written when the commit fails", async () => {
+      ipc.gitCommit.mockRejectedValueOnce("hook refused");
+      render(<ChangesView root="/code/api" onOpen={onOpen} />);
+
+      await userEvent.type(await screen.findByRole("textbox", { name: "Summary" }), "Fix it");
+      await userEvent.click(commitButton(/Commit 3 files/));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("hook refused");
+      expect(screen.getByRole("textbox", { name: "Summary" })).toHaveValue("Fix it");
+    });
   });
 });

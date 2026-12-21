@@ -106,3 +106,17 @@ export function parseDiff(diff: string): DiffLine[] {
 export const canStage = (file: ChangedFile): boolean => file.unstaged !== null;
 export const canUnstage = (file: ChangedFile): boolean => file.staged !== null;
 export const canDiscard = (file: ChangedFile): boolean => file.unstaged !== null && file.kind !== "conflicted";
+
+/** The paths of the files at or under a node. */
+export const pathsIn = (node: ChangeNode): string[] => (node.kind === "file" ? [node.change.file.path] : node.children.flatMap(pathsIn));
+
+/** Whether all, some or none of `paths` are ticked, given what is unticked. */
+export function selectionOf(paths: readonly string[], excluded: ReadonlySet<string>): "all" | "some" | "none" {
+  const ticked = paths.filter((path) => !excluded.has(path)).length;
+  if (ticked === 0) return "none";
+  return ticked === paths.length ? "all" : "some";
+}
+
+/** The summary, then the description after a blank line. */
+export const commitMessage = (summary: string, description: string): string =>
+  [summary.trim(), description.trim()].filter((part) => part !== "").join("\n\n");

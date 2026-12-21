@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeTree, diffKey, parseDiff, parseDiffKey, totals, visibleChanges } from "./changes";
+import { buildChangeTree, commitMessage, diffKey, parseDiff, parseDiffKey, pathsIn, selectionOf, totals, visibleChanges } from "./changes";
 import type { ChangedFile, LineStat } from "./tauri";
 
 const stat = (added: number | null, removed: number | null): LineStat => ({ added, removed });
@@ -90,5 +90,33 @@ describe("diffKey", () => {
 
   it.each(["/code/api/a.ts", "C:\\code\\a.ts", "diff:/a.ts", "diff://nope/a.ts"])("does not take %s for a diff", (path) => {
     expect(parseDiffKey(path)).toBeNull();
+  });
+});
+
+describe("pathsIn", () => {
+  it("lists the files under a folder, and a file by itself", () => {
+    const tree = buildChangeTree(visibleChanges([file("src/a.ts", null, stat(1, 0)), file("src/ui/b.ts", null, stat(1, 0)), file("c.ts", null, stat(1, 0))], "all"));
+    const folder = tree.find((node) => node.kind === "folder");
+
+    expect(pathsIn(folder!)).toEqual(["src/ui/b.ts", "src/a.ts"]);
+    expect(pathsIn(tree.find((node) => node.kind === "file")!)).toEqual(["c.ts"]);
+  });
+});
+
+describe("selectionOf", () => {
+  const none = new Set<string>();
+
+  it("tells whether all, some or none of the paths are ticked", () => {
+    expect(selectionOf(["a", "b"], none)).toBe("all");
+    expect(selectionOf(["a", "b"], new Set(["a"]))).toBe("some");
+    expect(selectionOf(["a", "b"], new Set(["a", "b", "z"]))).toBe("none");
+    expect(selectionOf([], none)).toBe("none");
+  });
+});
+
+describe("commitMessage", () => {
+  it("joins the summary and the description with a blank line", () => {
+    expect(commitMessage(" Fix it ", "")).toBe("Fix it");
+    expect(commitMessage("Fix it", "  Because.\n")).toBe("Fix it\n\nBecause.");
   });
 });
