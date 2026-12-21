@@ -24,10 +24,11 @@ function SessionRow({ tab, now }: { tab: TerminalTab; now: number }) {
   const active = useAppStore((state) => state.activeTabId === tab.id);
   const selectTab = useAppStore((state) => state.selectTab);
   const label = useAppStore((state) => tabLabel(tab, state.workspaces));
-  const dot = tab.exited ? "border border-muted" : "bg-muted";
 
   return (
-    <li>
+    <li className="relative pl-5">
+      {/* The branch leaves the trunk under the project's initial, at the middle of the row. */}
+      <span data-branch aria-hidden className="pointer-events-none absolute left-3 top-[18px] h-px w-3.5 bg-border" />
       <button
         type="button"
         aria-current={active}
@@ -35,8 +36,8 @@ function SessionRow({ tab, now }: { tab: TerminalTab; now: number }) {
         className={`flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left text-sm ${active ? "bg-hover text-fg" : "text-muted hover:bg-hover"}`}
         onClick={() => selectTab(tab.id)}
       >
-        <span role="img" aria-label={tab.exited ? "Process exited" : "Running"} className={`size-1.5 shrink-0 rounded-full ${dot}`} />
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span role="img" aria-label={tab.exited ? "Process exited" : "Running"} className="sr-only" />
+        <span className={`min-w-0 flex-1 truncate ${tab.exited ? "opacity-60" : ""}`}>{label}</span>
         <span className="shrink-0 text-xs text-muted">{age(tab.openedAt, now)}</span>
       </button>
     </li>
@@ -186,17 +187,18 @@ function ProjectRow({ id, name, path, remote, open, onFold }: RowProps) {
 export function WorkspaceGroup({ id, name, path, remote, now }: ProjectProps & { now: number }) {
   const tabs = useAppStore((state) => state.tabs);
   const [open, setOpen] = useState(true);
+  const mine = tabs.filter((tab) => tab.workspaceId === id);
 
   return (
     <div role="group" aria-label={name} className="mb-1">
       <ProjectRow id={id} name={name} path={path} remote={remote} open={open} onFold={() => setOpen(!open)} />
       {open && (
-        <ul>
-          {tabs
-            .filter((tab) => tab.workspaceId === id)
-            .map((tab) => (
-              <SessionRow key={tab.id} tab={tab} now={now} />
-            ))}
+        <ul className="relative">
+          {/* Down from the initial, and ending at the branch of the last terminal (half a row, 18px, above its end). */}
+          {mine.length > 0 && <span data-trunk aria-hidden className="pointer-events-none absolute bottom-[18px] left-3 top-0 w-px bg-border" />}
+          {mine.map((tab) => (
+            <SessionRow key={tab.id} tab={tab} now={now} />
+          ))}
         </ul>
       )}
     </div>

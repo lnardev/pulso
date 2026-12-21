@@ -49,6 +49,22 @@ describe("WorkspaceList", () => {
     expect(within(group("api")).getByRole("button", { name: /Running/ })).toBeInTheDocument();
   });
 
+  it("joins the terminals of a project with a line down from it and a branch to each", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addTab();
+    useAppStore.getState().addTab();
+    useAppStore.getState().addWorkspace("/code/web");
+    render(<WorkspaceList />);
+
+    const api = group("api");
+    expect(api.querySelectorAll("[data-trunk]")).toHaveLength(1);
+    expect(api.querySelectorAll("[data-branch]")).toHaveLength(2);
+    expect(group("web").querySelectorAll("[data-trunk]")).toHaveLength(0);
+
+    await userEvent.click(within(api).getByRole("button", { name: "Terminals of api" }));
+    expect(api.querySelectorAll("[data-trunk], [data-branch]")).toHaveLength(0);
+  });
+
   it("says how long each terminal has been open, as time passes", () => {
     vi.useFakeTimers();
     useAppStore.getState().addTab();
