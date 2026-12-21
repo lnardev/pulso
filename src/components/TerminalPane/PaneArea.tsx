@@ -1,10 +1,12 @@
 import type { CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { parseDiffKey } from "../../lib/changes";
 import { place, type Rect } from "../../lib/panes";
 import { usePaneShortcuts } from "../../lib/usePaneShortcuts";
 import { paneOf, panesOf, shownIn } from "../../store/arrange";
-import { useAppStore } from "../../store/useAppStore";
+import { type FileTab, useAppStore } from "../../store/useAppStore";
 import { FileView } from "../FileViewer/FileView";
+import { DiffTab } from "../SidebarRight/Changes/DiffTab";
 import { PaneDivider } from "./PaneDivider";
 import { TabBar } from "./TabBar";
 import { XtermView } from "./XtermView";
@@ -33,6 +35,13 @@ function usePanes() {
   return { panes: [{ id: panes.focused, rect: WHOLE }], dividers: [], split };
 }
 
+/** A file, or the diff of one, in front of a pane. */
+function Opened({ file, root }: { file: FileTab; root: string | null }) {
+  const diff = parseDiffKey(file.path);
+  if (!diff) return <FileView file={file} />;
+  return root && <DiffTab root={root} path={diff.path} filter={diff.filter} />;
+}
+
 /** The terminals and files of the current workspace, divided into panes. */
 export function PaneArea() {
   usePaneShortcuts();
@@ -56,7 +65,7 @@ export function PaneArea() {
           return (
             <div key={id} role="group" aria-label={`Pane ${index + 1}`} className="absolute flex flex-col" style={at(rect)} onPointerDownCapture={(event) => event.button === 0 && focusPane(id)}>
               <TabBar pane={id} split={split} />
-              {file && <FileView key={`${file.workspaceId}:${file.path}`} file={file} />}
+              {file && <Opened key={`${file.workspaceId}:${file.path}`} file={file} root={folderOf(file.workspaceId)} />}
             </div>
           );
         })}

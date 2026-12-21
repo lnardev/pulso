@@ -1,10 +1,9 @@
-import { Diff, FileDiff, Files, GitPullRequest, type LucideIcon } from "lucide-react";
+import { FileDiff, Files, GitPullRequest, type LucideIcon } from "lucide-react";
 
-export type InspectorView = "files" | "changes" | "diff";
+export type InspectorView = "files" | "changes" | "pr";
 
 interface Tab {
-  /** `null` for a view that does not exist yet. */
-  view: InspectorView | null;
+  view: InspectorView;
   label: string;
   icon: LucideIcon;
 }
@@ -12,8 +11,7 @@ interface Tab {
 const TABS: readonly Tab[] = [
   { view: "files", label: "Files", icon: Files },
   { view: "changes", label: "Changes", icon: FileDiff },
-  { view: null, label: "Pull request", icon: GitPullRequest },
-  { view: "diff", label: "Diff", icon: Diff },
+  { view: "pr", label: "Pull request", icon: GitPullRequest },
 ];
 
 /**
@@ -31,10 +29,9 @@ export function InspectorTabs({ active, onSelect }: { active: InspectorView; onS
           type="button"
           role="tab"
           aria-selected={view === active}
-          disabled={view === null}
-          title={view === null ? "Not available yet" : label}
-          className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 disabled:opacity-50 ${view === active ? "bg-hover text-fg" : "text-muted enabled:hover:text-fg"}`}
-          onClick={() => view && onSelect(view)}
+          title={label}
+          className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 ${view === active ? "bg-hover text-fg" : "text-muted hover:text-fg"}`}
+          onClick={() => onSelect(view)}
         >
           <Icon size={14} aria-hidden />
           <span className={labelFit(view === active)}>{label}</span>

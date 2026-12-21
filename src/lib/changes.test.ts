@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeTree, parseDiff, totals, visibleChanges } from "./changes";
+import { buildChangeTree, diffKey, parseDiff, parseDiffKey, totals, visibleChanges } from "./changes";
 import type { ChangedFile, LineStat } from "./tauri";
 
 const stat = (added: number | null, removed: number | null): LineStat => ({ added, removed });
@@ -79,5 +79,16 @@ describe("parseDiff", () => {
 
   it("has no lines for an empty diff", () => {
     expect(parseDiff("")).toEqual([]);
+  });
+});
+
+describe("diffKey", () => {
+  it("names a diff by its file and the sides shown, apart from any real path", () => {
+    expect(parseDiffKey(diffKey("src/a.ts", "staged"))).toEqual({ path: "src/a.ts", filter: "staged" });
+    expect(parseDiffKey(diffKey("a:b/c.ts", "all"))).toEqual({ path: "a:b/c.ts", filter: "all" });
+  });
+
+  it.each(["/code/api/a.ts", "C:\\code\\a.ts", "diff:/a.ts", "diff://nope/a.ts"])("does not take %s for a diff", (path) => {
+    expect(parseDiffKey(path)).toBeNull();
   });
 });

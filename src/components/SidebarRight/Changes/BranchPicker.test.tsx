@@ -33,6 +33,14 @@ describe("BranchPicker", () => {
     expect(names()).toEqual(["feature/x"]);
   });
 
+  it("ticks the current branch only, and gives every branch an icon", async () => {
+    await open();
+    const ticked = screen.getAllByRole("option").filter((option) => option.querySelector(".lucide-check"));
+
+    expect(ticked.map((option) => option.textContent)).toEqual(["main"]);
+    for (const option of screen.getAllByRole("option")) expect(option.querySelector(".lucide-git-branch")).not.toBeNull();
+  });
+
   it("switches to the chosen branch and closes", async () => {
     await open();
     await userEvent.click(screen.getByRole("option", { name: "origin/topic" }));

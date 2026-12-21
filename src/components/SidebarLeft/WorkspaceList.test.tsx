@@ -43,10 +43,10 @@ describe("WorkspaceList", () => {
     expect(fold).toHaveAttribute("aria-expanded", "true");
 
     await userEvent.click(fold);
-    expect(within(group("api")).queryByRole("button", { name: /Terminal 1/ })).not.toBeInTheDocument();
+    expect(within(group("api")).queryByRole("button", { name: /Running/ })).not.toBeInTheDocument();
 
     await userEvent.click(fold);
-    expect(within(group("api")).getByRole("button", { name: /Terminal 1/ })).toBeInTheDocument();
+    expect(within(group("api")).getByRole("button", { name: /Running/ })).toBeInTheDocument();
   });
 
   it("says how long each terminal has been open, as time passes", () => {

@@ -1,9 +1,11 @@
 import { vi } from "vitest";
+import type { GitStatus } from "../lib/tauri";
 
 export const ipc = {
   homeDir: vi.fn(async () => "/home/user"),
   fsReadFile: vi.fn(async () => ({ text: "x", size: 1 })),
-  gitStatus: vi.fn(async () => null),
+  gitStatus: vi.fn<() => Promise<GitStatus | null>>(async () => null),
+  gitDiff: vi.fn(async () => "@@ -1 +1 @@\n+fresh\n"),
   gitPull: vi.fn(async () => ""),
   gitPullAndPush: vi.fn(async () => ""),
   gitPush: vi.fn(async () => ""),

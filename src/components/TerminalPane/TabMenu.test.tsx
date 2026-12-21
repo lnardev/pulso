@@ -11,7 +11,7 @@ const items = () => within(menu() as HTMLElement).getAllByRole("menuitem");
 const item = (name: RegExp) => within(menu() as HTMLElement).getByRole("menuitem", { name });
 const nameField = () => screen.queryByRole("textbox", { name: "Tab name" });
 
-/** Terminal 1, Terminal 2 and `notes.md`, the last in front. */
+/** api, api 2 and `notes.md`, the last in front. */
 function open(): UserEvent {
   const user = userEvent.setup();
   const state = useAppStore.getState();
@@ -35,7 +35,7 @@ describe("tab menu", () => {
   it("offers what can be done with a terminal, and dims what has nothing to close", async () => {
     const user = open();
 
-    await user.pointer({ keys: "[MouseRight]", target: tab("Terminal 1") });
+    await user.pointer({ keys: "[MouseRight]", target: tab("api") });
 
     expect(items().map((entry) => entry.textContent)).toEqual(["Copy terminal idee8a958", "Rename", "Close to the left", "Close to the right", "Close other tabs", "Close"]);
     expect(item(/left/)).toBeDisabled();
@@ -45,7 +45,7 @@ describe("tab menu", () => {
   it("copies a terminal's id, or a file's path", async () => {
     const user = open();
 
-    await choose(user, "Terminal 1", /Copy terminal id/);
+    await choose(user, "api", /Copy terminal id/);
     expect(await navigator.clipboard.readText()).toBe("ee8a9581-1111-2222-3333-444455556666");
     expect(menu()).not.toBeInTheDocument();
 
@@ -55,7 +55,7 @@ describe("tab menu", () => {
 
   it("has no id to copy for a terminal that has not started", async () => {
     const user = open();
-    await user.pointer({ keys: "[MouseRight]", target: tab("Terminal 2") });
+    await user.pointer({ keys: "[MouseRight]", target: tab("api 2") });
     expect(item(/Copy terminal id/)).toBeDisabled();
   });
 
@@ -69,13 +69,13 @@ describe("tab menu", () => {
   });
 
   it.each([
-    [/left/, ["Terminal 2", "notes.md"]],
-    [/right/, ["Terminal 1", "Terminal 2"]],
-    [/other/, ["Terminal 2"]],
-    [/^Close$/, ["Terminal 1", "notes.md"]],
+    [/left/, ["api 2", "notes.md"]],
+    [/right/, ["api", "api 2"]],
+    [/other/, ["api 2"]],
+    [/^Close$/, ["api", "notes.md"]],
   ])("closes %s from the middle tab", async (what, left) => {
     const user = open();
-    await choose(user, "Terminal 2", what);
+    await choose(user, "api 2", what);
     expect(tabs()).toEqual(left);
   });
 
@@ -83,39 +83,39 @@ describe("tab menu", () => {
     const user = open();
     const first = useAppStore.getState().tabs[0].id;
 
-    await choose(user, "Terminal 1", /other/);
+    await choose(user, "api", /other/);
 
-    expect(tabs()).toEqual(["Terminal 1"]);
+    expect(tabs()).toEqual(["api"]);
     expect([useAppStore.getState().shownFile, useAppStore.getState().activeTabId]).toEqual([null, first]);
   });
 
   it("leaves the tab in front where it was when it survives", async () => {
     const user = open();
-    await choose(user, "Terminal 2", /left/);
+    await choose(user, "api 2", /left/);
     expect(useAppStore.getState().shownFile).toBe("/code/api/notes.md");
   });
 
   it("renames a terminal, until the name is cleared", async () => {
     const user = open();
 
-    await choose(user, "Terminal 1", /Rename/);
+    await choose(user, "api", /Rename/);
     expect(nameField()).toHaveFocus();
-    expect(nameField()).toHaveValue("Terminal 1");
+    expect(nameField()).toHaveValue("api");
     await user.keyboard("server{Enter}");
     expect(tabs()[0]).toBe("server");
 
     await choose(user, "server", /Rename/);
     await user.clear(nameField() as HTMLElement);
     await user.keyboard("{Enter}");
-    expect(tabs()[0]).toBe("Terminal 1");
+    expect(tabs()[0]).toBe("api");
   });
 
   it.each([
-    ["{Escape}", "Terminal 1"],
+    ["{Escape}", "api"],
     ["{Tab}", "server"],
   ])("ends renaming with %s, leaving %s", async (way, name) => {
     const user = open();
-    await choose(user, "Terminal 1", /Rename/);
+    await choose(user, "api", /Rename/);
 
     await user.keyboard(`server${way}`);
 
@@ -129,7 +129,7 @@ describe("tab menu", () => {
     const holder = document.body.appendChild(document.createElement("textarea"));
     holder.focus();
 
-    await choose(user, "Terminal 1", /Rename/);
+    await choose(user, "api", /Rename/);
     await user.keyboard("server{Enter}");
 
     expect(holder).toHaveFocus();
@@ -142,12 +142,12 @@ describe("tab menu", () => {
     const holder = document.body.appendChild(document.createElement("input"));
     holder.focus();
 
-    await user.pointer({ keys: "[MouseRight>]", target: tab("Terminal 1") });
+    await user.pointer({ keys: "[MouseRight>]", target: tab("api") });
     await user.keyboard("{Escape}");
     expect(menu()).not.toBeInTheDocument();
     expect(holder).toHaveFocus();
 
-    await choose(user, "Terminal 1", /Rename/);
+    await choose(user, "api", /Rename/);
     await user.keyboard("{Enter}");
     expect(holder).toHaveFocus();
     holder.remove();

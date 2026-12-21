@@ -26,7 +26,9 @@ export interface MachineTask {
 export interface TerminalTab {
   id: string;
   number: number;
-  /** What the user called it; empty to show its number. Titles sent by programs are not used. */
+  /** Its place among the terminals of its workspace: the lowest free one when it was opened. */
+  ordinal: number;
+  /** What the user called it; empty to show the name of its workspace. Titles sent by programs are not used. */
   name: string;
   exited: boolean;
   /** `null` is the Home group, for terminals outside any workspace. */
@@ -41,7 +43,21 @@ export interface TerminalTab {
   resumed?: boolean;
 }
 
-export const tabLabel = (tab: TerminalTab): string => tab.name || `Terminal ${tab.number}`;
+/** What the user called it, else its workspace's name numbered from the second terminal, else its number. */
+export function tabLabel(tab: TerminalTab, workspaces: readonly Workspace[]): string {
+  if (tab.name) return tab.name;
+  const workspace = workspaces.find((entry) => entry.id === tab.workspaceId);
+  if (!workspace) return `Terminal ${tab.number}`;
+  return tab.ordinal > 1 ? `${workspace.name} ${tab.ordinal}` : workspace.name;
+}
+
+/** The lowest place in the workspace that no open terminal holds. */
+function freeOrdinal(tabs: readonly TerminalTab[], workspaceId: string | null): number {
+  const taken = new Set(tabs.filter((tab) => tab.workspaceId === workspaceId).map((tab) => tab.ordinal));
+  let ordinal = 1;
+  while (taken.has(ordinal)) ordinal += 1;
+  return ordinal;
+}
 
 export interface FileTab {
   path: string;
@@ -192,6 +208,7 @@ const neighbourOf = <T extends { workspaceId: string | null; paneId?: string }>(
 const newTab = (state: AppState, paneId: string): TerminalTab => ({
   id: crypto.randomUUID(),
   number: state.nextTabNumber,
+  ordinal: freeOrdinal(state.tabs, state.activeWorkspaceId),
   name: "",
   exited: false,
   workspaceId: state.activeWorkspaceId,

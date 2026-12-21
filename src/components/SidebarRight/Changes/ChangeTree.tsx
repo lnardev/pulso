@@ -1,7 +1,11 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { type Change, CHANGE_MARKS, type ChangeNode, toggled } from "../../../lib/changes";
+import { Indent } from "../Indent";
 import { LineCounts } from "./LineCounts";
+
+/** The middle of the arrow of a folder: the padding of its row, then half the arrow. */
+const ARROW = 16 + 6;
 
 const ROW = "flex w-full items-center gap-2.5 px-4 py-1.5 text-left text-sm hover:bg-hover";
 
@@ -38,9 +42,9 @@ function Level({ nodes, actions }: { nodes: ChangeNode[]; actions: Actions }) {
               </span>
             </button>
             {!actions.closed.has(node.path) && (
-              <div className="pl-4">
+              <Indent arrow={ARROW}>
                 <Level nodes={node.children} actions={actions} />
-              </div>
+              </Indent>
             )}
           </li>
         ),

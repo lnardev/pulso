@@ -68,6 +68,22 @@ describe("themes", () => {
     expect(variable("--text-sm")).toBe("14px");
   });
 
+  it("weighs the text of the interface as chosen", () => {
+    applyType({ ...DEFAULT_APPEARANCE, uiWeight: 500 });
+    expect(variable("--ui-weight")).toBe("500");
+
+    applyType(DEFAULT_APPEARANCE);
+    expect(variable("--ui-weight")).toBe("300");
+  });
+
+  it("dims the text of the interface as chosen", () => {
+    applyType({ ...DEFAULT_APPEARANCE, uiBrightness: 100 });
+    expect(variable("--ui-brightness")).toBe("100%");
+
+    applyType(DEFAULT_APPEARANCE);
+    expect(variable("--ui-brightness")).toBe("85%");
+  });
+
   it("gives the terminal the chosen font and the theme's colours", () => {
     const options = terminalOptions({ ...DEFAULT_APPEARANCE, fontFamily: ' Maple "Mono" ', fontSize: 15, fontWeight: 500, lineHeight: 130 }, THEMES.light);
 

@@ -154,6 +154,9 @@ export interface FileText {
 
 export const fsReadFile = (path: string): Promise<FileText> => invoke("fs_read_file", { path });
 
+/** The bytes of a picture, as they are on disk. */
+export const fsReadImage = (path: string): Promise<ArrayBuffer> => invoke("fs_read_image", { path });
+
 /** The families installed on this computer; `mono` are those of fixed width. */
 export interface SystemFonts {
   all: string[];
@@ -254,6 +257,32 @@ export const prPrefill = (cwd: string): Promise<PrPrefill> => invoke("pr_prefill
 /** Resolves with what the tool says, the new request's address included. */
 export const prCreate = (cwd: string, title: string, body: string, draft: boolean): Promise<string> =>
   invoke("pr_create", { cwd, title, body, draft });
+
+export type RequestState = "open" | "merged" | "closed";
+
+export type Checks = "passing" | "failing" | "pending";
+
+/** A pull or merge request, the same whichever service holds it. */
+export interface PullRequest {
+  number: number;
+  title: string;
+  state: RequestState;
+  draft: boolean;
+  url: string;
+  base: string;
+  checks: Checks | null;
+}
+
+/** The request of the current branch; `request` is `null` while it has none. */
+export interface PrView {
+  provider: Provider;
+  request: PullRequest | null;
+}
+
+export const prCurrent = (cwd: string): Promise<PrView> => invoke("pr_current", { cwd });
+
+/** Shows the request of the current branch in the browser. */
+export const prOpenPage = (cwd: string): Promise<void> => invoke("pr_open_page", { cwd });
 
 export const gitUpdateFromMain = (cwd: string): Promise<string> => invoke("git_update_from_main", { cwd });
 

@@ -44,6 +44,16 @@ describe("ChangesView", () => {
     expect(ipc.gitStatus).toHaveBeenCalledWith("/code/api");
   });
 
+  it("draws a guide line down each open folder of the changes", async () => {
+    const { container } = render(<ChangesView root="/code/api" onOpen={onOpen} />);
+    await row(/main\.rs/);
+    // `src` and `docs` are open.
+    expect(container.querySelectorAll("[data-guide]")).toHaveLength(2);
+
+    await userEvent.click(screen.getByRole("button", { name: /^src/ }));
+    expect(container.querySelectorAll("[data-guide]")).toHaveLength(1);
+  });
+
   it("filters the files and totals, and closes a folder", async () => {
     render(<ChangesView root="/code/api" onOpen={onOpen} />);
     await row(/main\.rs/);

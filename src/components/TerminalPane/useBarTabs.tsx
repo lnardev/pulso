@@ -1,5 +1,6 @@
-import { SquareTerminal } from "lucide-react";
+import { FileDiff, Terminal } from "lucide-react";
 import type { ReactNode } from "react";
+import { parseDiffKey } from "../../lib/changes";
 import { fileIcon } from "../../lib/fileIcons";
 import { paneOf, shownIn } from "../../store/arrange";
 import { type FileTab, type TerminalTab, tabLabel, useAppStore } from "../../store/useAppStore";
@@ -29,10 +30,10 @@ function terminalTab(tab: TerminalTab, state: State): BarTab {
   const { id, sessionId } = tab;
   return {
     key: id,
-    label: tabLabel(tab),
-    title: tabLabel(tab),
+    label: tabLabel(tab, state.workspaces),
+    title: tabLabel(tab, state.workspaces),
     selected: shown.file === null && shown.tab === id,
-    icon: <SquareTerminal size={14} className="shrink-0" aria-hidden />,
+    icon: <Terminal size={14} className="shrink-0" aria-hidden />,
     mark: tab.exited && <span role="img" aria-label="Process exited" className="size-1.5 shrink-0 rounded-full bg-muted" />,
     select: () => state.selectTab(id),
     close: () => state.closeTab(id),
@@ -43,17 +44,19 @@ function terminalTab(tab: TerminalTab, state: State): BarTab {
 
 function fileTab(file: FileTab, state: State): BarTab {
   const { path } = file;
-  const name = baseName(path);
-  const { Icon, color } = fileIcon(name);
+  const diff = parseDiffKey(path);
+  const name = baseName(diff?.path ?? path);
+  const { Icon, color } = diff ? { Icon: FileDiff, color: "text-accent" } : fileIcon(name);
+  const sides = diff && diff.filter !== "all" ? ` (${diff.filter})` : "";
   return {
     key: path,
     label: name,
-    title: path,
+    title: `${diff?.path ?? path}${sides}`,
     selected: shownIn(state, paneOf(file)).file === path,
     icon: <Icon size={14} className={`shrink-0 ${color}`} aria-hidden />,
     select: () => state.openFile(path),
     close: () => state.closeFile(path),
-    copy: { label: "Copy path", value: path },
+    copy: { label: diff ? "Copy file path" : "Copy path", value: diff?.path ?? path },
   };
 }
 

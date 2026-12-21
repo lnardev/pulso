@@ -15,6 +15,8 @@ use crate::ide::{hand_to_system, SYSTEM_OPENER};
 use crate::process::Running;
 use crate::pty::PtyManager;
 
+/// What the panel shows of a pull request, as `gh` names it.
+const GITHUB_FIELDS: &str = "number,title,state,isDraft,url,baseRefName,statusCheckRollup";
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// A check that takes longer than this is told as not connected.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -54,6 +56,23 @@ impl Provider {
         match self {
             Self::Github => vec!["pr", "create", "--title", title, "--body-file", "-"],
             Self::Gitlab => vec!["mr", "create", "--title", title, "--description-file", "-", "--yes"],
+        }
+    }
+
+    /// The arguments that read the request of the current branch, as JSON.
+    fn view_args(self) -> [&'static str; 4] {
+        match self {
+            Self::Github => ["pr", "view", "--json", GITHUB_FIELDS],
+            Self::Gitlab => ["mr", "view", "--output", "json"],
+        }
+    }
+
+    /// Whether the tool said, in `reason`, that the branch has no request yet.
+    fn says_none(self, reason: &str) -> bool {
+        let reason = reason.to_ascii_lowercase();
+        match self {
+            Self::Github => reason.contains("no pull requests found"),
+            Self::Gitlab => reason.contains("no open merge request"),
         }
     }
 
@@ -97,6 +116,136 @@ fn prefill(cwd: &Path, running: Running) -> Result<PrPrefill, String> {
         base: repo.base_branch().ok(),
         provider: provider_of(cwd),
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RequestState {
+    Open,
+    Merged,
+    Closed,
+}
+
+/// How the automatic checks of a request stand.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Checks {
+    Passing,
+    Failing,
+    Pending,
+}
+
+/// A pull or merge request, the same whichever service holds it.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    pub state: RequestState,
+    pub draft: bool,
+    pub url: String,
+    pub base: String,
+    pub checks: Option<Checks>,
+}
+
+/// The request of the current branch: `None` when it has not got one yet.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct PrView {
+    pub provider: Provider,
+    pub request: Option<PullRequest>,
+}
+
+fn string_of(value: &serde_json::Value, key: &str) -> Result<String, String> {
+    let found = value.get(key).and_then(serde_json::Value::as_str);
+    found.map(str::to_string).ok_or_else(|| format!("the tool's answer has no {key}"))
+}
+
+fn number_of(value: &serde_json::Value, key: &str) -> Result<u64, String> {
+    let found = value.get(key).and_then(serde_json::Value::as_u64);
+    found.ok_or_else(|| format!("the tool's answer has no {key}"))
+}
+
+/// Failing if one check failed, pending if one has not ended, passing otherwise.
+fn github_checks(rollup: &serde_json::Value) -> Option<Checks> {
+    let items = rollup.as_array().filter(|items| !items.is_empty())?;
+    let mut pending = false;
+    for item in items {
+        let text = |key: &str| item.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();
+        // A check run answers with `conclusion`, a status context with `state`.
+        let verdict = if text("conclusion").is_empty() { text("state") } else { text("conclusion") };
+        match verdict {
+            "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "STARTUP_FAILURE" | "ACTION_REQUIRED" => return Some(Checks::Failing),
+            "SUCCESS" | "NEUTRAL" | "SKIPPED" => {}
+            _ => pending = true,
+        }
+    }
+    Some(if pending { Checks::Pending } else { Checks::Passing })
+}
+
+fn gitlab_checks(request: &serde_json::Value) -> Option<Checks> {
+    match request.get("head_pipeline")?.get("status")?.as_str()? {
+        "success" => Some(Checks::Passing),
+        "failed" | "canceled" => Some(Checks::Failing),
+        "skipped" => None,
+        _ => Some(Checks::Pending),
+    }
+}
+
+impl Provider {
+    /// Reads what the tool answered, which may be preceded by a notice of its own.
+    fn parse(self, said: &str) -> Result<PullRequest, String> {
+        let json = said.find('{').map_or(said, |start| &said[start..]);
+        let value: serde_json::Value = serde_json::from_str(json).map_err(|error| format!("cannot read the tool's answer: {error}"))?;
+        match self {
+            Self::Github => Ok(PullRequest {
+                number: number_of(&value, "number")?,
+                title: string_of(&value, "title")?,
+                state: match string_of(&value, "state")?.as_str() {
+                    "MERGED" => RequestState::Merged,
+                    "CLOSED" => RequestState::Closed,
+                    _ => RequestState::Open,
+                },
+                draft: value.get("isDraft").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                url: string_of(&value, "url")?,
+                base: string_of(&value, "baseRefName")?,
+                checks: value.get("statusCheckRollup").and_then(github_checks),
+            }),
+            Self::Gitlab => Ok(PullRequest {
+                number: number_of(&value, "iid")?,
+                title: string_of(&value, "title")?,
+                state: match string_of(&value, "state")?.as_str() {
+                    "merged" => RequestState::Merged,
+                    "closed" | "locked" => RequestState::Closed,
+                    _ => RequestState::Open,
+                },
+                draft: value.get("draft").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                url: string_of(&value, "web_url")?,
+                base: string_of(&value, "target_branch")?,
+                checks: gitlab_checks(&value),
+            }),
+        }
+    }
+}
+
+/// Asks the service's tool for the request of the current branch.
+fn current(running: &Running, search_path: &OsStr, cwd: &Path) -> Result<PrView, String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    let provider = provider_of(&root);
+    let mut command = tool(provider, search_path)?;
+    command.args(provider.view_args()).current_dir(root);
+    match running.run(command, None, TIMEOUT) {
+        Ok(said) => Ok(PrView { provider, request: Some(provider.parse(&said)?) }),
+        Err(reason) if provider.says_none(&reason) => Ok(PrView { provider, request: None }),
+        Err(reason) => Err(reason),
+    }
+}
+
+/// Shows the request's page. The address comes from the tool, never from the interface.
+fn open_page(opener: &Path, running: &Running, search_path: &OsStr, cwd: &Path) -> Result<(), String> {
+    let request = current(running, search_path, cwd)?.request.ok_or("this branch has no request yet")?;
+    if !request.url.starts_with("https://") && !request.url.starts_with("http://") {
+        return Err("the request has no web address".to_string());
+    }
+    hand_to_system(opener, OsStr::new(&request.url))
 }
 
 /// The first runnable `program` of an absolute entry: a relative one would be
@@ -224,6 +373,21 @@ pub async fn pr_create(
 ) -> Result<String, String> {
     with_user_path(&running, &manager, move |running, search_path| {
         create(running, search_path, Path::new(&cwd), &title, &body, draft)
+    })
+    .await?
+}
+
+/// Waits for the network, like `pr_create`.
+#[tauri::command]
+pub async fn pr_current(running: State<'_, Running>, manager: State<'_, PtyManager>, cwd: String) -> Result<PrView, String> {
+    with_user_path(&running, &manager, move |running, search_path| current(running, search_path, Path::new(&cwd)))
+        .await?
+}
+
+#[tauri::command]
+pub async fn pr_open_page(running: State<'_, Running>, manager: State<'_, PtyManager>, cwd: String) -> Result<(), String> {
+    with_user_path(&running, &manager, move |running, search_path| {
+        open_page(Path::new(SYSTEM_OPENER), running, search_path, Path::new(&cwd))
     })
     .await?
 }
@@ -431,6 +595,103 @@ mod tests {
 
         let nothing = empty_dir("status-none");
         assert_eq!(check(Provider::Gitlab, nothing.as_os_str()), Connection::NotInstalled);
+    }
+
+    const GITHUB_PR: &str = r#"{"number":7,"title":"feat: panel","state":"OPEN","isDraft":true,"url":"https://github.com/me/site/pull/7","baseRefName":"main","statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"},{"conclusion":"","status":"IN_PROGRESS"}]}"#;
+
+    fn seen(bin: &Path, repo: &Path) -> Result<PrView, String> {
+        current(&Running::default(), &path_with(bin), repo)
+    }
+
+    #[test]
+    fn the_open_pull_request_of_the_branch_is_read_from_gh() {
+        let repo = committed("gh-view");
+        let bin = fake_gh("gh-view-bin", &format!("printf '%s' '{GITHUB_PR}'"));
+
+        let view = seen(&bin, &repo).expect("read");
+
+        assert_eq!(saved(&bin, "args"), "pr\0view\0--json\0number,title,state,isDraft,url,baseRefName,statusCheckRollup\0");
+        assert_eq!(saved(&bin, "prompts"), "1");
+        assert_eq!(view.provider, Provider::Github);
+        assert_eq!(
+            view.request,
+            Some(PullRequest {
+                number: 7,
+                title: "feat: panel".to_string(),
+                state: RequestState::Open,
+                draft: true,
+                url: "https://github.com/me/site/pull/7".to_string(),
+                base: "main".to_string(),
+                checks: Some(Checks::Pending),
+            })
+        );
+    }
+
+    #[test]
+    fn a_branch_without_a_request_is_not_an_error() {
+        let repo = committed("gh-none");
+        let bin = fake_gh("gh-none-bin", "echo 'no pull requests found for branch \"x\"' >&2\nexit 1");
+
+        assert_eq!(seen(&bin, &repo), Ok(PrView { provider: Provider::Github, request: None }));
+    }
+
+    #[test]
+    fn any_other_failure_of_the_tool_is_told_as_it_is() {
+        let repo = committed("gh-view-fails");
+        let bin = fake_gh("gh-view-fails-bin", "echo 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4");
+
+        assert_eq!(seen(&bin, &repo), Err("To get started with GitHub CLI, please run:  gh auth login".to_string()));
+    }
+
+    #[test]
+    fn the_checks_of_github_are_failing_if_one_failed_and_passing_only_when_all_did() {
+        let checks = |rollup: &str| github_checks(&serde_json::from_str(rollup).expect("json"));
+
+        assert_eq!(checks("[]"), None);
+        assert_eq!(checks(r#"[{"conclusion":"SUCCESS"},{"conclusion":"SKIPPED"},{"state":"SUCCESS"}]"#), Some(Checks::Passing));
+        assert_eq!(checks(r#"[{"conclusion":"SUCCESS"},{"conclusion":"FAILURE"},{"conclusion":""}]"#), Some(Checks::Failing));
+        assert_eq!(checks(r#"[{"conclusion":"SUCCESS"},{"state":"PENDING"}]"#), Some(Checks::Pending));
+    }
+
+    #[test]
+    fn a_gitlab_repository_reads_its_merge_request_from_glab() {
+        let repo = committed("glab-view");
+        run(&repo, &["remote", "add", "origin", "git@gitlab.com:group/site.git"]);
+        let json = r#"{"iid":3,"title":"work","state":"merged","draft":false,"web_url":"https://gitlab.com/group/site/-/merge_requests/3","target_branch":"main","head_pipeline":{"status":"failed"}}"#;
+        let bin = fake("glab", "glab-view-bin", &format!("printf '%s' '{json}'"));
+
+        let view = seen(&bin, &repo).expect("read");
+
+        assert_eq!(saved(&bin, "args"), "mr\0view\0--output\0json\0");
+        assert_eq!(
+            view.request,
+            Some(PullRequest {
+                number: 3,
+                title: "work".to_string(),
+                state: RequestState::Merged,
+                draft: false,
+                url: "https://gitlab.com/group/site/-/merge_requests/3".to_string(),
+                base: "main".to_string(),
+                checks: Some(Checks::Failing),
+            })
+        );
+        let waiting = fake("glab", "glab-none-bin", "echo 'no open merge request available for \"x\"' >&2\nexit 1");
+        assert_eq!(seen(&waiting, &repo).map(|view| view.request), Ok(None));
+    }
+
+    #[test]
+    fn the_page_of_the_request_is_opened_by_the_system_and_only_when_there_is_one() {
+        let repo = committed("gh-page");
+        let bin = fake_gh("gh-page-bin", &format!("printf '%s' '{GITHUB_PR}'"));
+        let opener = fake("opener", "gh-page-opener", "true");
+
+        open_page(&opener.join("opener"), &Running::default(), &path_with(&bin), &repo).expect("open");
+        assert_eq!(saved(&opener, "args"), "https://github.com/me/site/pull/7\0");
+
+        let none = fake_gh("gh-page-none", "echo 'no pull requests found' >&2\nexit 1");
+        let unopened = fake("opener", "gh-page-unopened", "true");
+        assert!(open_page(&unopened.join("opener"), &Running::default(), &path_with(&none), &repo).is_err());
+        assert_eq!(saved(&unopened, "args"), "");
     }
 
     #[test]

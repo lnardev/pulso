@@ -6,7 +6,7 @@ import { BUTTON, Modal } from "./Modal";
 const FIELD = "shrink-0 rounded-md border border-border bg-surface p-2 text-sm";
 
 /** GitHub and GitLab name the same thing differently. */
-const WORDS: Record<Provider, { title: string; action: string; request: string }> = {
+export const WORDS: Record<Provider, { title: string; action: string; request: string }> = {
   github: { title: "Create pull request", action: "Create PR", request: "a pull request" },
   gitlab: { title: "Create merge request", action: "Create MR", request: "a merge request" },
 };

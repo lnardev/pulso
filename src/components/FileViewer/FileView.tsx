@@ -1,11 +1,11 @@
-import { ExternalLink } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { EDITORS } from "../../lib/editors";
+import { imageType } from "../../lib/images";
 import { type FileText, fsReadFile } from "../../lib/tauri";
 import { formatSize, linesOf } from "../../lib/text";
-import { useOpenInIde } from "../../lib/useOpenInIde";
 import { type FileTab, useAppStore } from "../../store/useAppStore";
 import { CodeView, type Position } from "./CodeView";
+import { ImageView } from "./ImageView";
+import { OpenFile } from "./OpenFile";
 
 const MarkdownPreview = lazy(() => import("./MarkdownPreview").then((module) => ({ default: module.MarkdownPreview })));
 
@@ -37,8 +37,12 @@ function useFileText(path: string): { content: FileText | null; error: string | 
 
 const isMarkdown = (path: string): boolean => /\.mdx?$/i.test(path);
 
-/** A file in the centre pane: its code, or the rendered page of a markdown file. */
+/** A file in the centre pane: a picture, its code, or the rendered page of a markdown file. */
 export function FileView({ file }: { file: FileTab }) {
+  return imageType(file.path) ? <ImageView path={file.path} /> : <TextView file={file} />;
+}
+
+function TextView({ file }: { file: FileTab }) {
   const { content, error } = useFileText(file.path);
   const [position, setPosition] = useState<Position>({ line: 1, column: 1 });
   const preview = isMarkdown(file.path) && !file.source;
@@ -107,23 +111,5 @@ function ModeToggle({ file }: { file: FileTab }) {
         </button>
       ))}
     </div>
-  );
-}
-
-function OpenFile({ path }: { path: string }) {
-  const { editor, error, open } = useOpenInIde();
-  const label = `Open file in ${EDITORS[editor]}`;
-
-  return (
-    <>
-      {error && (
-        <span role="alert" title={error} className="truncate text-red-400">
-          {error}
-        </span>
-      )}
-      <button type="button" className="icon-button" aria-label={label} title={label} onClick={() => void open(path)}>
-        <ExternalLink size={14} aria-hidden />
-      </button>
-    </>
   );
 }

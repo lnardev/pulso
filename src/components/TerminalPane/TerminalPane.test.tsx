@@ -105,7 +105,7 @@ describe("TerminalPane with workspaces", () => {
     act(() => useAppStore.getState().openFile("/code/api/a.ts"));
 
     expect(await screen.findByText("1 line")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: "api" })).toHaveAttribute("aria-selected", "false");
     act(() => useAppStore.getState().closeTab(useAppStore.getState().tabs[0].id));
     expect(screen.queryByText("No open terminals")).not.toBeInTheDocument();
   });

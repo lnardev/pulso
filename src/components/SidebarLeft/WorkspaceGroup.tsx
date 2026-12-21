@@ -23,6 +23,7 @@ function colorOf(path: string | undefined): string {
 function SessionRow({ tab, now }: { tab: TerminalTab; now: number }) {
   const active = useAppStore((state) => state.activeTabId === tab.id);
   const selectTab = useAppStore((state) => state.selectTab);
+  const label = useAppStore((state) => tabLabel(tab, state.workspaces));
   const dot = tab.exited ? "border border-muted" : "bg-muted";
 
   return (
@@ -30,12 +31,12 @@ function SessionRow({ tab, now }: { tab: TerminalTab; now: number }) {
       <button
         type="button"
         aria-current={active}
-        title={tabLabel(tab)}
+        title={label}
         className={`flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left text-sm ${active ? "bg-hover text-fg" : "text-muted hover:bg-hover"}`}
         onClick={() => selectTab(tab.id)}
       >
         <span role="img" aria-label={tab.exited ? "Process exited" : "Running"} className={`size-1.5 shrink-0 rounded-full ${dot}`} />
-        <span className="min-w-0 flex-1 truncate">{tabLabel(tab)}</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
         <span className="shrink-0 text-xs text-muted">{age(tab.openedAt, now)}</span>
       </button>
     </li>

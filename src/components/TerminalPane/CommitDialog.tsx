@@ -94,10 +94,10 @@ interface ChoicesProps {
 
 function FileChoices({ files, excluded, onToggle }: ChoicesProps) {
   return (
-    <ul aria-label="Files" className="max-h-60 shrink-0 overflow-auto rounded-md border border-border p-1">
+    <ul aria-label="Files" className="max-h-60 shrink-0 space-y-0.5 overflow-auto rounded-md border border-border p-1.5">
       {files.map((file) => (
         <li key={file.path}>
-          <label className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-hover">
+          <label className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-hover">
             <input type="checkbox" checked={!excluded.has(file.path)} onChange={() => onToggle(file.path)} />
             <span aria-hidden title={file.kind} className={`w-3 shrink-0 font-mono text-xs ${file.kind === "conflicted" ? "text-red-400" : "text-muted"}`}>
               {CHANGE_MARKS[file.kind]}

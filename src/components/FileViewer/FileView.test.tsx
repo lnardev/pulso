@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { FileView } from "./FileView";
 
-const ipc = vi.hoisted(() => ({ fsReadFile: vi.fn(), openInIde: vi.fn() }));
+const ipc = vi.hoisted(() => ({ fsReadFile: vi.fn(), fsReadImage: vi.fn(), openInIde: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 const highlight = vi.hoisted(() => ({ colorFile: vi.fn() }));
 vi.mock("../../lib/highlight", () => highlight);
@@ -106,14 +106,14 @@ describe("FileView", () => {
 
   it("says why a file cannot be shown and still offers the editor", async () => {
     ipc.fsReadFile.mockRejectedValue("this is a binary file");
-    useAppStore.getState().openFile("/code/api/logo.png");
+    useAppStore.getState().openFile("/code/api/logo.bin");
     await act(async () => {
       render(<Shown />);
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent("this is a binary file");
     await press("Open file in VS Code");
-    expect(ipc.openInIde).toHaveBeenCalledWith("/code/api/logo.png", "code");
+    expect(ipc.openInIde).toHaveBeenCalledWith("/code/api/logo.bin", "code");
   });
 
   it("says why the editor did not open", async () => {
@@ -134,5 +134,54 @@ describe("FileView", () => {
     });
 
     expect(lines(container)).toEqual(["after"]);
+  });
+
+  describe("an image", () => {
+    const PIXEL = Uint8Array.from([137, 80, 78, 71]).buffer;
+
+    async function showImage(path: string): Promise<void> {
+      ipc.fsReadImage.mockResolvedValue(PIXEL);
+      useAppStore.getState().openFile(path);
+      await act(async () => {
+        render(<Shown />);
+      });
+    }
+
+    it.each([
+      ["/code/api/logo.png", "image/png"],
+      ["/code/api/Photo.JPG", "image/jpeg"],
+      ["/code/api/icon.ico", "image/x-icon"],
+      ["/code/api/vector.svg", "image/svg+xml"],
+      ["/code/api/anim.gif", "image/gif"],
+    ])("is shown as a picture, not read as text: %s", async (path, mime) => {
+      await showImage(path);
+
+      const image = await screen.findByRole("img", { name: path.split("/").pop() });
+      expect(image.getAttribute("src")?.startsWith(`data:${mime};base64,`)).toBe(true);
+      expect(ipc.fsReadImage).toHaveBeenCalledWith(path);
+      expect(ipc.fsReadFile).not.toHaveBeenCalled();
+    });
+
+    it("says its size and, once drawn, its dimensions", async () => {
+      await showImage("/code/api/logo.png");
+      const image = await screen.findByRole("img", { name: "logo.png" });
+
+      expect(screen.getByText("4 B")).toBeInTheDocument();
+      Object.defineProperty(image, "naturalWidth", { value: 64 });
+      Object.defineProperty(image, "naturalHeight", { value: 32 });
+      fireEvent.load(image);
+
+      expect(screen.getByText("64 × 32")).toBeInTheDocument();
+    });
+
+    it("says why it could not be read", async () => {
+      ipc.fsReadImage.mockRejectedValue("this image is too large to show here");
+      useAppStore.getState().openFile("/code/api/huge.png");
+      await act(async () => {
+        render(<Shown />);
+      });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("too large");
+    });
   });
 });
