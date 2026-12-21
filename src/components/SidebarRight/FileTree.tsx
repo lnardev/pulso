@@ -3,7 +3,7 @@ import { useContextMenu } from "../../lib/useContextMenu";
 import { useOpenFile } from "../../lib/useOpenFile";
 import { type FileNode, fsRename, pickDirectory } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
-import { X } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen, X } from "lucide-react";
 import { ContextMenu, MenuItem } from "../ContextMenu";
 import { EntryMenu } from "./EntryMenu";
 import { FileSearch } from "./FileSearch";
@@ -40,12 +40,14 @@ interface Props {
   workspaceId: string;
 }
 
-/** The name of one of several folders; a right click offers to stop showing it. */
-function FolderTitle({ folder, onMenu }: { folder: string; onMenu?: (x: number, y: number) => void }) {
+/** The name of one of several folders; it folds the folder, and a right click offers to stop showing it. */
+function FolderTitle({ folder, open, onToggle, onMenu }: { folder: string; open: boolean; onToggle: () => void; onMenu?: (x: number, y: number) => void }) {
+  const Chevron = open ? ChevronDown : ChevronRight;
+  const Icon = open ? FolderOpen : Folder;
   return (
     <h3
       title={folder}
-      className="truncate px-4 pb-1 pt-3 text-xs font-medium text-muted"
+      className="text-sm font-medium text-muted"
       onContextMenu={
         onMenu &&
         ((event) => {
@@ -54,7 +56,11 @@ function FolderTitle({ folder, onMenu }: { folder: string; onMenu?: (x: number, 
         })
       }
     >
-      {baseName(folder)}
+      <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-1.5 truncate px-3 pb-1.5 pt-3.5 text-left hover:text-fg">
+        <Chevron size={16} aria-hidden className="shrink-0" />
+        <Icon size={16} aria-hidden className="shrink-0 text-accent" />
+        <span className="truncate">{baseName(folder)}</span>
+      </button>
     </h3>
   );
 }
@@ -67,6 +73,7 @@ export function FileTree({ root, folders, workspaceId }: Props) {
   const [entry, setEntry] = useState<FileNode | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<{ folder: string; x: number; y: number } | null>(null);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const roots = [root, ...folders];
   /** The folder an entry belongs to, which is what it may not leave. */
   const rootOf = (path: string): string => roots.find((folder) => relativePath(folder, path) !== path) ?? root;
@@ -94,6 +101,11 @@ export function FileTree({ root, folders, workspaceId }: Props) {
       .then((picked) => picked && useAppStore.getState().addFolder(workspaceId, picked))
       .catch((failure: unknown) => useAppStore.getState().setNotice(`Could not add the folder. ${String(failure)}`));
   };
+  const toggleFolded = (folder: string): void => {
+    const next = new Set(folded);
+    if (!next.delete(folder)) next.add(folder);
+    setFolded(next);
+  };
   const header = (
     <>
       <FileToolbar folder={target} creating={creating} onCreating={setCreating} onAddFolder={addFolder} onRefresh={() => setVersion((current) => current + 1)} onCollapse={collapse} />
@@ -110,8 +122,10 @@ export function FileTree({ root, folders, workspaceId }: Props) {
       <div className="min-h-0 flex-1 overflow-auto pb-2">
         {roots.map((folder) => (
           <section key={folder} aria-label={baseName(folder)}>
-            {folders.length > 0 && <FolderTitle folder={folder} onMenu={folder === root ? undefined : (x, y) => setLeaving({ folder, x, y })} />}
-            <TreeFolder path={folder} tree={{ expanded, version: version + diskVersion, showHidden, shown, toggle, open: openFile, menu: showMenu, renaming, endRename }} />
+            {folders.length > 0 && (
+              <FolderTitle folder={folder} open={!folded.has(folder)} onToggle={() => toggleFolded(folder)} onMenu={folder === root ? undefined : (x, y) => setLeaving({ folder, x, y })} />
+            )}
+            {!folded.has(folder) && <TreeFolder path={folder} tree={{ expanded, version: version + diskVersion, showHidden, shown, toggle, open: openFile, menu: showMenu, renaming, endRename }} />}
           </section>
         ))}
       </div>
