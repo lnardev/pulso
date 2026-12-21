@@ -80,6 +80,10 @@ export type DiffLineKind = "add" | "del" | "hunk" | "context" | "meta";
 export interface DiffLine {
   kind: DiffLineKind;
   text: string;
+  /** The line's number in the old file, for removed and unchanged lines. */
+  oldNo: number | null;
+  /** The line's number in the new file, for added and unchanged lines. */
+  newNo: number | null;
 }
 
 export const totals = (changes: readonly LineTotals[]): LineTotals =>
@@ -116,18 +120,92 @@ export function buildChangeTree(changes: readonly Change[], folder = ""): Change
 
 const LINE_KINDS: Record<string, DiffLineKind> = { "+": "add", "-": "del", " ": "context" };
 
-/** Classifies each line of a unified diff. Outside a hunk, everything is a header. */
+const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+/** Classifies and numbers each line of a unified diff. Outside a hunk, everything is a header. */
 export function parseDiff(diff: string): DiffLine[] {
   const lines = diff.split("\n");
   if (lines.at(-1) === "") lines.pop();
   let inHunk = false;
-  return lines.map((text) => {
+  let [oldNo, newNo] = [0, 0];
+  return lines.map((text): DiffLine => {
+    const hunk = HUNK.exec(text);
+    if (hunk) {
+      inHunk = true;
+      [oldNo, newNo] = [Number(hunk[1]), Number(hunk[2])];
+      return { kind: "hunk", text, oldNo: null, newNo: null };
+    }
     if (text.startsWith("@@")) {
       inHunk = true;
-      return { kind: "hunk", text };
+      return { kind: "hunk", text, oldNo: null, newNo: null };
     }
     if (text.startsWith("diff ")) inHunk = false;
-    return { kind: (inHunk ? LINE_KINDS[text.charAt(0)] : undefined) ?? "meta", text };
+    const kind = (inHunk ? LINE_KINDS[text.charAt(0)] : undefined) ?? "meta";
+    return {
+      kind,
+      text,
+      oldNo: kind === "del" || kind === "context" ? oldNo++ : null,
+      newNo: kind === "add" || kind === "context" ? newNo++ : null,
+    };
+  });
+}
+
+/** Where two versions of a line differ in the new one, past what they share at both ends. */
+function differing(before: string, after: string): { old: [number, number]; now: [number, number] } | null {
+  const shortest = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shortest && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < shortest - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  // Nothing in common leaves nothing to point at: the whole line is the change.
+  if (start === 0 && end === 0) return null;
+  return { old: [start, before.length - end], now: [start, after.length - end] };
+}
+
+/**
+ * For each removed line and the added line that replaces it, the range of characters that
+ * changed. Only blocks with as many removed as added lines are paired, in order.
+ */
+export function inlineChanges(lines: readonly DiffLine[]): Map<number, [number, number]> {
+  const found = new Map<number, [number, number]>();
+  let index = 0;
+  while (index < lines.length) {
+    if (lines[index].kind !== "del") {
+      index++;
+      continue;
+    }
+    const first = index;
+    while (lines[index]?.kind === "del") index++;
+    const middle = index;
+    while (lines[index]?.kind === "add") index++;
+    if (index - middle !== middle - first) continue;
+    const pairs = Array.from({ length: middle - first }, (_, offset) => differing(lines[first + offset].text.slice(1), lines[middle + offset].text.slice(1)));
+    pairs.forEach((pair, offset) => pair && found.set(first + offset, pair.old));
+    pairs.forEach((pair, offset) => pair && found.set(middle + offset, pair.now));
+  }
+  return found;
+}
+
+export interface Piece {
+  content: string;
+  color?: string;
+  /** Whether it lies in the range that changed. */
+  changed: boolean;
+}
+
+/** The pieces of a line, cut where `range` starts and ends. */
+export function splitAt(pieces: readonly { content: string; color?: string }[], range: readonly [number, number] | null): Piece[] {
+  let offset = 0;
+  return pieces.flatMap((piece): Piece[] => {
+    const [from, to] = [offset, offset + piece.content.length];
+    offset = to;
+    const [start, end] = range ? [Math.max(range[0], from) - from, Math.min(range[1], to) - from] : [0, 0];
+    const cuts = end > start ? [0, start, end, piece.content.length] : [0, piece.content.length];
+    return cuts.slice(1).flatMap((cut, index) => {
+      const content = piece.content.slice(cuts[index], cut);
+      const changed = cuts.length === 4 && index === 1;
+      return content === "" ? [] : [{ content, color: piece.color, changed }];
+    });
   });
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeTree, commitKey, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, pathsIn, since, selectionOf, totals, visibleChanges } from "./changes";
+import { buildChangeTree, commitKey, inlineChanges, splitAt, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, pathsIn, since, selectionOf, totals, visibleChanges } from "./changes";
 import type { ChangedFile, LineStat } from "./tauri";
 
 const stat = (added: number | null, removed: number | null): LineStat => ({ added, removed });
@@ -151,5 +151,81 @@ describe("since", () => {
 
   it("never says a time in the future", () => {
     expect(since(ago(-500), now)).toBe("just now");
+  });
+});
+
+describe("line numbers", () => {
+  it("numbers each side from its hunk header", () => {
+    const lines = parseDiff(["diff --git a/a b/a", "@@ -3,3 +3,3 @@ fn x()", " keep", "-old", "+new", "+extra", " tail", "@@ -20 +21,2 @@", "-gone", "+a", "+b", ""].join("\n"));
+
+    expect(lines.map((line) => [line.kind, line.oldNo, line.newNo])).toEqual([
+      ["meta", null, null],
+      ["hunk", null, null],
+      ["context", 3, 3],
+      ["del", 4, null],
+      ["add", null, 4],
+      ["add", null, 5],
+      ["context", 5, 6],
+      ["hunk", null, null],
+      ["del", 20, null],
+      ["add", null, 21],
+      ["add", null, 22],
+    ]);
+  });
+
+  it("leaves the marker about a missing newline without numbers", () => {
+    const lines = parseDiff("@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+b\n");
+
+    expect(lines.map((line) => [line.kind, line.oldNo, line.newNo])).toEqual([
+      ["hunk", null, null],
+      ["del", 1, null],
+      ["meta", null, null],
+      ["add", null, 1],
+    ]);
+  });
+});
+
+describe("inlineChanges", () => {
+  const changes = (diff: string) => inlineChanges(parseDiff(diff));
+
+  it("marks what differs between a removed line and the added one that replaces it", () => {
+    const found = changes("@@ -1 +1 @@\n-import { a } from \"x\";\n+import { a, b } from \"x\";\n");
+
+    expect(found.get(1)).toEqual([10, 10]);
+    expect(found.get(2)).toEqual([10, 13]);
+  });
+
+  it("pairs the lines of a block one to one, in order", () => {
+    const found = changes("@@ -1,2 +1,2 @@\n-aa 1\n-bb 2\n+aa 3\n+bb 4\n");
+
+    expect([...found.keys()]).toEqual([1, 2, 3, 4]);
+    expect(found.get(3)).toEqual([3, 4]);
+  });
+
+  it("leaves a block alone when its sides do not pair up, or a line has nothing in common", () => {
+    expect(changes("@@ -1 +1,2 @@\n-a\n+b\n+c\n").size).toBe(0);
+    expect(changes("@@ -1 +1 @@\n-abc\n+xyz\n").size).toBe(0);
+  });
+});
+
+describe("splitAt", () => {
+  it("cuts the pieces of a line at a range, keeping their colours", () => {
+    const pieces = [
+      { content: "const ", color: "red" },
+      { content: "name", color: "blue" },
+      { content: " = 1;", color: "gray" },
+    ];
+
+    expect(splitAt(pieces, [4, 8])).toEqual([
+      { content: "cons", color: "red", changed: false },
+      { content: "t ", color: "red", changed: true },
+      { content: "na", color: "blue", changed: true },
+      { content: "me", color: "blue", changed: false },
+      { content: " = 1;", color: "gray", changed: false },
+    ]);
+  });
+
+  it("marks nothing when there is no range", () => {
+    expect(splitAt([{ content: "ab", color: "red" }], null)).toEqual([{ content: "ab", color: "red", changed: false }]);
   });
 });

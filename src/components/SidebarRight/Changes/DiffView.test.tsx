@@ -21,8 +21,8 @@ describe("DiffView", () => {
   it("shows each side under its own title, marking added and removed lines", async () => {
     show(both);
 
-    expect(await screen.findByText("added")).toHaveAttribute("data-line", "add");
-    expect(screen.getByText("removed")).toHaveAttribute("data-line", "del");
+    expect((await screen.findByText("added")).closest("[data-line]")).toHaveAttribute("data-line", "add");
+    expect(screen.getByText("removed").closest("[data-line]")).toHaveAttribute("data-line", "del");
     expect(screen.getByText("Staged")).toBeInTheDocument();
     expect(screen.getByText("Unstaged")).toBeInTheDocument();
   });
