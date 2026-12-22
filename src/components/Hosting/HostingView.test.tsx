@@ -26,6 +26,10 @@ const request: ListedRequest = {
 };
 const issue: ListedIssue = { number: 38, title: "prueba", author: "ana", assignees: ["bo"], updatedAt: "" };
 
+/** The first row under the headings. */
+const findRow = async (): Promise<HTMLElement> => within(await screen.findByRole("table")).getAllByRole("row")[1];
+const headings = (): (string | null)[] => screen.getAllByRole("columnheader").map((heading) => heading.textContent);
+
 describe("HostingView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -36,7 +40,7 @@ describe("HostingView", () => {
   it("shows each open request with its context", async () => {
     render(<HostingView root="/code/api" />);
 
-    const row = await screen.findByRole("listitem");
+    const row = await findRow();
     expect(within(row).getByText("Feat: readme")).toBeInTheDocument();
     expect(within(row).getByText("ana")).toBeInTheDocument();
     expect(within(row).getByText("Pending")).toBeInTheDocument();
@@ -60,24 +64,43 @@ describe("HostingView", () => {
     render(<HostingView root="/code/api" />);
     await userEvent.click(screen.getByRole("tab", { name: "Issues" }));
 
-    const row = await screen.findByRole("listitem");
+    const row = await findRow();
     expect(within(row).getByText("Open")).toBeInTheDocument();
   });
 
-  it("keeps each row to its title, author, age and state", async () => {
-    ipc.prList.mockResolvedValue({ provider: "github", requests: [{ ...request, reviewers: ["bo"] }], more: false });
+  it("lays each list out as a table", async () => {
     render(<HostingView root="/code/api" />);
+    await findRow();
+    expect(headings()).toEqual(["ID", "Title / context", "Reviewers", "Checks", "Merge", "Updated"]);
 
-    const row = await screen.findByRole("listitem");
-    for (const left of ["api", "feature/readme", /bo/]) {
-      expect(within(row).queryByText(left)).not.toBeInTheDocument();
-    }
-    expect(screen.queryByText("Title / context")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Issues" }));
+    await screen.findByText("prueba");
+    expect(headings()).toEqual(["ID", "Title / context", "Assignees", "Status", "Updated"]);
   });
 
-  it.each(["#37", "READMÉ", "ana"])("finds a request by %s", async (query) => {
+  it("leaves the less urgent columns for a wider panel", async () => {
+    render(<HostingView root="/code/api" />);
+    await findRow();
+    const heading = (name: string): HTMLElement => screen.getByRole("columnheader", { name });
+
+    for (const name of ["ID", "Title / context", "Checks"]) expect(heading(name)).not.toHaveClass("hidden");
+    for (const name of ["Merge", "Updated"]) expect(heading(name)).toHaveClass("hidden", "@2xl:table-cell");
+    expect(heading("Reviewers")).toHaveClass("hidden", "@4xl:table-cell");
+  });
+
+  it("shows the repository and the reviewers of a request, without its branch", async () => {
+    ipc.prList.mockResolvedValue({ provider: "github", requests: [{ ...request, reviewers: ["bo", "cy"] }], more: false });
+    render(<HostingView root="/code/api" />);
+
+    const row = await findRow();
+    expect(within(row).getByText("api")).toBeInTheDocument();
+    expect(within(row).getByText("bo, cy")).toBeInTheDocument();
+    expect(within(row).queryByText("feature/readme")).not.toBeInTheDocument();
+  });
+
+  it.each(["#37", "READMÉ", "ana", "bo"])("finds a request by %s", async (query) => {
     const other = { ...request, number: 1, title: "Other", branch: "x", author: "zed" };
-    ipc.prList.mockResolvedValue({ provider: "github", requests: [request, other], more: false });
+    ipc.prList.mockResolvedValue({ provider: "github", requests: [{ ...request, reviewers: ["bo"] }, other], more: false });
     render(<HostingView root="/code/api" />);
     await screen.findByText("Other");
 
@@ -87,19 +110,19 @@ describe("HostingView", () => {
     expect(screen.queryByText("Other")).not.toBeInTheDocument();
   });
 
-  it.each(["feature/read", "bo"])("does not search what a row does not show, as %s", async (query) => {
-    ipc.prList.mockResolvedValue({ provider: "github", requests: [{ ...request, reviewers: ["bo"] }], more: false });
+  it("does not search what a row does not show", async () => {
+    ipc.prList.mockResolvedValue({ provider: "github", requests: [request], more: false });
     render(<HostingView root="/code/api" />);
-    await screen.findByRole("listitem");
+    await findRow();
 
-    await userEvent.type(screen.getByRole("searchbox", { name: "Search" }), query);
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search" }), "feature/read");
 
     expect(screen.getByText("No pull requests match")).toBeInTheDocument();
   });
 
   it("says when nothing matches the search and starts it over in the other list", async () => {
     render(<HostingView root="/code/api" />);
-    await screen.findByRole("listitem");
+    await findRow();
 
     await userEvent.type(screen.getByRole("searchbox", { name: "Search" }), "nothing");
     expect(screen.getByText("No pull requests match")).toBeInTheDocument();

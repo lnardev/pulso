@@ -1,4 +1,4 @@
-import { CircleDot, GitPullRequest, type LucideIcon, RefreshCw } from "lucide-react";
+import { CircleDot, Folder, GitPullRequest, type LucideIcon, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { since } from "../../lib/changes";
 import { type Checks, issueList, issueOpenPage, type ListedIssue, type ListedRequest, type Provider, prList, prOpenPage, type Review } from "../../lib/tauri";
@@ -17,6 +17,8 @@ interface Item {
   title: string;
   author: string;
   updatedAt: string;
+  /** Who reviews a request, or who an issue is assigned to. */
+  people: string[];
   /** What stands between a request and its merge. */
   merge: ReactNode;
   /** The checks of a request, or the state of an issue. */
@@ -24,12 +26,13 @@ interface Item {
 }
 
 function requestItem(request: ListedRequest): Item {
-  const { number, title, author, updatedAt, draft, conflicts, review, checks } = request;
+  const { number, title, author, updatedAt, reviewers, draft, conflicts, review, checks } = request;
   return {
     number,
     title,
     author,
     updatedAt,
+    people: reviewers,
     merge: (draft || conflicts || review) && (
       <>
         {draft && <span className="text-muted">Draft</span>}
@@ -41,11 +44,12 @@ function requestItem(request: ListedRequest): Item {
   };
 }
 
-const issueItem = ({ number, title, author, updatedAt }: ListedIssue): Item => ({
+const issueItem = ({ number, title, author, updatedAt, assignees }: ListedIssue): Item => ({
   number,
   title,
   author,
   updatedAt,
+  people: assignees,
   merge: null,
   state: <Pill label="Open" Icon={CircleDot} color={PILL_COLORS.green} />,
 });
@@ -54,9 +58,9 @@ const issueItem = ({ number, title, author, updatedAt }: ListedIssue): Item => (
 const folded = (text: string): string => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
 /** Looks only at what a row shows, so that no result is left unexplained. */
-function matches({ number, title, author }: Item, query: string): boolean {
+function matches({ number, title, author, people }: Item, query: string): boolean {
   const wanted = folded(query.trim());
-  return [`#${number}`, title, author].some((text) => folded(text).includes(wanted));
+  return [`#${number}`, title, author, ...people].some((text) => folded(text).includes(wanted));
 }
 
 interface Listing {
@@ -98,36 +102,93 @@ function useListing(section: Section, root: string, version: number): Read | nul
   return read?.key === key ? read : null;
 }
 
-const ICONS: Record<Section, LucideIcon> = { requests: GitPullRequest, issues: CircleDot };
+interface Column {
+  name: string;
+  width: string;
+  /** Keeps the column out of a panel too narrow for it. */
+  from?: string;
+}
 
-function Row({ item, Icon, onOpen }: { item: Item; Icon: LucideIcon; onOpen: (number: number) => void }) {
+/* Written whole so that Tailwind finds the classes. */
+const MEDIUM = "hidden @2xl:table-cell";
+const WIDE = "hidden @4xl:table-cell";
+
+const ID: Column = { name: "ID", width: "w-20" };
+const TITLE: Column = { name: "Title / context", width: "" };
+const UPDATED: Column = { name: "Updated", width: "w-32", from: MEDIUM };
+
+const LAYOUTS: Record<Section, { Icon: LucideIcon; columns: Column[] }> = {
+  requests: {
+    Icon: GitPullRequest,
+    columns: [ID, TITLE, { name: "Reviewers", width: "w-36", from: WIDE }, { name: "Checks", width: "w-24" }, { name: "Merge", width: "w-36", from: MEDIUM }, UPDATED],
+  },
+  issues: {
+    Icon: CircleDot,
+    columns: [ID, TITLE, { name: "Assignees", width: "w-36", from: WIDE }, { name: "Status", width: "w-24" }, UPDATED],
+  },
+};
+
+const CELL = "px-2 py-3 align-middle";
+const NONE = <span className="text-muted">–</span>;
+
+interface RowProps {
+  item: Item;
+  section: Section;
+  repository: string;
+  onOpen: (number: number) => void;
+}
+
+function Row({ item, section, repository, onOpen }: RowProps) {
+  const { Icon } = LAYOUTS[section];
+  const names = item.people.join(", ");
   return (
-    <li className="border-b border-border">
-      <button type="button" className="flex w-full flex-col gap-1 px-3 py-2 text-left hover:bg-hover" onClick={() => onOpen(item.number)}>
-        <span className="flex w-full items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-border px-1.5 py-0.5 text-xs">
-            <Icon size={12} className="text-accent" aria-hidden />#{item.number}
+    <tr className="cursor-pointer border-b border-border hover:bg-hover" onClick={() => onOpen(item.number)}>
+      <td className={CELL}>
+        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-border px-1.5 py-0.5">
+          <Icon size={12} className="text-green-400" aria-hidden />#{item.number}
+        </span>
+      </td>
+      <td className={CELL}>
+        <span className="flex items-center gap-3">
+          {/* The click of the button reaches the row, so that the keyboard opens it too. */}
+          <button type="button" className="min-w-0 truncate text-left text-sm font-medium" title={item.title}>{item.title}</button>
+          <span className="hidden shrink-0 items-center gap-1 text-muted @2xl:inline-flex">
+            <Folder size={12} className="text-accent" aria-hidden />
+            <span>{repository}</span>
           </span>
-          {item.state}
         </span>
-        <span className="break-words text-sm font-medium">{item.title}</span>
-        <span className="flex flex-wrap gap-x-2 text-xs text-muted">
-          {item.author && <span>{item.author}</span>}
-          {item.updatedAt && <span>{since(Date.parse(item.updatedAt) / 1000)}</span>}
-          {item.merge}
-        </span>
-      </button>
-    </li>
+        <span className="block truncate text-muted">{item.author}</span>
+      </td>
+      <td className={`${CELL} ${WIDE} truncate border-l border-border text-muted`} title={names}>{names || "–"}</td>
+      <td className={CELL}>{item.state || NONE}</td>
+      {section === "requests" && (
+        <td className={`${CELL} ${MEDIUM}`}>
+          <span className="flex flex-col items-start">{item.merge || NONE}</span>
+        </td>
+      )}
+      <td className={`${CELL} ${MEDIUM} text-muted`}>{item.updatedAt ? since(Date.parse(item.updatedAt) / 1000) : "–"}</td>
+    </tr>
   );
 }
 
-function Rows({ section, items, onOpen }: { section: Section; items: Item[]; onOpen: (number: number) => void }) {
+function Rows({ items, ...shared }: Omit<RowProps, "item"> & { items: Item[] }) {
   return (
-    <ul>
-      {items.map((item) => (
-        <Row key={item.number} item={item} Icon={ICONS[section]} onOpen={onOpen} />
-      ))}
-    </ul>
+    <table className="w-full table-fixed border-collapse text-left text-xs">
+      <thead>
+        <tr className="border-b border-border uppercase tracking-wide text-muted">
+          {LAYOUTS[shared.section].columns.map(({ name, width, from = "" }) => (
+            <th key={name} scope="col" className={`truncate px-2 py-2 font-semibold ${width} ${from}`}>
+              {name}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item) => (
+          <Row key={item.number} item={item} {...shared} />
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -184,6 +245,7 @@ function SectionBar({ section, provider, query, onSearch, onSelect, onRefresh }:
 
 interface ListedProps {
   section: Section;
+  repository: string;
   query: string;
   read: Read | null;
   /** Why a page could not be opened. */
@@ -191,13 +253,13 @@ interface ListedProps {
   onOpen: (number: number) => void;
 }
 
-function Listed({ section, query, read, failed, onOpen }: ListedProps) {
+function Listed({ section, repository, query, read, failed, onOpen }: ListedProps) {
   const listing = read?.listing;
   const nouns = section === "issues" ? "issues" : `${NOUN[listing?.provider ?? "github"]}s`;
   const error = failed ?? read?.error;
   const found = listing?.items.filter((item) => matches(item, query)) ?? [];
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="@container min-h-0 flex-1 overflow-y-auto">
       {error && (
         <p role="alert" className="select-text break-words px-3 py-2 text-xs text-red-400">
           {error}
@@ -206,7 +268,7 @@ function Listed({ section, query, read, failed, onOpen }: ListedProps) {
       {!read && <p className="px-3 py-2 text-xs text-muted">Loading…</p>}
       {listing && listing.items.length === 0 && <p className="px-3 py-4 text-center text-sm text-muted">No open {nouns}</p>}
       {listing && listing.items.length > 0 && found.length === 0 && <p className="px-3 py-4 text-center text-sm text-muted">No {nouns} match</p>}
-      {found.length > 0 && <Rows section={section} items={found} onOpen={onOpen} />}
+      {found.length > 0 && <Rows section={section} repository={repository} items={found} onOpen={onOpen} />}
       {listing?.more && <p className="px-3 py-2 text-xs text-muted">Only the first {listing.items.length} are shown</p>}
     </div>
   );
@@ -234,7 +296,7 @@ export function HostingView({ root }: { root: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionBar section={section} provider={read?.listing?.provider ?? "github"} query={query} onSearch={setQuery} onSelect={select} onRefresh={() => setVersion((current) => current + 1)} />
-      <Listed section={section} query={query} read={read} failed={failed} onOpen={open} />
+      <Listed section={section} repository={root.split(/[\\/]/).filter(Boolean).pop() ?? root} query={query} read={read} failed={failed} onOpen={open} />
     </div>
   );
 }
