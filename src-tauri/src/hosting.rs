@@ -17,6 +17,10 @@ use crate::pty::PtyManager;
 
 /// What the panel shows of a pull request, as `gh` names it.
 const GITHUB_FIELDS: &str = "number,title,state,isDraft,url,baseRefName,statusCheckRollup";
+/// What the list shows of each open one.
+const GITHUB_LIST_FIELDS: &str = "number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision";
+/// How many open requests the list shows.
+const LISTED: usize = 30;
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// A check that takes longer than this is told as not connected.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -59,12 +63,28 @@ impl Provider {
         }
     }
 
-    /// The arguments that read the request of the current branch, as JSON.
-    fn view_args(self) -> [&'static str; 4] {
-        match self {
-            Self::Github => ["pr", "view", "--json", GITHUB_FIELDS],
-            Self::Gitlab => ["mr", "view", "--output", "json"],
-        }
+    /// The arguments that read one request, as JSON: the one of that number, or
+    /// else the one of the current branch.
+    fn view_args(self, number: Option<u64>) -> Vec<String> {
+        let (noun, format) = match self {
+            Self::Github => ("pr", ["--json", GITHUB_FIELDS]),
+            Self::Gitlab => ("mr", ["--output", "json"]),
+        };
+        let mut args = vec![noun.to_string(), "view".to_string()];
+        args.extend(number.map(|number| number.to_string()));
+        args.extend(format.map(str::to_string));
+        args
+    }
+
+    /// The arguments that list the open requests, one more than is shown, so
+    /// that the rest can be announced.
+    fn list_args(self) -> Vec<String> {
+        let limit = (LISTED + 1).to_string();
+        let args: &[&str] = match self {
+            Self::Github => &["pr", "list", "--state", "open", "--limit", &limit, "--json", GITHUB_LIST_FIELDS],
+            Self::Gitlab => &["mr", "list", "--output", "json", "--per-page", &limit],
+        };
+        args.iter().map(ToString::to_string).collect()
     }
 
     /// Whether the tool said, in `reason`, that the branch has no request yet.
@@ -154,6 +174,35 @@ pub struct PrView {
     pub request: Option<PullRequest>,
 }
 
+/// What the reviewers of a request have decided.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Review {
+    Approved,
+    ChangesRequested,
+    Required,
+}
+
+/// One of the open requests of the repository.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct ListedRequest {
+    pub number: u64,
+    pub title: String,
+    pub branch: String,
+    pub draft: bool,
+    pub checks: Option<Checks>,
+    pub conflicts: bool,
+    pub review: Option<Review>,
+}
+
+/// The open requests of the repository; `more` when not all of them are here.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct PrList {
+    pub provider: Provider,
+    pub requests: Vec<ListedRequest>,
+    pub more: bool,
+}
+
 fn string_of(value: &serde_json::Value, key: &str) -> Result<String, String> {
     let found = value.get(key).and_then(serde_json::Value::as_str);
     found.map(str::to_string).ok_or_else(|| format!("the tool's answer has no {key}"))
@@ -191,6 +240,38 @@ fn gitlab_checks(request: &serde_json::Value) -> Option<Checks> {
 }
 
 impl Provider {
+    /// Reads one item of the tool's list. GitLab's list says nothing of checks
+    /// or reviews.
+    fn parse_listed(self, value: &serde_json::Value) -> Result<ListedRequest, String> {
+        let text = |key: &str| value.get(key).and_then(serde_json::Value::as_str);
+        let flag = |key: &str| value.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false);
+        match self {
+            Self::Github => Ok(ListedRequest {
+                number: number_of(value, "number")?,
+                title: string_of(value, "title")?,
+                branch: string_of(value, "headRefName")?,
+                draft: flag("isDraft"),
+                checks: value.get("statusCheckRollup").and_then(github_checks),
+                conflicts: text("mergeable") == Some("CONFLICTING"),
+                review: match text("reviewDecision") {
+                    Some("APPROVED") => Some(Review::Approved),
+                    Some("CHANGES_REQUESTED") => Some(Review::ChangesRequested),
+                    Some("REVIEW_REQUIRED") => Some(Review::Required),
+                    _ => None,
+                },
+            }),
+            Self::Gitlab => Ok(ListedRequest {
+                number: number_of(value, "iid")?,
+                title: string_of(value, "title")?,
+                branch: string_of(value, "source_branch")?,
+                draft: flag("draft"),
+                checks: None,
+                conflicts: flag("has_conflicts"),
+                review: None,
+            }),
+        }
+    }
+
     /// Reads what the tool answered, which may be preceded by a notice of its own.
     fn parse(self, said: &str) -> Result<PullRequest, String> {
         let json = said.find('{').map_or(said, |start| &said[start..]);
@@ -228,10 +309,15 @@ impl Provider {
 
 /// Asks the service's tool for the request of the current branch.
 fn current(running: &Running, search_path: &OsStr, cwd: &Path) -> Result<PrView, String> {
+    view(running, search_path, cwd, None)
+}
+
+/// Asks for the request of `number`, or for that of the current branch.
+fn view(running: &Running, search_path: &OsStr, cwd: &Path, number: Option<u64>) -> Result<PrView, String> {
     let root = repository(cwd)?.ok_or("not a git repository")?;
     let provider = provider_of(&root);
     let mut command = tool(provider, search_path)?;
-    command.args(provider.view_args()).current_dir(root);
+    command.args(provider.view_args(number)).current_dir(root);
     match running.run(command, None, TIMEOUT) {
         Ok(said) => Ok(PrView { provider, request: Some(provider.parse(&said)?) }),
         Err(reason) if provider.says_none(&reason) => Ok(PrView { provider, request: None }),
@@ -239,9 +325,23 @@ fn current(running: &Running, search_path: &OsStr, cwd: &Path) -> Result<PrView,
     }
 }
 
+/// Asks the service's tool for the open requests of the repository.
+fn list(running: &Running, search_path: &OsStr, cwd: &Path) -> Result<PrList, String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    let provider = provider_of(&root);
+    let mut command = tool(provider, search_path)?;
+    command.args(provider.list_args()).current_dir(root);
+    let said = running.run(command, None, TIMEOUT)?;
+    let json = said.find('[').map_or(said.as_str(), |start| &said[start..]);
+    let items: Vec<serde_json::Value> =
+        serde_json::from_str(json).map_err(|error| format!("cannot read the tool's answer: {error}"))?;
+    let requests = items.iter().take(LISTED).map(|item| provider.parse_listed(item)).collect::<Result<_, _>>()?;
+    Ok(PrList { provider, requests, more: items.len() > LISTED })
+}
+
 /// Shows the request's page. The address comes from the tool, never from the interface.
-fn open_page(opener: &Path, running: &Running, search_path: &OsStr, cwd: &Path) -> Result<(), String> {
-    let request = current(running, search_path, cwd)?.request.ok_or("this branch has no request yet")?;
+fn open_page(opener: &Path, running: &Running, search_path: &OsStr, cwd: &Path, number: Option<u64>) -> Result<(), String> {
+    let request = view(running, search_path, cwd, number)?.request.ok_or("there is no such request")?;
     if !request.url.starts_with("https://") && !request.url.starts_with("http://") {
         return Err("the request has no web address".to_string());
     }
@@ -385,9 +485,20 @@ pub async fn pr_current(running: State<'_, Running>, manager: State<'_, PtyManag
 }
 
 #[tauri::command]
-pub async fn pr_open_page(running: State<'_, Running>, manager: State<'_, PtyManager>, cwd: String) -> Result<(), String> {
+pub async fn pr_list(running: State<'_, Running>, manager: State<'_, PtyManager>, cwd: String) -> Result<PrList, String> {
+    with_user_path(&running, &manager, move |running, search_path| list(running, search_path, Path::new(&cwd)))
+        .await?
+}
+
+#[tauri::command]
+pub async fn pr_open_page(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+    number: Option<u64>,
+) -> Result<(), String> {
     with_user_path(&running, &manager, move |running, search_path| {
-        open_page(Path::new(SYSTEM_OPENER), running, search_path, Path::new(&cwd))
+        open_page(Path::new(SYSTEM_OPENER), running, search_path, Path::new(&cwd), number)
     })
     .await?
 }
@@ -685,13 +796,117 @@ mod tests {
         let bin = fake_gh("gh-page-bin", &format!("printf '%s' '{GITHUB_PR}'"));
         let opener = fake("opener", "gh-page-opener", "true");
 
-        open_page(&opener.join("opener"), &Running::default(), &path_with(&bin), &repo).expect("open");
+        open_page(&opener.join("opener"), &Running::default(), &path_with(&bin), &repo, None).expect("open");
         assert_eq!(saved(&opener, "args"), "https://github.com/me/site/pull/7\0");
 
         let none = fake_gh("gh-page-none", "echo 'no pull requests found' >&2\nexit 1");
         let unopened = fake("opener", "gh-page-unopened", "true");
-        assert!(open_page(&unopened.join("opener"), &Running::default(), &path_with(&none), &repo).is_err());
+        assert!(open_page(&unopened.join("opener"), &Running::default(), &path_with(&none), &repo, None).is_err());
         assert_eq!(saved(&unopened, "args"), "");
+    }
+
+    fn listed_from(bin: &Path, repo: &Path) -> Result<PrList, String> {
+        list(&Running::default(), &path_with(bin), repo)
+    }
+
+    fn github_item(number: u64, rest: &str) -> String {
+        format!(r#"{{"number":{number},"title":"t{number}","headRefName":"feature/{number}","isDraft":false{rest}}}"#)
+    }
+
+    #[test]
+    fn the_open_pull_requests_are_listed_with_their_checks_conflicts_and_review() {
+        let repo = committed("gh-list");
+        let items = [
+            github_item(9, r#","mergeable":"CONFLICTING","reviewDecision":"CHANGES_REQUESTED","statusCheckRollup":[{"conclusion":"FAILURE"}]"#),
+            github_item(8, r#","mergeable":"MERGEABLE","reviewDecision":"APPROVED","statusCheckRollup":[{"conclusion":"SUCCESS"}]"#),
+            github_item(7, r#","mergeable":"UNKNOWN","reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[]"#),
+            github_item(6, r#","mergeable":"MERGEABLE","reviewDecision":"""#),
+        ];
+        let bin = fake_gh("gh-list-bin", &format!("printf '%s' '[{}]'", items.join(",")));
+
+        let found = listed_from(&bin, &repo).expect("listed");
+
+        assert_eq!(
+            saved(&bin, "args"),
+            "pr\0list\0--state\0open\0--limit\x0031\0--json\0number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision\0"
+        );
+        let row = |number: u64, checks, conflicts, review| ListedRequest {
+            number,
+            title: format!("t{number}"),
+            branch: format!("feature/{number}"),
+            draft: false,
+            checks,
+            conflicts,
+            review,
+        };
+        assert_eq!(
+            found.requests,
+            vec![
+                row(9, Some(Checks::Failing), true, Some(Review::ChangesRequested)),
+                row(8, Some(Checks::Passing), false, Some(Review::Approved)),
+                row(7, None, false, Some(Review::Required)),
+                row(6, None, false, None),
+            ]
+        );
+        assert!(!found.more);
+    }
+
+    #[test]
+    fn only_thirty_are_listed_and_the_rest_are_announced() {
+        let repo = committed("gh-list-many");
+        for (count, shown, more) in [(0, 0, false), (30, 30, false), (31, 30, true)] {
+            let items: Vec<String> = (1..=count).map(|number| github_item(number, "")).collect();
+            let bin = fake_gh(&format!("gh-list-many-{count}"), &format!("printf '%s' '[{}]'", items.join(",")));
+
+            let found = listed_from(&bin, &repo).expect("listed");
+
+            assert_eq!((found.requests.len(), found.more), (shown, more), "{count}");
+        }
+    }
+
+    #[test]
+    fn a_failure_to_list_is_told_as_it_is() {
+        let repo = committed("gh-list-fails");
+        let bin = fake_gh("gh-list-fails-bin", "echo 'not logged in' >&2\nexit 4");
+
+        assert_eq!(listed_from(&bin, &repo), Err("not logged in".to_string()));
+    }
+
+    #[test]
+    fn a_gitlab_repository_lists_its_merge_requests_from_glab() {
+        let repo = committed("glab-list");
+        run(&repo, &["remote", "add", "origin", "git@gitlab.com:group/site.git"]);
+        let json = r#"[{"iid":3,"title":"work","source_branch":"feature/x","draft":true,"has_conflicts":true}]"#;
+        let bin = fake("glab", "glab-list-bin", &format!("printf '%s' '{json}'"));
+
+        let found = listed_from(&bin, &repo).expect("listed");
+
+        assert_eq!(saved(&bin, "args"), "mr\0list\0--output\0json\0--per-page\x0031\0");
+        assert_eq!(found.provider, Provider::Gitlab);
+        assert_eq!(
+            found.requests,
+            vec![ListedRequest {
+                number: 3,
+                title: "work".to_string(),
+                branch: "feature/x".to_string(),
+                draft: true,
+                checks: None,
+                conflicts: true,
+                review: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_listed_request_is_opened_by_its_number() {
+        let repo = committed("gh-page-number");
+        let bin = fake_gh("gh-page-number-bin", &format!("printf '%s' '{GITHUB_PR}'"));
+        let opener = fake("opener", "gh-page-number-opener", "true");
+
+        open_page(&opener.join("opener"), &Running::default(), &path_with(&bin), &repo, Some(7)).expect("open");
+
+        assert_eq!(saved(&bin, "args"), "pr\0view\x007\0--json\0number,title,state,isDraft,url,baseRefName,statusCheckRollup\0");
+        assert_eq!(saved(&opener, "args"), "https://github.com/me/site/pull/7\0");
     }
 
     #[test]

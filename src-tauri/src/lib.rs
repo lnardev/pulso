@@ -100,6 +100,7 @@ pub fn run() {
             hosting::pr_prefill,
             hosting::pr_create,
             hosting::pr_current,
+            hosting::pr_list,
             hosting::pr_open_page,
             hosting::integration_status,
             hosting::open_install_page,
