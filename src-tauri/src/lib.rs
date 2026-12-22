@@ -102,6 +102,8 @@ pub fn run() {
             hosting::pr_current,
             hosting::pr_list,
             hosting::pr_open_page,
+            hosting::issue_list,
+            hosting::issue_open_page,
             hosting::integration_status,
             hosting::open_install_page,
             hooks::hooks_installed,

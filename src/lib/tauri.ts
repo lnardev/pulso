@@ -363,7 +363,30 @@ export interface ListedRequest {
   checks: Checks | null;
   conflicts: boolean;
   review: Review | null;
+  author: string;
+  /** ISO 8601, empty when the service does not say. */
+  updatedAt: string;
+  reviewers: string[];
 }
+
+export interface ListedIssue {
+  number: number;
+  title: string;
+  author: string;
+  assignees: string[];
+  updatedAt: string;
+}
+
+/** The open issues of the repository; `more` when not all of them are here. */
+export interface IssueList {
+  provider: Provider;
+  issues: ListedIssue[];
+  more: boolean;
+}
+
+export const issueList = (cwd: string): Promise<IssueList> => invoke("issue_list", { cwd });
+
+export const issueOpenPage = (cwd: string, number: number): Promise<void> => invoke("issue_open_page", { cwd, number });
 
 /** The open requests of the repository; `more` when not all of them are here. */
 export interface PrList {

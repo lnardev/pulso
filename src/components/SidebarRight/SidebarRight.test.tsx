@@ -75,12 +75,22 @@ describe("SidebarRight", () => {
     useAppStore.getState().addWorkspace("/code/api");
     render(<SidebarRight />);
 
-    expect(screen.getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["Files", "Changes", "Pull request"]);
+    expect(screen.getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["Files", "Changes", "Pull request", "Tasks"]);
     expect(tab("Pull request")).toBeEnabled();
     await userEvent.click(tab("Pull request"));
 
     expect(await screen.findByText("main has no pull request yet")).toBeInTheDocument();
     expect(ipc.prCurrent).toHaveBeenCalledWith("/code/api");
+  });
+
+  it("lists the pull requests and issues of the repository under Tasks", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    render(<SidebarRight />);
+
+    await userEvent.click(tab("Tasks"));
+
+    expect(await screen.findByText("No open pull requests")).toBeInTheDocument();
+    expect(tab("Issues")).toBeInTheDocument();
   });
 
   it("opens the chosen file's diff in the centre, leaving the panel on Changes", async () => {
