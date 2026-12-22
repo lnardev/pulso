@@ -8,7 +8,18 @@ vi.mock("../../lib/tauri", async () => (await import("../../test/terminalMocks")
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("../../test/terminalMocks")).FakeTerminal }));
 vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("../../test/terminalMocks")).FakeFitAddon }));
 vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("../../test/terminalMocks")).FakeAddon }));
-vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("../../test/terminalMocks")).FakeAddon }));
+const webgl = vi.hoisted(() => ({ live: 0 }));
+vi.mock("@xterm/addon-webgl", () => ({
+  WebglAddon: class {
+    constructor() {
+      webgl.live += 1;
+    }
+    onContextLoss(): void {}
+    dispose(): void {
+      webgl.live -= 1;
+    }
+  },
+}));
 
 const resize = () => act(() => fit.observers.forEach((notify) => notify()));
 
@@ -138,5 +149,23 @@ describe("XtermView appearance", () => {
     expect(FakeTerminal.instances).toHaveLength(1);
     expect(FakeTerminal.instances[0].options).toMatchObject({ fontSize: 20, theme: { background: "#ffffff" } });
     expect(ipc.ptyResize).toHaveBeenLastCalledWith(expect.any(String), 60, 20);
+  });
+});
+
+describe("XtermView graphics memory", () => {
+  beforeEach(() => {
+    resetTerminalMocks();
+    webgl.live = 0;
+  });
+
+  it("draws with the graphics card only while it is on screen", () => {
+    const view = render(<XtermView tabId="t1" cwd={null} active={false} visible={false} />);
+    expect(webgl.live).toBe(0);
+
+    view.rerender(<XtermView tabId="t1" cwd={null} active />);
+    expect(webgl.live).toBe(1);
+
+    view.rerender(<XtermView tabId="t1" cwd={null} active={false} visible={false} />);
+    expect(webgl.live).toBe(0);
   });
 });

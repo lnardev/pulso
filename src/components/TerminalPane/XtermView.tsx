@@ -13,13 +13,15 @@ import { useAppStore } from "../../store/useAppStore";
 /** Input, resize and acks can race the session ending; the exit event reports that. */
 const ignoreClosedSession = (): void => {};
 
-function loadWebgl(terminal: Terminal): void {
+function loadWebgl(terminal: Terminal): WebglAddon | null {
   try {
     const webgl = new WebglAddon();
     webgl.onContextLoss(() => webgl.dispose());
     terminal.loadAddon(webgl);
+    return webgl;
   } catch {
     // Without WebGL, xterm keeps its DOM renderer.
+    return null;
   }
 }
 
@@ -49,7 +51,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
   terminal.loadAddon(new WebLinksAddon());
   terminal.open(container);
   terminal.attachCustomKeyEventHandler(optionKeyHandler(terminal));
-  loadWebgl(terminal);
+  let webgl: WebglAddon | null = null;
 
   let disposed = false;
   let spawned = false;
@@ -118,6 +120,14 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
   return {
     focus: () => terminal.focus(),
     blur: () => terminal.blur(),
+    // Only a terminal on screen is worth the memory of drawing with the graphics card.
+    accelerate: (on: boolean) => {
+      if (on) webgl ??= loadWebgl(terminal);
+      else {
+        webgl?.dispose();
+        webgl = null;
+      }
+    },
     restyle: (options: ITerminalOptions) => {
       terminal.options = options;
       // Another font changes how many cells fit.
@@ -174,6 +184,8 @@ export function XtermView({ tabId, cwd, active, visible = active }: Props) {
 
   // After the session is created, so it also styles a new terminal.
   useEffect(() => sessionRef.current?.restyle(options), [options, tabId]);
+
+  useEffect(() => sessionRef.current?.accelerate(visible), [visible, tabId]);
 
   useEffect(() => {
     // Behind a file or another tab it must not go on reading what is typed.

@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -27,6 +27,8 @@ const QUIET_AFTER: Duration = Duration::from_secs(2);
 /// A working Claude keeps redrawing; this much silence means it was interrupted.
 const STALLED_AFTER: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_secs(1);
+/// How often the processes are listed while no terminal is printing.
+const IDLE_POLL: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -218,13 +220,25 @@ fn changed(last: &mut Vec<Agent>, next: Vec<Agent>) -> bool {
     true
 }
 
+/// Whether to list the processes again, `since` the last time. A terminal that
+/// printed lately is looked at until its agent has had time to be seen stalled.
+fn is_due(since: Duration, mut quiet: impl Iterator<Item = Option<Duration>>) -> bool {
+    since >= IDLE_POLL || quiet.any(|quiet| quiet.is_some_and(|quiet| quiet <= STALLED_AFTER + POLL))
+}
+
 /// Publishes `agents-changed` whenever the list differs from the previous one.
 pub fn watch(app: AppHandle) {
     thread::spawn(move || {
         let mut last = Vec::new();
+        let mut scanned = Instant::now();
         loop {
             thread::sleep(POLL);
-            let Some(next) = scan(&app.state::<PtyManager>()) else {
+            let manager = app.state::<PtyManager>();
+            if !is_due(scanned.elapsed(), manager.foreground().iter().map(|session| session.quiet)) {
+                continue;
+            }
+            scanned = Instant::now();
+            let Some(next) = scan(&manager) else {
                 continue;
             };
             if changed(&mut last, next) {
@@ -242,7 +256,6 @@ mod tests {
     use crate::pty::PtySink;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    use std::time::Instant;
 
     struct Silent;
 
@@ -273,6 +286,15 @@ mod tests {
         ] {
             assert_eq!(identify(command), expected, "{command:?}");
         }
+    }
+
+    #[test]
+    fn quiet_terminals_are_looked_at_less_often() {
+        let secs = Duration::from_secs;
+        assert!(is_due(secs(1), [Some(secs(0)), None].into_iter()));
+        assert!(is_due(secs(1), [Some(secs(6))].into_iter()));
+        assert!(!is_due(secs(1), [Some(secs(60)), None].into_iter()));
+        assert!(is_due(secs(3), [Some(secs(60))].into_iter()));
     }
 
     #[test]
