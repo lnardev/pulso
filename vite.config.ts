@@ -8,5 +8,7 @@ export default defineConfig({
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
   // Assets load from disk inside the app, so one larger chunk costs nothing.
   build: { chunkSizeWarningLimit: 800 },
+  // The highlighter's worker loads each grammar when first needed.
+  worker: { format: "es" },
   test: { environment: "jsdom", setupFiles: ["./src/test/setup.ts"] },
 });
