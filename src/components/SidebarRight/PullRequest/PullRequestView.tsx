@@ -1,15 +1,12 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type Checks, type PrView, type PullRequest, prCurrent, prOpenPage, type Provider, type RequestState } from "../../../lib/tauri";
+import { type PrView, type PullRequest, prCurrent, prOpenPage, type RequestState } from "../../../lib/tauri";
 import { useGitStore } from "../../../store/useGitStore";
 import { CreatePrDialog, WORDS } from "../../TerminalPane/CreatePrDialog";
-
-/** What each service calls the thing. */
-const NOUN: Record<Provider, string> = { github: "pull request", gitlab: "merge request" };
+import { OpenRequests } from "./OpenRequests";
+import { CHECK_COLORS, CHECKS, NOUN } from "./words";
 
 const STATES: Record<RequestState, string> = { open: "Open", merged: "Merged", closed: "Closed" };
-const CHECKS: Record<Checks, string> = { passing: "Checks passing", failing: "Checks failing", pending: "Checks running" };
-const CHECK_COLORS: Record<Checks, string> = { passing: "text-green-400", failing: "text-red-400", pending: "text-muted" };
 
 interface Read {
   key: string;
@@ -60,7 +57,10 @@ export function PullRequestView({ root }: { root: string }) {
           <RefreshCw size={14} aria-hidden />
         </button>
       </div>
-      <Body status={status} gitError={gitError} read={read} onCreate={() => setCreating(true)} root={root} />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <Body status={status} gitError={gitError} read={read} onCreate={() => setCreating(true)} root={root} />
+        {status && !gitError && <OpenRequests root={root} version={version} said={read?.error} />}
+      </div>
       {creating && status && (
         <CreatePrDialog
           folder={root}

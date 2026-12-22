@@ -17,6 +17,7 @@ const ipc = vi.hoisted(() => ({
   gitPush: vi.fn(async () => ""),
   gitLastFetched: vi.fn(async () => null),
   prCurrent: vi.fn(async () => ({ provider: "github" as const, request: null })),
+  prList: vi.fn(async () => ({ provider: "github" as const, requests: [], more: false })),
 }));
 vi.mock("../../lib/tauri", () => ipc);
 // Colouring is `DiffCode`'s subject; here each line stays in one piece.

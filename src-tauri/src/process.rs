@@ -13,6 +13,8 @@ use crate::tree::Tree;
 const LAST_WORDS: Duration = Duration::from_secs(2);
 /// Only the end of a very long output is kept.
 const KEPT_OUTPUT: usize = 64 * 1024;
+/// The longest answer `Running::read` accepts.
+const MOST_DATA: usize = 8 * 1024 * 1024;
 
 /// A windowed app on Windows would open a console for every program it starts.
 pub fn hide_window(command: &mut Command) {
@@ -55,16 +57,34 @@ fn listen(mut pipe: PipeReader) -> mpsc::Receiver<Vec<u8>> {
     receiver
 }
 
-/// What arrived, without waiting long for a helper that keeps the pipe open.
-fn collect(chunks: &mpsc::Receiver<Vec<u8>>) -> String {
-    let deadline = Instant::now() + LAST_WORDS;
+/// The last `kept` bytes of what arrived, and whether there was more, without
+/// waiting long for a helper that keeps the pipe open.
+fn collect(chunks: &mpsc::Receiver<Vec<u8>>, kept: usize, deadline: Instant) -> (Vec<u8>, bool) {
     let mut said = Vec::new();
+    let mut cut = false;
     while let Ok(chunk) = chunks.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         said.extend(chunk);
-        let excess = said.len().saturating_sub(KEPT_OUTPUT);
+        let excess = said.len().saturating_sub(kept);
         said.drain(..excess);
+        cut |= excess > 0;
     }
-    String::from_utf8_lossy(&said).trim().to_string()
+    (said, cut)
+}
+
+/// The end of an output, as words for a person.
+fn words(said: &[u8]) -> String {
+    let start = said.len().saturating_sub(KEPT_OUTPUT);
+    String::from_utf8_lossy(&said[start..]).trim().to_string()
+}
+
+/// An error, told with `reason`, unless the command succeeded.
+fn verdict(program: &str, status: Option<ExitStatus>, reason: String, timeout: Duration) -> Result<(), String> {
+    match status {
+        Some(status) if status.success() => Ok(()),
+        Some(status) if reason.is_empty() => Err(format!("{program} failed: {status}")),
+        Some(_) => Err(reason),
+        None => Err(format!("timed out after {} s\n{reason}", timeout.as_secs()).trim_end().to_string()),
+    }
 }
 
 /// `None` when the time ran out and the command had to be stopped.
@@ -82,13 +102,38 @@ fn wait_for(child: &mut Child, tree: &Tree, timeout: Duration) -> io::Result<Opt
     }
 }
 
-/// Starts the command in its own process group, with one pipe for all it prints.
-fn start(mut command: Command, input: Option<Vec<u8>>) -> io::Result<(Child, PipeReader)> {
+/// What is wanted of what a command prints.
+#[derive(Clone, Copy, PartialEq)]
+enum Output {
+    /// The end of all of it, notices included.
+    Log,
+    /// All of its standard output, with the notices apart.
+    Data,
+}
+
+impl Output {
+    fn kept(self) -> usize {
+        match self {
+            Self::Log => KEPT_OUTPUT,
+            Self::Data => MOST_DATA,
+        }
+    }
+}
+
+/// Starts the command in its own process group, with one pipe for all it
+/// prints, or for `Output::Data` a second one for its notices.
+fn start(mut command: Command, input: Option<Vec<u8>>, output: Output) -> io::Result<(Child, PipeReader, Option<PipeReader>)> {
     let (reader, writer) = io::pipe()?;
+    let (notices, noting) = if output == Output::Data {
+        let (notices, noting) = io::pipe()?;
+        (Some(notices), noting)
+    } else {
+        (None, writer.try_clone()?)
+    };
     command
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(writer.try_clone()?)
-        .stderr(writer);
+        .stdout(writer)
+        .stderr(noting);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     hide_window(&mut command);
@@ -97,7 +142,19 @@ fn start(mut command: Command, input: Option<Vec<u8>>) -> io::Result<(Child, Pip
         // On its own thread: the command may print before it has read it all.
         thread::spawn(move || stdin.write_all(&input));
     }
-    Ok((child, reader))
+    Ok((child, reader, notices))
+}
+
+/// How a command ended and what it left to read.
+struct Ended {
+    program: String,
+    /// `None` when it was stopped for taking too long.
+    status: Option<ExitStatus>,
+    said: Vec<u8>,
+    /// Whether `said` is only the end of what was printed.
+    cut: bool,
+    /// Empty unless the notices were asked for apart.
+    noted: Vec<u8>,
 }
 
 /// The commands under way, so closing the app can stop them.
@@ -138,9 +195,31 @@ impl Running {
     /// Runs until the command ends or `timeout` passes, giving it `input`. What
     /// it printed comes back, as the error when it fails.
     pub fn run(&self, command: Command, input: Option<Vec<u8>>, timeout: Duration) -> Result<String, String> {
+        let ended = self.execute(command, input, timeout, Output::Log)?;
+        let said = words(&ended.said);
+        verdict(&ended.program, ended.status, said.clone(), timeout)?;
+        Ok(said)
+    }
+
+    /// Like `run`, for a command that answers with data: all of its standard
+    /// output comes back, without the notices, which tell why when it fails.
+    pub fn read(&self, command: Command, timeout: Duration) -> Result<String, String> {
+        let ended = self.execute(command, None, timeout, Output::Data)?;
+        let noted = words(&ended.noted);
+        let reason = if noted.is_empty() { words(&ended.said) } else { noted };
+        verdict(&ended.program, ended.status, reason, timeout)?;
+        if ended.cut {
+            return Err(format!("{} answered with more than {} MiB", ended.program, MOST_DATA / (1024 * 1024)));
+        }
+        Ok(String::from_utf8_lossy(&ended.said).trim().to_string())
+    }
+
+    fn execute(&self, command: Command, input: Option<Vec<u8>>, timeout: Duration, output: Output) -> Result<Ended, String> {
         let program = command.get_program().to_string_lossy().into_owned();
-        let (mut child, reader) = start(command, input).map_err(|error| format!("cannot run {program}: {error}"))?;
+        let (mut child, reader, notices) =
+            start(command, input, output).map_err(|error| format!("cannot run {program}: {error}"))?;
         let chunks = listen(reader);
+        let notes = notices.map(listen);
         let tree = Arc::new(Tree::of(&child));
         self.trees().insert(child.id(), Arc::clone(&tree));
         let ended = wait_for(&mut child, &tree, timeout);
@@ -150,13 +229,10 @@ impl Running {
             // A helper left behind would hold the pipe open, and outlive the command.
             tree.end();
         }
-        let said = collect(&chunks);
-        match status {
-            Some(status) if status.success() => Ok(said),
-            Some(status) if said.is_empty() => Err(format!("{program} failed: {status}")),
-            Some(_) => Err(said),
-            None => Err(format!("timed out after {} s\n{said}", timeout.as_secs()).trim_end().to_string()),
-        }
+        let deadline = Instant::now() + LAST_WORDS;
+        let (said, cut) = collect(&chunks, output.kept(), deadline);
+        let noted = notes.map_or_else(Vec::new, |notes| collect(&notes, KEPT_OUTPUT, deadline).0);
+        Ok(Ended { program, status, said, cut, noted })
     }
 }
 
@@ -200,6 +276,32 @@ mod tests {
 
         assert!(said.len() <= KEPT_OUTPUT, "{}", said.len());
         assert!(said.ends_with("line\nlast"));
+    }
+
+    #[test]
+    fn data_comes_back_whole_and_without_the_notices() {
+        let command = shell("echo notice >&2; yes line | head -n 100000; echo last");
+
+        let said = Running::default().read(command, PLENTY).expect("runs");
+
+        assert_eq!(said.len(), "line\n".len() * 100_000 + "last".len());
+        assert!(said.starts_with("line\n"));
+    }
+
+    #[test]
+    fn data_that_fails_is_explained_by_the_notices() {
+        let error = Running::default().read(shell("echo half; echo boom >&2; exit 1"), PLENTY);
+
+        assert_eq!(error, Err("boom".to_string()));
+    }
+
+    #[test]
+    fn data_past_the_limit_is_refused_instead_of_cut() {
+        let command = shell(&format!("head -c {} /dev/zero", MOST_DATA + 1));
+
+        let error = Running::default().read(command, PLENTY).expect_err("too long");
+
+        assert_eq!(error, "sh answered with more than 8 MiB");
     }
 
     #[test]

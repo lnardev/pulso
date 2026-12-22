@@ -352,8 +352,30 @@ export interface PrView {
 
 export const prCurrent = (cwd: string): Promise<PrView> => invoke("pr_current", { cwd });
 
-/** Shows the request of the current branch in the browser. */
-export const prOpenPage = (cwd: string): Promise<void> => invoke("pr_open_page", { cwd });
+export type Review = "approved" | "changesRequested" | "required";
+
+/** One of the open requests of the repository. */
+export interface ListedRequest {
+  number: number;
+  title: string;
+  branch: string;
+  draft: boolean;
+  checks: Checks | null;
+  conflicts: boolean;
+  review: Review | null;
+}
+
+/** The open requests of the repository; `more` when not all of them are here. */
+export interface PrList {
+  provider: Provider;
+  requests: ListedRequest[];
+  more: boolean;
+}
+
+export const prList = (cwd: string): Promise<PrList> => invoke("pr_list", { cwd });
+
+/** Shows in the browser the request of that number, or else that of the current branch. */
+export const prOpenPage = (cwd: string, number?: number): Promise<void> => invoke("pr_open_page", { cwd, number });
 
 export const gitUpdateFromMain = (cwd: string): Promise<string> => invoke("git_update_from_main", { cwd });
 
