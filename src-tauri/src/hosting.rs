@@ -318,7 +318,7 @@ fn view(running: &Running, search_path: &OsStr, cwd: &Path, number: Option<u64>)
     let provider = provider_of(&root);
     let mut command = tool(provider, search_path)?;
     command.args(provider.view_args(number)).current_dir(root);
-    match running.run(command, None, TIMEOUT) {
+    match running.read(command, TIMEOUT) {
         Ok(said) => Ok(PrView { provider, request: Some(provider.parse(&said)?) }),
         Err(reason) if provider.says_none(&reason) => Ok(PrView { provider, request: None }),
         Err(reason) => Err(reason),
@@ -331,7 +331,7 @@ fn list(running: &Running, search_path: &OsStr, cwd: &Path) -> Result<PrList, St
     let provider = provider_of(&root);
     let mut command = tool(provider, search_path)?;
     command.args(provider.list_args()).current_dir(root);
-    let said = running.run(command, None, TIMEOUT)?;
+    let said = running.read(command, TIMEOUT)?;
     let json = said.find('[').map_or(said.as_str(), |start| &said[start..]);
     let items: Vec<serde_json::Value> =
         serde_json::from_str(json).map_err(|error| format!("cannot read the tool's answer: {error}"))?;
@@ -739,6 +739,18 @@ mod tests {
     }
 
     #[test]
+    fn a_request_longer_than_a_log_is_read_whole_and_apart_from_notices() {
+        let repo = committed("gh-view-long");
+        let title = "x".repeat(70 * 1024);
+        let bin = fake_gh("gh-view-long-bin", "echo '{notice} an update is out' >&2\ncat \"$here/view\"");
+        fs::write(bin.join("view"), GITHUB_PR.replace("feat: panel", &title)).expect("write");
+
+        let view = seen(&bin, &repo).expect("read");
+
+        assert_eq!(view.request.map(|request| request.title), Some(title));
+    }
+
+    #[test]
     fn a_branch_without_a_request_is_not_an_error() {
         let repo = committed("gh-none");
         let bin = fake_gh("gh-none-bin", "echo 'no pull requests found for branch \"x\"' >&2\nexit 1");
@@ -862,6 +874,21 @@ mod tests {
 
             assert_eq!((found.requests.len(), found.more), (shown, more), "{count}");
         }
+    }
+
+    #[test]
+    fn a_list_longer_than_a_log_is_read_whole_and_apart_from_notices() {
+        let repo = committed("gh-list-long");
+        let title = "x".repeat(8 * 1024);
+        let items: Vec<String> = (1..=30)
+            .map(|number| format!(r#"{{"number":{number},"title":"{title}","headRefName":"b","isDraft":false}}"#))
+            .collect();
+        let bin = fake_gh("gh-list-long-bin", "echo '[notice] an update is out' >&2\ncat \"$here/list\"");
+        fs::write(bin.join("list"), format!("[{}]", items.join(","))).expect("write");
+
+        let found = listed_from(&bin, &repo).expect("listed");
+
+        assert_eq!((found.requests.len(), found.requests[0].number), (30, 1));
     }
 
     #[test]
