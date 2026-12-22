@@ -21,10 +21,11 @@ const request: ListedRequest = {
   conflicts: false,
   review: null,
   author: "ana",
+  description: "Explains how to start",
   updatedAt: "2020-01-01T00:00:00Z",
   reviewers: [],
 };
-const issue: ListedIssue = { number: 38, title: "prueba", author: "ana", assignees: ["bo"], updatedAt: "" };
+const issue: ListedIssue = { number: 38, title: "prueba", author: "ana", description: "", assignees: ["bo"], updatedAt: "" };
 
 describe("HostingView", () => {
   beforeEach(() => {
@@ -41,6 +42,7 @@ describe("HostingView", () => {
     expect(within(row).getByText("ana")).toBeInTheDocument();
     expect(within(row).getByText("Pending")).toBeInTheDocument();
     expect(within(row).getByText(/years ago/)).toBeInTheDocument();
+    expect(within(row).getByText("Explains how to start")).toBeInTheDocument();
     expect(ipc.issueList).not.toHaveBeenCalled();
   });
 
@@ -64,6 +66,22 @@ describe("HostingView", () => {
     const row = await screen.findByRole("listitem");
     expect(within(row).getByText("Assignees: bo")).toBeInTheDocument();
     expect(within(row).getByText("Open")).toBeInTheDocument();
+  });
+
+  it("lays the list out under its columns, naming the repository and the branch", async () => {
+    render(<HostingView root="/code/api" />);
+
+    const row = await screen.findByRole("listitem");
+    expect(within(row).getByText("api")).toBeInTheDocument();
+    expect(within(row).getByText("feature/readme")).toBeInTheDocument();
+    for (const column of ["ID", "Title / context", "Reviewers", "Checks", "Merge", "Updated"]) {
+      expect(screen.getByText(column)).toBeInTheDocument();
+    }
+
+    await userEvent.click(screen.getByRole("tab", { name: "Issues" }));
+    expect(await screen.findByText("Assignees")).toBeInTheDocument();
+    expect(screen.getByText("Status")).toBeInTheDocument();
+    expect(screen.queryByText("Merge")).not.toBeInTheDocument();
   });
 
   it("opens the page of the chosen request or issue", async () => {
