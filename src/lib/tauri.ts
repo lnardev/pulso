@@ -364,7 +364,6 @@ export interface ListedRequest {
   conflicts: boolean;
   review: Review | null;
   author: string;
-  description: string;
   /** ISO 8601, empty when the service does not say. */
   updatedAt: string;
   reviewers: string[];
@@ -374,7 +373,6 @@ export interface ListedIssue {
   number: number;
   title: string;
   author: string;
-  description: string;
   assignees: string[];
   updatedAt: string;
 }

@@ -18,12 +18,10 @@ use crate::pty::PtyManager;
 /// What the panel shows of a pull request, as `gh` names it.
 const GITHUB_FIELDS: &str = "number,title,state,isDraft,url,baseRefName,statusCheckRollup";
 /// What the list shows of each open one.
-const GITHUB_LIST_FIELDS: &str = "number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision,author,updatedAt,reviewRequests,latestReviews,body";
-const GITHUB_ISSUE_FIELDS: &str = "number,title,author,assignees,updatedAt,body";
+const GITHUB_LIST_FIELDS: &str = "number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision,author,updatedAt,reviewRequests,latestReviews";
+const GITHUB_ISSUE_FIELDS: &str = "number,title,author,assignees,updatedAt";
 /// How many open requests or issues a list shows.
 const LISTED: usize = 30;
-/// How many characters of a description a list shows.
-const EXCERPT: usize = 200;
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// A check that takes longer than this is told as not connected.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -218,8 +216,6 @@ pub struct ListedRequest {
     pub conflicts: bool,
     pub review: Option<Review>,
     pub author: String,
-    /// The first words of what was written about it.
-    pub description: String,
     /// When it last changed, as the service writes it (ISO 8601).
     #[serde(rename = "updatedAt")]
     pub updated_at: String,
@@ -233,7 +229,6 @@ pub struct ListedIssue {
     pub number: u64,
     pub title: String,
     pub author: String,
-    pub description: String,
     pub assignees: Vec<String>,
     #[serde(rename = "updatedAt")]
     pub updated_at: String,
@@ -263,83 +258,6 @@ fn string_of(value: &serde_json::Value, key: &str) -> Result<String, String> {
 fn number_of(value: &serde_json::Value, key: &str) -> Result<u64, String> {
     let found = value.get(key).and_then(serde_json::Value::as_u64);
     found.ok_or_else(|| format!("the tool's answer has no {key}"))
-}
-
-/// `text` without its `<!-- -->` notes, which templates leave in descriptions.
-fn without_comments(text: &str) -> String {
-    let mut parts = text.split("<!--");
-    let first = parts.next().unwrap_or_default().to_string();
-    parts.fold(first, |kept, part| kept + part.split_once("-->").map_or("", |(_, after)| after))
-}
-
-/// The HTML elements that descriptions are written with; anything else between
-/// angle brackets is kept, as it is likely part of the text.
-const HTML_TAGS: [&str; 24] = [
-    "a", "b", "blockquote", "br", "code", "details", "div", "em", "hr", "i", "img", "kbd", "li", "ol", "p", "picture", "source",
-    "span", "strong", "sub", "summary", "sup", "ul", "video",
-];
-
-/// `text` with each HTML tag replaced by a space.
-fn without_tags(text: &str) -> String {
-    let mut parts = text.split('<');
-    let first = parts.next().unwrap_or_default().to_string();
-    parts.fold(first, |kept, part| {
-        let name = part.trim_start_matches('/').split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default();
-        match part.split_once('>') {
-            Some((_, after)) if HTML_TAGS.contains(&name.to_ascii_lowercase().as_str()) => kept + " " + after,
-            _ => kept + "<" + part,
-        }
-    })
-}
-
-/// `line` without its Markdown images.
-fn without_images(line: &str) -> String {
-    let mut parts = line.split("![");
-    let first = parts.next().unwrap_or_default().to_string();
-    parts.fold(first, |kept, part| {
-        match part.split_once("](").and_then(|(_, address)| address.split_once(')')) {
-            Some((_, after)) => kept + after,
-            None => kept + "![" + part,
-        }
-    })
-}
-
-/// `line` with each Markdown link left as its text.
-fn without_links(line: &str) -> String {
-    let mut kept = String::new();
-    let mut rest = line;
-    while let Some((before, after)) = rest.split_once("](") {
-        let (Some((lead, label)), Some((_, tail))) = (before.rsplit_once('['), after.split_once(')')) else {
-            break;
-        };
-        kept.extend([lead, label]);
-        rest = tail;
-    }
-    kept + rest
-}
-
-/// The first words of a Markdown description, without its headings and marks.
-fn excerpt(body: &str) -> String {
-    let body = without_tags(&without_comments(body));
-    let lines = body.lines().map(str::trim).filter(|line| {
-        if line.starts_with("```") || line.starts_with("~~~") {
-            return false;
-        }
-        let after = line.trim_start_matches('#');
-        after.len() == line.len() || !(after.is_empty() || after.starts_with(' '))
-    });
-    let plain: Vec<String> = lines
-        .map(|line| {
-            let line = ["- ", "* ", "> "].iter().find_map(|mark| line.strip_prefix(mark)).unwrap_or(line);
-            let line = ["[ ] ", "[x] "].iter().find_map(|mark| line.strip_prefix(mark)).unwrap_or(line);
-            without_links(&without_images(line)).replace("**", "").replace('`', "")
-        })
-        .collect();
-    let words = plain.iter().flat_map(|line| line.split_whitespace()).collect::<Vec<_>>().join(" ");
-    match words.char_indices().nth(EXCERPT) {
-        Some((end, _)) => format!("{}…", &words[..end]),
-        None => words,
-    }
 }
 
 /// How a person is named under `key`, empty when the tool does not say.
@@ -415,7 +333,6 @@ impl Provider {
                     _ => None,
                 },
                 author: name_in(&value["author"], "login"),
-                description: excerpt(&name_in(value, "body")),
                 updated_at: name_in(value, "updatedAt"),
                 reviewers: github_reviewers(value),
             }),
@@ -428,7 +345,6 @@ impl Provider {
                 conflicts: flag("has_conflicts"),
                 review: None,
                 author: name_in(&value["author"], "username"),
-                description: excerpt(&name_in(value, "description")),
                 updated_at: name_in(value, "updated_at"),
                 reviewers: names(value.get("reviewers"), |person| name_in(person, "username")),
             }),
@@ -436,15 +352,14 @@ impl Provider {
     }
 
     fn parse_issue(self, value: &serde_json::Value) -> Result<ListedIssue, String> {
-        let (number, login, updated, body) = match self {
-            Self::Github => ("number", "login", "updatedAt", "body"),
-            Self::Gitlab => ("iid", "username", "updated_at", "description"),
+        let (number, login, updated) = match self {
+            Self::Github => ("number", "login", "updatedAt"),
+            Self::Gitlab => ("iid", "username", "updated_at"),
         };
         Ok(ListedIssue {
             number: number_of(value, number)?,
             title: string_of(value, "title")?,
             author: name_in(&value["author"], login),
-            description: excerpt(&name_in(value, body)),
             assignees: names(value.get("assignees"), |person| name_in(person, login)),
             updated_at: name_in(value, updated),
         })
@@ -1082,7 +997,7 @@ mod tests {
 
         assert_eq!(
             saved(&bin, "args"),
-            "pr\0list\0--state\0open\0--limit\x0031\0--json\0number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision,author,updatedAt,reviewRequests,latestReviews,body\0"
+            "pr\0list\0--state\0open\0--limit\x0031\0--json\0number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision,author,updatedAt,reviewRequests,latestReviews\0"
         );
         let row = |number: u64, checks, conflicts, review| ListedRequest {
             number,
@@ -1093,7 +1008,6 @@ mod tests {
             conflicts,
             review,
             author: String::new(),
-            description: String::new(),
             updated_at: String::new(),
             reviewers: Vec::new(),
         };
@@ -1167,7 +1081,6 @@ mod tests {
                 conflicts: true,
                 review: None,
                 author: String::new(),
-            description: String::new(),
                 updated_at: String::new(),
                 reviewers: Vec::new(),
             }]
@@ -1222,19 +1135,18 @@ mod tests {
     #[test]
     fn the_open_issues_are_listed_from_gh() {
         let repo = committed("gh-issues");
-        let json = r###"[{"number":38,"title":"prueba","author":{"login":"ana"},"assignees":[{"login":"bo"}],"updatedAt":"2026-12-22T04:39:33Z","body":"## Summary\r\nIt breaks"}]"###;
+        let json = r#"[{"number":38,"title":"prueba","author":{"login":"ana"},"assignees":[{"login":"bo"}],"updatedAt":"2026-12-22T04:39:33Z"}]"#;
         let bin = fake_gh("gh-issues-bin", &format!("printf '%s' '{json}'"));
 
         let found = issues_from(&bin, &repo).expect("listed");
 
-        assert_eq!(saved(&bin, "args"), "issue\0list\0--state\0open\0--limit\x0031\0--json\0number,title,author,assignees,updatedAt,body\0");
+        assert_eq!(saved(&bin, "args"), "issue\0list\0--state\0open\0--limit\x0031\0--json\0number,title,author,assignees,updatedAt\0");
         assert_eq!(
             found.issues,
             vec![ListedIssue {
                 number: 38,
                 title: "prueba".to_string(),
                 author: "ana".to_string(),
-                description: "It breaks".to_string(),
                 assignees: vec!["bo".to_string()],
                 updated_at: "2026-12-22T04:39:33Z".to_string(),
             }]
@@ -1246,7 +1158,7 @@ mod tests {
     fn the_open_issues_are_listed_from_glab() {
         let repo = committed("glab-issues");
         run(&repo, &["remote", "add", "origin", "git@gitlab.com:group/site.git"]);
-        let json = r#"[{"iid":4,"title":"broken","author":{"username":"ana"},"assignees":[{"username":"bo"}],"updated_at":"2026-12-01T00:00:00Z","description":"Steps to see it"}]"#;
+        let json = r#"[{"iid":4,"title":"broken","author":{"username":"ana"},"assignees":[{"username":"bo"}],"updated_at":"2026-12-01T00:00:00Z"}]"#;
         let bin = fake("glab", "glab-issues-bin", &format!("printf '%s' '{json}'"));
 
         let found = issues_from(&bin, &repo).expect("listed");
@@ -1254,7 +1166,6 @@ mod tests {
         assert_eq!(saved(&bin, "args"), "issue\0list\0--output\0json\0--per-page\x0031\0");
         assert_eq!((found.issues[0].number, found.issues[0].author.as_str()), (4, "ana"));
         assert_eq!(found.issues[0].assignees, vec!["bo"]);
-        assert_eq!(found.issues[0].description, "Steps to see it");
     }
 
     #[test]
@@ -1268,23 +1179,4 @@ mod tests {
         assert_eq!(saved(&bin, "args"), "issue\0view\x0038\0--json\0url\0");
         assert_eq!(saved(&opener, "args"), "https://github.com/me/site/issues/38\0");
     }
-
-    #[test]
-    fn a_description_is_cut_to_its_first_words_without_the_marks_of_its_format() {
-        let body = "<!-- template\nnote -->\n## Summary\n\n- **Lists** the `open` ones\n- [x] and [their docs](https://x.dev/a)\n";
-        assert_eq!(excerpt(body), "Lists the open ones and their docs");
-        assert_eq!(excerpt("#12 is_fixed <!-- never closed"), "#12 is_fixed");
-        assert_eq!(excerpt(""), "");
-        assert_eq!(excerpt(&"é".repeat(500)), format!("{}…", "é".repeat(EXCERPT)));
-    }
-
-    #[test]
-    fn a_description_leaves_out_html_images_and_the_fences_of_code() {
-        let html = "<details>\n<summary>Shots</summary>\n<img width=\"40\"\n src=\"a.png\" />\nBroken<br/>here</details>";
-        assert_eq!(excerpt(html), "Shots Broken here");
-        assert_eq!(excerpt("Run it:\n```bash\nnpm test\n```\n~~~\nok\n~~~"), "Run it: npm test ok");
-        assert_eq!(excerpt("![a shot](a.png) Fails [![badge](b.svg)](https://x.dev) today"), "Fails today");
-        assert_eq!(excerpt("a < b, Vec<String> and <https://x.dev>"), "a < b, Vec<String> and <https://x.dev>");
-    }
-
 }

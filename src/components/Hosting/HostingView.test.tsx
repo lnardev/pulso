@@ -21,11 +21,10 @@ const request: ListedRequest = {
   conflicts: false,
   review: null,
   author: "ana",
-  description: "Explains how to start",
   updatedAt: "2020-01-01T00:00:00Z",
   reviewers: [],
 };
-const issue: ListedIssue = { number: 38, title: "prueba", author: "ana", description: "", assignees: ["bo"], updatedAt: "" };
+const issue: ListedIssue = { number: 38, title: "prueba", author: "ana", assignees: ["bo"], updatedAt: "" };
 
 describe("HostingView", () => {
   beforeEach(() => {
@@ -42,7 +41,6 @@ describe("HostingView", () => {
     expect(within(row).getByText("ana")).toBeInTheDocument();
     expect(within(row).getByText("Pending")).toBeInTheDocument();
     expect(within(row).getByText(/years ago/)).toBeInTheDocument();
-    expect(within(row).getByText("Explains how to start")).toBeInTheDocument();
     expect(ipc.issueList).not.toHaveBeenCalled();
   });
 
@@ -50,7 +48,6 @@ describe("HostingView", () => {
     [{ draft: true }, "Draft"],
     [{ conflicts: true }, "Conflicts"],
     [{ review: "approved" as const }, "Approved"],
-    [{ reviewers: ["bo", "cy"] }, "Reviewers: bo, cy"],
     [{ checks: "passing" as const }, "Passing"],
     [{ checks: "failing" as const }, "Failing"],
   ])("says %j as %s", async (change, text) => {
@@ -59,29 +56,57 @@ describe("HostingView", () => {
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
-  it("shows the open issues with their assignees and status", async () => {
+  it("shows the open issues with their status", async () => {
     render(<HostingView root="/code/api" />);
     await userEvent.click(screen.getByRole("tab", { name: "Issues" }));
 
     const row = await screen.findByRole("listitem");
-    expect(within(row).getByText("Assignees: bo")).toBeInTheDocument();
     expect(within(row).getByText("Open")).toBeInTheDocument();
   });
 
-  it("lays the list out under its columns, naming the repository and the branch", async () => {
+  it("keeps each row to its title, author, age and state", async () => {
+    ipc.prList.mockResolvedValue({ provider: "github", requests: [{ ...request, reviewers: ["bo"] }], more: false });
     render(<HostingView root="/code/api" />);
 
     const row = await screen.findByRole("listitem");
-    expect(within(row).getByText("api")).toBeInTheDocument();
-    expect(within(row).getByText("feature/readme")).toBeInTheDocument();
-    for (const column of ["ID", "Title / context", "Reviewers", "Checks", "Merge", "Updated"]) {
-      expect(screen.getByText(column)).toBeInTheDocument();
+    for (const left of ["api", "feature/readme", /bo/]) {
+      expect(within(row).queryByText(left)).not.toBeInTheDocument();
     }
+    expect(screen.queryByText("Title / context")).not.toBeInTheDocument();
+  });
+
+  it.each(["#37", "READMÉ", "ana"])("finds a request by %s", async (query) => {
+    const other = { ...request, number: 1, title: "Other", branch: "x", author: "zed" };
+    ipc.prList.mockResolvedValue({ provider: "github", requests: [request, other], more: false });
+    render(<HostingView root="/code/api" />);
+    await screen.findByText("Other");
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search" }), query);
+
+    expect(screen.getByText("Feat: readme")).toBeInTheDocument();
+    expect(screen.queryByText("Other")).not.toBeInTheDocument();
+  });
+
+  it.each(["feature/read", "bo"])("does not search what a row does not show, as %s", async (query) => {
+    ipc.prList.mockResolvedValue({ provider: "github", requests: [{ ...request, reviewers: ["bo"] }], more: false });
+    render(<HostingView root="/code/api" />);
+    await screen.findByRole("listitem");
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search" }), query);
+
+    expect(screen.getByText("No pull requests match")).toBeInTheDocument();
+  });
+
+  it("says when nothing matches the search and starts it over in the other list", async () => {
+    render(<HostingView root="/code/api" />);
+    await screen.findByRole("listitem");
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search" }), "nothing");
+    expect(screen.getByText("No pull requests match")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: "Issues" }));
-    expect(await screen.findByText("Assignees")).toBeInTheDocument();
-    expect(screen.getByText("Status")).toBeInTheDocument();
-    expect(screen.queryByText("Merge")).not.toBeInTheDocument();
+    expect(await screen.findByText("prueba")).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveValue("");
   });
 
   it("opens the page of the chosen request or issue", async () => {
