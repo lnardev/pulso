@@ -44,6 +44,11 @@ describe("themes", () => {
     expect(themeFor({ ...DEFAULT_APPEARANCE, theme }, systemDark)).toBe(THEMES[expected]);
   });
 
+  it.each(["--color-amber-300", "--color-violet-300"])("darkens %s, which labels use, on the light theme", (name) => {
+    applyTheme(THEMES.light);
+    expect(document.documentElement.style.getPropertyValue(name)).not.toBe("");
+  });
+
   it("colours the window, and leaves nothing of the light theme behind", () => {
     applyTheme(THEMES.light);
     expect(variable("--color-bg")).toBe("#ffffff");

@@ -18,8 +18,9 @@ use crate::pty::PtyManager;
 /// What the panel shows of a pull request, as `gh` names it.
 const GITHUB_FIELDS: &str = "number,title,state,isDraft,url,baseRefName,statusCheckRollup";
 /// What the list shows of each open one.
-const GITHUB_LIST_FIELDS: &str = "number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision";
-/// How many open requests the list shows.
+const GITHUB_LIST_FIELDS: &str = "number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision,author,updatedAt,reviewRequests,latestReviews";
+const GITHUB_ISSUE_FIELDS: &str = "number,title,author,assignees,updatedAt";
+/// How many open requests or issues a list shows.
 const LISTED: usize = 30;
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// A check that takes longer than this is told as not connected.
@@ -85,6 +86,27 @@ impl Provider {
             Self::Gitlab => &["mr", "list", "--output", "json", "--per-page", &limit],
         };
         args.iter().map(ToString::to_string).collect()
+    }
+
+    /// Like `list_args`, for the open issues.
+    fn issue_list_args(self) -> Vec<String> {
+        let limit = (LISTED + 1).to_string();
+        let args: &[&str] = match self {
+            Self::Github => &["issue", "list", "--state", "open", "--limit", &limit, "--json", GITHUB_ISSUE_FIELDS],
+            // `glab` lists only the open ones unless told otherwise.
+            Self::Gitlab => &["issue", "list", "--output", "json", "--per-page", &limit],
+        };
+        args.iter().map(ToString::to_string).collect()
+    }
+
+    /// The arguments that read the address of one issue, as JSON.
+    fn issue_view_args(self, number: u64) -> Vec<String> {
+        let format = match self {
+            Self::Github => ["--json", "url"],
+            Self::Gitlab => ["--output", "json"],
+        };
+        let number = number.to_string();
+        ["issue", "view", &number].into_iter().chain(format).map(str::to_string).collect()
     }
 
     /// Whether the tool said, in `reason`, that the branch has no request yet.
@@ -193,6 +215,31 @@ pub struct ListedRequest {
     pub checks: Option<Checks>,
     pub conflicts: bool,
     pub review: Option<Review>,
+    pub author: String,
+    /// When it last changed, as the service writes it (ISO 8601).
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+    /// Those asked to review it and those who have.
+    pub reviewers: Vec<String>,
+}
+
+/// One of the open issues of the repository.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct ListedIssue {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub assignees: Vec<String>,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+}
+
+/// The open issues of the repository; `more` when not all of them are here.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct IssueList {
+    pub provider: Provider,
+    pub issues: Vec<ListedIssue>,
+    pub more: bool,
 }
 
 /// The open requests of the repository; `more` when not all of them are here.
@@ -211,6 +258,32 @@ fn string_of(value: &serde_json::Value, key: &str) -> Result<String, String> {
 fn number_of(value: &serde_json::Value, key: &str) -> Result<u64, String> {
     let found = value.get(key).and_then(serde_json::Value::as_u64);
     found.ok_or_else(|| format!("the tool's answer has no {key}"))
+}
+
+/// How a person is named under `key`, empty when the tool does not say.
+fn name_in(person: &serde_json::Value, key: &str) -> String {
+    person.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_string()
+}
+
+/// The names of a list of people or teams, `of` picking the one an item is about.
+fn names(list: Option<&serde_json::Value>, of: impl Fn(&serde_json::Value) -> String) -> Vec<String> {
+    let items = list.and_then(serde_json::Value::as_array).into_iter().flatten();
+    items.map(of).filter(|name| !name.is_empty()).collect()
+}
+
+/// Those asked to review a GitHub request, then those who did, each once.
+fn github_reviewers(request: &serde_json::Value) -> Vec<String> {
+    // A person answers with `login`, a team with `name`.
+    let mut found = names(request.get("reviewRequests"), |asked| {
+        let login = name_in(asked, "login");
+        if login.is_empty() { name_in(asked, "name") } else { login }
+    });
+    for name in names(request.get("latestReviews"), |review| name_in(&review["author"], "login")) {
+        if !found.contains(&name) {
+            found.push(name);
+        }
+    }
+    found
 }
 
 /// Failing if one check failed, pending if one has not ended, passing otherwise.
@@ -259,6 +332,9 @@ impl Provider {
                     Some("REVIEW_REQUIRED") => Some(Review::Required),
                     _ => None,
                 },
+                author: name_in(&value["author"], "login"),
+                updated_at: name_in(value, "updatedAt"),
+                reviewers: github_reviewers(value),
             }),
             Self::Gitlab => Ok(ListedRequest {
                 number: number_of(value, "iid")?,
@@ -268,8 +344,25 @@ impl Provider {
                 checks: None,
                 conflicts: flag("has_conflicts"),
                 review: None,
+                author: name_in(&value["author"], "username"),
+                updated_at: name_in(value, "updated_at"),
+                reviewers: names(value.get("reviewers"), |person| name_in(person, "username")),
             }),
         }
+    }
+
+    fn parse_issue(self, value: &serde_json::Value) -> Result<ListedIssue, String> {
+        let (number, login, updated) = match self {
+            Self::Github => ("number", "login", "updatedAt"),
+            Self::Gitlab => ("iid", "username", "updated_at"),
+        };
+        Ok(ListedIssue {
+            number: number_of(value, number)?,
+            title: string_of(value, "title")?,
+            author: name_in(&value["author"], login),
+            assignees: names(value.get("assignees"), |person| name_in(person, login)),
+            updated_at: name_in(value, updated),
+        })
     }
 
     /// Reads what the tool answered, which may be preceded by a notice of its own.
@@ -325,27 +418,72 @@ fn view(running: &Running, search_path: &OsStr, cwd: &Path, number: Option<u64>)
     }
 }
 
-/// Asks the service's tool for the open requests of the repository.
-fn list(running: &Running, search_path: &OsStr, cwd: &Path) -> Result<PrList, String> {
+/// The items of the JSON list the tool answers `args` with.
+fn read_list(
+    running: &Running,
+    search_path: &OsStr,
+    cwd: &Path,
+    args: fn(Provider) -> Vec<String>,
+) -> Result<(Provider, Vec<serde_json::Value>), String> {
     let root = repository(cwd)?.ok_or("not a git repository")?;
     let provider = provider_of(&root);
     let mut command = tool(provider, search_path)?;
-    command.args(provider.list_args()).current_dir(root);
+    command.args(args(provider)).current_dir(root);
     let said = running.read(command, TIMEOUT)?;
     let json = said.find('[').map_or(said.as_str(), |start| &said[start..]);
-    let items: Vec<serde_json::Value> =
-        serde_json::from_str(json).map_err(|error| format!("cannot read the tool's answer: {error}"))?;
+    let items = serde_json::from_str(json).map_err(|error| format!("cannot read the tool's answer: {error}"))?;
+    Ok((provider, items))
+}
+
+/// Asks the service's tool for the open requests of the repository.
+fn list(running: &Running, search_path: &OsStr, cwd: &Path) -> Result<PrList, String> {
+    let (provider, items) = read_list(running, search_path, cwd, Provider::list_args)?;
     let requests = items.iter().take(LISTED).map(|item| provider.parse_listed(item)).collect::<Result<_, _>>()?;
     Ok(PrList { provider, requests, more: items.len() > LISTED })
+}
+
+/// Asks the service's tool for the open issues of the repository.
+fn issues(running: &Running, search_path: &OsStr, cwd: &Path) -> Result<IssueList, String> {
+    let (provider, items) = read_list(running, search_path, cwd, Provider::issue_list_args)?;
+    let issues = items.iter().take(LISTED).map(|item| provider.parse_issue(item)).collect::<Result<_, _>>()?;
+    Ok(IssueList { provider, issues, more: items.len() > LISTED })
 }
 
 /// Shows the request's page. The address comes from the tool, never from the interface.
 fn open_page(opener: &Path, running: &Running, search_path: &OsStr, cwd: &Path, number: Option<u64>) -> Result<(), String> {
     let request = view(running, search_path, cwd, number)?.request.ok_or("there is no such request")?;
-    if !request.url.starts_with("https://") && !request.url.starts_with("http://") {
-        return Err("the request has no web address".to_string());
+    open_address(opener, &request.url)
+}
+
+/// Like `open_page`, for the issue of `number`.
+fn open_issue_page(
+    opener: &Path,
+    running: &Running,
+    search_path: &OsStr,
+    cwd: &Path,
+    number: u64,
+) -> Result<(), String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    let provider = provider_of(&root);
+    let mut command = tool(provider, search_path)?;
+    command.args(provider.issue_view_args(number)).current_dir(root);
+    let said = running.read(command, TIMEOUT)?;
+    let json = said.find('{').map_or(said.as_str(), |start| &said[start..]);
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|error| format!("cannot read the tool's answer: {error}"))?;
+    let key = match provider {
+        Provider::Github => "url",
+        Provider::Gitlab => "web_url",
+    };
+    open_address(opener, &string_of(&value, key)?)
+}
+
+/// Hands a web address to the system, and nothing else.
+fn open_address(opener: &Path, url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("there is no web address".to_string());
     }
-    hand_to_system(opener, OsStr::new(&request.url))
+    hand_to_system(opener, OsStr::new(url))
 }
 
 /// The first runnable `program` of an absolute entry: a relative one would be
@@ -499,6 +637,25 @@ pub async fn pr_open_page(
 ) -> Result<(), String> {
     with_user_path(&running, &manager, move |running, search_path| {
         open_page(Path::new(SYSTEM_OPENER), running, search_path, Path::new(&cwd), number)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn issue_list(running: State<'_, Running>, manager: State<'_, PtyManager>, cwd: String) -> Result<IssueList, String> {
+    with_user_path(&running, &manager, move |running, search_path| issues(running, search_path, Path::new(&cwd)))
+        .await?
+}
+
+#[tauri::command]
+pub async fn issue_open_page(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+    number: u64,
+) -> Result<(), String> {
+    with_user_path(&running, &manager, move |running, search_path| {
+        open_issue_page(Path::new(SYSTEM_OPENER), running, search_path, Path::new(&cwd), number)
     })
     .await?
 }
@@ -840,7 +997,7 @@ mod tests {
 
         assert_eq!(
             saved(&bin, "args"),
-            "pr\0list\0--state\0open\0--limit\x0031\0--json\0number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision\0"
+            "pr\0list\0--state\0open\0--limit\x0031\0--json\0number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision,author,updatedAt,reviewRequests,latestReviews\0"
         );
         let row = |number: u64, checks, conflicts, review| ListedRequest {
             number,
@@ -850,6 +1007,9 @@ mod tests {
             checks,
             conflicts,
             review,
+            author: String::new(),
+            updated_at: String::new(),
+            reviewers: Vec::new(),
         };
         assert_eq!(
             found.requests,
@@ -920,6 +1080,9 @@ mod tests {
                 checks: None,
                 conflicts: true,
                 review: None,
+                author: String::new(),
+                updated_at: String::new(),
+                reviewers: Vec::new(),
             }]
         );
     }
@@ -947,5 +1110,73 @@ mod tests {
             show_install_page(&bin.join("opener"), provider).expect("open");
             assert_eq!(saved(&bin, "args"), format!("{page}\0"));
         }
+    }
+
+    #[test]
+    fn a_listed_request_says_who_wrote_it_when_it_changed_and_who_reviews_it() {
+        let repo = committed("gh-list-people");
+        let item = github_item(
+            5,
+            r#","author":{"login":"ana"},"updatedAt":"2026-12-22T04:41:49Z","reviewRequests":[{"login":"bo"},{"name":"core","slug":"acme/core"}],"latestReviews":[{"author":{"login":"cy"}},{"author":{"login":"bo"}}]"#,
+        );
+        let bin = fake_gh("gh-list-people-bin", &format!("printf '%s' '[{item}]'"));
+
+        let found = listed_from(&bin, &repo).expect("listed");
+
+        let request = &found.requests[0];
+        assert_eq!((request.author.as_str(), request.updated_at.as_str()), ("ana", "2026-12-22T04:41:49Z"));
+        assert_eq!(request.reviewers, vec!["bo", "core", "cy"]);
+    }
+
+    fn issues_from(bin: &Path, repo: &Path) -> Result<IssueList, String> {
+        issues(&Running::default(), &path_with(bin), repo)
+    }
+
+    #[test]
+    fn the_open_issues_are_listed_from_gh() {
+        let repo = committed("gh-issues");
+        let json = r#"[{"number":38,"title":"prueba","author":{"login":"ana"},"assignees":[{"login":"bo"}],"updatedAt":"2026-12-22T04:39:33Z"}]"#;
+        let bin = fake_gh("gh-issues-bin", &format!("printf '%s' '{json}'"));
+
+        let found = issues_from(&bin, &repo).expect("listed");
+
+        assert_eq!(saved(&bin, "args"), "issue\0list\0--state\0open\0--limit\x0031\0--json\0number,title,author,assignees,updatedAt\0");
+        assert_eq!(
+            found.issues,
+            vec![ListedIssue {
+                number: 38,
+                title: "prueba".to_string(),
+                author: "ana".to_string(),
+                assignees: vec!["bo".to_string()],
+                updated_at: "2026-12-22T04:39:33Z".to_string(),
+            }]
+        );
+        assert!(!found.more);
+    }
+
+    #[test]
+    fn the_open_issues_are_listed_from_glab() {
+        let repo = committed("glab-issues");
+        run(&repo, &["remote", "add", "origin", "git@gitlab.com:group/site.git"]);
+        let json = r#"[{"iid":4,"title":"broken","author":{"username":"ana"},"assignees":[{"username":"bo"}],"updated_at":"2026-12-01T00:00:00Z"}]"#;
+        let bin = fake("glab", "glab-issues-bin", &format!("printf '%s' '{json}'"));
+
+        let found = issues_from(&bin, &repo).expect("listed");
+
+        assert_eq!(saved(&bin, "args"), "issue\0list\0--output\0json\0--per-page\x0031\0");
+        assert_eq!((found.issues[0].number, found.issues[0].author.as_str()), (4, "ana"));
+        assert_eq!(found.issues[0].assignees, vec!["bo"]);
+    }
+
+    #[test]
+    fn the_page_of_an_issue_is_opened_by_its_number() {
+        let repo = committed("gh-issue-page");
+        let bin = fake_gh("gh-issue-page-bin", r#"printf '%s' '{"url":"https://github.com/me/site/issues/38"}'"#);
+        let opener = fake("opener", "gh-issue-page-opener", "true");
+
+        open_issue_page(&opener.join("opener"), &Running::default(), &path_with(&bin), &repo, 38).expect("open");
+
+        assert_eq!(saved(&bin, "args"), "issue\0view\x0038\0--json\0url\0");
+        assert_eq!(saved(&opener, "args"), "https://github.com/me/site/issues/38\0");
     }
 }

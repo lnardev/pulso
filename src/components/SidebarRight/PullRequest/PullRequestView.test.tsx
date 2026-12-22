@@ -1,14 +1,13 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { GitStatus, PrList, PrView, PullRequest } from "../../../lib/tauri";
+import type { GitStatus, PrView, PullRequest } from "../../../lib/tauri";
 import { useGitStore } from "../../../store/useGitStore";
 import { PullRequestView } from "./PullRequestView";
 
 const ipc = vi.hoisted(() => ({
   prCurrent: vi.fn<() => Promise<PrView>>(),
   prOpenPage: vi.fn(async () => {}),
-  prList: vi.fn<() => Promise<PrList>>(),
   prPrefill: vi.fn(async () => ({ title: "feat: panel", base: "main", provider: "github" as const })),
   prCreate: vi.fn(async () => "https://github.com/me/site/pull/8"),
   gitPush: vi.fn(async () => ""),
@@ -26,7 +25,6 @@ describe("PullRequestView", () => {
     useGitStore.setState(useGitStore.getInitialState());
     ipc.gitStatus.mockResolvedValue(onBranch);
     ipc.prCurrent.mockResolvedValue(found());
-    ipc.prList.mockResolvedValue({ provider: "github", requests: [], more: false });
   });
 
   it("shows the request of the branch: its title, number, state, base and checks", async () => {
@@ -36,6 +34,7 @@ describe("PullRequestView", () => {
     expect(screen.getByText("#7")).toBeInTheDocument();
     expect(screen.getByText("Open")).toBeInTheDocument();
     expect(screen.getByText("into main")).toBeInTheDocument();
+    expect(screen.getByText("feature/x")).toBeInTheDocument();
     expect(screen.getByText("Checks passing")).toBeInTheDocument();
     expect(ipc.prCurrent).toHaveBeenCalledWith("/code/api");
   });
@@ -89,29 +88,6 @@ describe("PullRequestView", () => {
     ipc.prCurrent.mockRejectedValue("gh is not installed or not on your PATH");
     render(<PullRequestView root="/code/api" />);
     expect(await screen.findByRole("alert")).toHaveTextContent("gh is not installed");
-  });
-
-  it("lists the open requests under it, and reads them again on refresh", async () => {
-    render(<PullRequestView root="/code/api" />);
-    expect(await screen.findByText("No open pull requests")).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Refresh pull request" }));
-    await vi.waitFor(() => expect(ipc.prList).toHaveBeenCalledTimes(2));
-  });
-
-  it("says a failure shared by both readings only once", async () => {
-    ipc.prCurrent.mockRejectedValue("gh is not installed or not on your PATH");
-    ipc.prList.mockRejectedValue("gh is not installed or not on your PATH");
-    render(<PullRequestView root="/code/api" />);
-    await vi.waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-  });
-
-  it("lists nothing outside a repository", async () => {
-    ipc.gitStatus.mockResolvedValue(null);
-    render(<PullRequestView root="/code/api" />);
-    expect(await screen.findByText("Not a git repository")).toBeInTheDocument();
-    expect(ipc.prList).not.toHaveBeenCalled();
   });
 
   it("reads it again on request, and when the branch changes", async () => {

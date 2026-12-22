@@ -1,11 +1,20 @@
 import { useState } from "react";
 import { useAppStore } from "../../store/useAppStore";
 import { commitKey, diffKey } from "../../lib/changes";
+import { HostingView } from "../Hosting/HostingView";
 import { PanelToggle } from "../PanelToggle";
 import { ChangesView } from "./Changes/ChangesView";
 import { PullRequestView } from "./PullRequest/PullRequestView";
 import { FileTree } from "./FileTree";
 import { type InspectorView, InspectorTabs } from "./InspectorTabs";
+
+/** What opening a workspace would let each view do. */
+const WITHOUT_WORKSPACE: Record<InspectorView, string> = {
+  files: "browse files",
+  changes: "see changes",
+  pr: "see its pull request",
+  tasks: "see its tasks",
+};
 
 export function SidebarRight() {
   const workspace = useAppStore((state) => state.workspaces.find((entry) => entry.id === state.activeWorkspaceId));
@@ -18,7 +27,7 @@ export function SidebarRight() {
         <PanelToggle side="right" />
       </div>
       {!workspace && (
-        <p className="px-3 py-4 text-center text-sm text-muted">Open a workspace to {view === "files" ? "browse files" : view === "pr" ? "see its pull request" : "see changes"}</p>
+        <p className="px-3 py-4 text-center text-sm text-muted">Open a workspace to {WITHOUT_WORKSPACE[view]}</p>
       )}
       {workspace && (
         // Hidden rather than unmounted, so the file tree keeps its open folders.
@@ -33,6 +42,7 @@ export function SidebarRight() {
         />
       )}
       {workspace && view === "pr" && <PullRequestView key={workspace.id} root={workspace.path} />}
+      {workspace && view === "tasks" && <HostingView key={workspace.id} root={workspace.path} />}
     </section>
   );
 }
