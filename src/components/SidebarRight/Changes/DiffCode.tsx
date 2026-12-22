@@ -1,7 +1,8 @@
 import { Fragment, useMemo, useState } from "react";
 import { changeIds, type DiffLine, type DiffLineKind, inlineChanges, selectionOf, splitAt } from "../../../lib/changes";
-import type { Coloring, Token } from "../../../lib/highlight";
-import { type Paint, useColoring } from "../../../lib/useColoring";
+import type { Token } from "../../../lib/highlight";
+import { colorDiff } from "../../../lib/highlightClient";
+import { useColoring } from "../../../lib/useColoring";
 
 /** Only the added and removed lines are tinted; the rest stays on the colours of the window. Translucent, to sit over any of them. */
 const TINTED: Record<DiffLineKind, string> = {
@@ -23,10 +24,6 @@ const GUTTER: Record<DiffLineKind, string> = {
 
 /** What changed inside a line, deeper still. */
 const CHANGED: Record<"add" | "del", string> = { add: "bg-[#2ea04366]", del: "bg-[#f8514966]" };
-
-// Loaded when first needed, so the highlighter does not slow down the start.
-const paintDiff: Paint<readonly DiffLine[], Coloring> = async (lines, path, theme, light) =>
-  (await import("../../../lib/highlight")).colorDiff(lines, path, theme, light);
 
 const CODE_KINDS: ReadonlySet<DiffLineKind> = new Set(["add", "del", "context"]);
 
@@ -183,7 +180,7 @@ function Line({ line, pick, choosing, comment, commenting, tokens, style, range 
 /** The lines of a diff of `path`, on the colours of the window, its words coloured by the highlight theme. */
 export function DiffCode({ lines, path, picking, onComment }: { lines: readonly DiffLine[]; path: string; picking?: Picking; onComment?: OnComment }) {
   // `lines` must keep its identity between renders, or it is coloured again each time.
-  const coloring = useColoring(paintDiff, lines, path);
+  const coloring = useColoring(colorDiff, lines, path);
   const ranges = useMemo(() => inlineChanges(lines), [lines]);
   const { ids, hunks } = useMemo(() => changeIds(lines), [lines]);
   // The line under which the box is open, and what was typed in it; they outlive a new reading of the diff while the line is still there.
