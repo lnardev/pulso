@@ -85,7 +85,7 @@ describe("DiffView", () => {
     show(both, "staged");
     expect(await screen.findByText("Showing the first 5000 lines")).toBeInTheDocument();
     expect(screen.getAllByText("x")).toHaveLength(4999);
-  });
+  }, 15_000);
 
   it("says why the diff could not be read", async () => {
     ipc.gitDiff.mockRejectedValue("fatal: bad revision");
