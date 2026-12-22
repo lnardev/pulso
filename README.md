@@ -1,4 +1,4 @@
-# Pulso
+# Pulso.
 
 ![Pulso: a terminal built in Rust](docs/banner.jpg)
 
