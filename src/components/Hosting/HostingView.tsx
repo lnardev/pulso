@@ -1,4 +1,4 @@
-import { CircleDot, GitPullRequest, type LucideIcon, RefreshCw } from "lucide-react";
+import { CircleDot, Folder, GitPullRequest, type LucideIcon, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { since } from "../../lib/changes";
 import { type Checks, issueList, issueOpenPage, type ListedIssue, type ListedRequest, type Provider, prList, prOpenPage, type Review } from "../../lib/tauri";
@@ -17,11 +17,11 @@ interface Item {
   title: string;
   author: string;
   updatedAt: string;
+  /** Who reviews a request, or who an issue is assigned to. */
   people: string[];
-  /** Said after the author. */
-  notes: ReactNode;
-  /** Said under the people. */
-  verdict: ReactNode;
+  /** What stands between a request and its merge. */
+  merge: ReactNode;
+  /** The checks of a request, or the state of an issue. */
   state: ReactNode;
 }
 
@@ -33,13 +33,13 @@ function requestItem(request: ListedRequest): Item {
     author,
     updatedAt,
     people: reviewers,
-    notes: (
+    merge: (draft || conflicts || review) && (
       <>
-        {draft && <span>Draft</span>}
+        {draft && <span className="text-muted">Draft</span>}
         {conflicts && <span className="text-red-400">Conflicts</span>}
+        {review && <span className={REVIEW_COLORS[review]}>{REVIEWS[review]}</span>}
       </>
     ),
-    verdict: review && <span className={`block text-xs ${REVIEW_COLORS[review]}`}>{REVIEWS[review]}</span>,
     state: checks && <Pill label={CHECK_NAMES[checks]} {...CHECK_LOOKS[checks]} />,
   };
 }
@@ -50,10 +50,18 @@ const issueItem = ({ number, title, author, updatedAt, assignees }: ListedIssue)
   author,
   updatedAt,
   people: assignees,
-  notes: null,
-  verdict: null,
+  merge: null,
   state: <Pill label="Open" Icon={CircleDot} color={PILL_COLORS.green} />,
 });
+
+/** Lower case and without accents, so that neither keeps a row from being found. */
+const folded = (text: string): string => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+/** Looks only at what a row shows, so that no result is left unexplained. */
+function matches({ number, title, author, people }: Item, query: string): boolean {
+  const wanted = folded(query.trim());
+  return [`#${number}`, title, author, ...people].some((text) => folded(text).includes(wanted));
+}
 
 interface Listing {
   provider: Provider;
@@ -94,51 +102,122 @@ function useListing(section: Section, root: string, version: number): Read | nul
   return read?.key === key ? read : null;
 }
 
-const HEADS: Record<Section, { people: string; Icon: LucideIcon }> = {
-  requests: { people: "Reviewers", Icon: GitPullRequest },
-  issues: { people: "Assignees", Icon: CircleDot },
+interface Column {
+  name: string;
+  width: string;
+  /** Keeps the column out of a panel too narrow for it. */
+  from?: string;
+}
+
+/* Written whole so that Tailwind finds the classes. */
+const MEDIUM = "hidden @2xl:table-cell";
+const WIDE = "hidden @4xl:table-cell";
+
+const ID: Column = { name: "ID", width: "w-20" };
+const TITLE: Column = { name: "Title / context", width: "" };
+const UPDATED: Column = { name: "Updated", width: "w-32", from: MEDIUM };
+
+const LAYOUTS: Record<Section, { Icon: LucideIcon; columns: Column[] }> = {
+  requests: {
+    Icon: GitPullRequest,
+    columns: [ID, TITLE, { name: "Reviewers", width: "w-36", from: WIDE }, { name: "Checks", width: "w-24" }, { name: "Merge", width: "w-36", from: MEDIUM }, UPDATED],
+  },
+  issues: {
+    Icon: CircleDot,
+    columns: [ID, TITLE, { name: "Assignees", width: "w-36", from: WIDE }, { name: "Status", width: "w-24" }, UPDATED],
+  },
 };
 
-function Rows({ section, items, onOpen }: { section: Section; items: Item[]; onOpen: (number: number) => void }) {
-  const { people, Icon } = HEADS[section];
+const CELL = "px-2 py-3 align-middle";
+const NONE = <span className="text-muted">–</span>;
+
+interface RowProps {
+  item: Item;
+  section: Section;
+  repository: string;
+  onOpen: (number: number) => void;
+}
+
+function Row({ item, section, repository, onOpen }: RowProps) {
+  const { Icon } = LAYOUTS[section];
+  const names = item.people.join(", ");
   return (
-    <ul>
-      {items.map((item) => (
-        <li key={item.number} className="border-b border-border">
-          <button type="button" className="flex w-full flex-col gap-1 px-3 py-2 text-left hover:bg-hover" onClick={() => onOpen(item.number)}>
-            <span className="flex w-full items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-border px-1.5 py-0.5 text-xs">
-                <Icon size={12} className="text-accent" aria-hidden />#{item.number}
-              </span>
-              {item.state}
-            </span>
-            <span className="break-words text-sm font-medium">{item.title}</span>
-            <span className="flex flex-wrap gap-x-2 text-xs text-muted">
-              <span>{item.author}</span>
-              {item.updatedAt && <span>{since(Date.parse(item.updatedAt) / 1000)}</span>}
-              {item.notes}
-            </span>
-            {item.people.length > 0 && (
-              <span className="break-words text-xs text-muted">
-                {people}: {item.people.join(", ")}
-              </span>
-            )}
-            {item.verdict}
-          </button>
-        </li>
-      ))}
-    </ul>
+    <tr className="cursor-pointer border-b border-border hover:bg-hover" onClick={() => onOpen(item.number)}>
+      <td className={CELL}>
+        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-border px-1.5 py-0.5">
+          <Icon size={12} className="text-green-400" aria-hidden />#{item.number}
+        </span>
+      </td>
+      <td className={CELL}>
+        <span className="flex items-center gap-3">
+          {/* The click of the button reaches the row, so that the keyboard opens it too. */}
+          <button type="button" className="min-w-0 truncate text-left text-sm font-medium" title={item.title}>{item.title}</button>
+          <span className="hidden shrink-0 items-center gap-1 text-muted @2xl:inline-flex">
+            <Folder size={12} className="text-accent" aria-hidden />
+            <span>{repository}</span>
+          </span>
+        </span>
+        <span className="block truncate text-muted">{item.author}</span>
+      </td>
+      <td className={`${CELL} ${WIDE} truncate border-l border-border text-muted`} title={names}>{names || "–"}</td>
+      <td className={CELL}>{item.state || NONE}</td>
+      {section === "requests" && (
+        <td className={`${CELL} ${MEDIUM}`}>
+          <span className="flex flex-col items-start">{item.merge || NONE}</span>
+        </td>
+      )}
+      <td className={`${CELL} ${MEDIUM} text-muted`}>{item.updatedAt ? since(Date.parse(item.updatedAt) / 1000) : "–"}</td>
+    </tr>
+  );
+}
+
+function Rows({ items, ...shared }: Omit<RowProps, "item"> & { items: Item[] }) {
+  return (
+    <table className="w-full table-fixed border-collapse text-left text-xs">
+      <thead>
+        <tr className="border-b border-border uppercase tracking-wide text-muted">
+          {LAYOUTS[shared.section].columns.map(({ name, width, from = "" }) => (
+            <th key={name} scope="col" className={`truncate px-2 py-2 font-semibold ${width} ${from}`}>
+              {name}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item) => (
+          <Row key={item.number} item={item} {...shared} />
+        ))}
+      </tbody>
+    </table>
   );
 }
 
 interface BarProps {
   section: Section;
   provider: Provider;
+  query: string;
+  onSearch: (query: string) => void;
   onSelect: (section: Section) => void;
   onRefresh: () => void;
 }
 
-function SectionBar({ section, provider, onSelect, onRefresh }: BarProps) {
+function SearchBox({ query, onSearch }: Pick<BarProps, "query" | "onSearch">) {
+  return (
+    <input
+      type="search"
+      aria-label="Search"
+      placeholder="Search"
+      spellCheck={false}
+      autoCapitalize="off"
+      autoCorrect="off"
+      className="ml-auto min-w-0 max-w-64 flex-1 rounded-md border border-border bg-transparent px-2 py-1 text-xs outline-none focus:border-accent"
+      value={query}
+      onChange={(event) => onSearch(event.target.value)}
+    />
+  );
+}
+
+function SectionBar({ section, provider, query, onSearch, onSelect, onRefresh }: BarProps) {
   const labels: Record<Section, string> = { requests: provider === "gitlab" ? "MRs" : "PRs", issues: "Issues" };
   return (
     <div className="flex shrink-0 items-center gap-4 border-b border-border px-3 text-sm">
@@ -156,7 +235,8 @@ function SectionBar({ section, provider, onSelect, onRefresh }: BarProps) {
           </button>
         ))}
       </div>
-      <button type="button" className="icon-button ml-auto" aria-label="Refresh" title="Refresh" onClick={onRefresh}>
+      <SearchBox query={query} onSearch={onSearch} />
+      <button type="button" className="icon-button" aria-label="Refresh" title="Refresh" onClick={onRefresh}>
         <RefreshCw size={14} aria-hidden />
       </button>
     </div>
@@ -165,18 +245,21 @@ function SectionBar({ section, provider, onSelect, onRefresh }: BarProps) {
 
 interface ListedProps {
   section: Section;
+  repository: string;
+  query: string;
   read: Read | null;
   /** Why a page could not be opened. */
   failed: string | null;
   onOpen: (number: number) => void;
 }
 
-function Listed({ section, read, failed, onOpen }: ListedProps) {
+function Listed({ section, repository, query, read, failed, onOpen }: ListedProps) {
   const listing = read?.listing;
   const nouns = section === "issues" ? "issues" : `${NOUN[listing?.provider ?? "github"]}s`;
   const error = failed ?? read?.error;
+  const found = listing?.items.filter((item) => matches(item, query)) ?? [];
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="@container min-h-0 flex-1 overflow-y-auto">
       {error && (
         <p role="alert" className="select-text break-words px-3 py-2 text-xs text-red-400">
           {error}
@@ -184,7 +267,8 @@ function Listed({ section, read, failed, onOpen }: ListedProps) {
       )}
       {!read && <p className="px-3 py-2 text-xs text-muted">Loading…</p>}
       {listing && listing.items.length === 0 && <p className="px-3 py-4 text-center text-sm text-muted">No open {nouns}</p>}
-      {listing && listing.items.length > 0 && <Rows section={section} items={listing.items} onOpen={onOpen} />}
+      {listing && listing.items.length > 0 && found.length === 0 && <p className="px-3 py-4 text-center text-sm text-muted">No {nouns} match</p>}
+      {found.length > 0 && <Rows section={section} repository={repository} items={found} onOpen={onOpen} />}
       {listing?.more && <p className="px-3 py-2 text-xs text-muted">Only the first {listing.items.length} are shown</p>}
     </div>
   );
@@ -195,6 +279,7 @@ export function HostingView({ root }: { root: string }) {
   const [section, setSection] = useState<Section>("requests");
   const [version, setVersion] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const read = useListing(section, root, version);
 
   const open = (number: number): void => {
@@ -204,13 +289,14 @@ export function HostingView({ root }: { root: string }) {
   };
   const select = (of: Section): void => {
     setFailed(null);
+    setQuery("");
     setSection(of);
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SectionBar section={section} provider={read?.listing?.provider ?? "github"} onSelect={select} onRefresh={() => setVersion((current) => current + 1)} />
-      <Listed section={section} read={read} failed={failed} onOpen={open} />
+      <SectionBar section={section} provider={read?.listing?.provider ?? "github"} query={query} onSearch={setQuery} onSelect={select} onRefresh={() => setVersion((current) => current + 1)} />
+      <Listed section={section} repository={root.split(/[\\/]/).filter(Boolean).pop() ?? root} query={query} read={read} failed={failed} onOpen={open} />
     </div>
   );
 }
