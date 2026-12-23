@@ -12,6 +12,8 @@ interface Props {
   current: string;
   /** How many files have changes not yet committed. */
   changes: number;
+  /** Leaves room for what sits before it: the new branch button shows only its icon where the row is narrow. */
+  compact?: boolean;
 }
 
 type Choose = (branch: string, create: boolean) => void | Promise<void>;
@@ -117,7 +119,7 @@ function NewBranch({ from, onCreate, onCancel }: { from: string; onCreate: (name
   );
 }
 
-export function BranchPicker({ root, current, changes }: Props) {
+export function BranchPicker({ root, current, changes, compact = false }: Props) {
   const { open, running, error, close, choose, pending, confirm, cancel, toggle } = usePicker({ root, current, changes });
   const wrapper = useRef<HTMLDivElement>(null);
   // The question is outside the picker, so a click on it must not close the picker.
@@ -135,16 +137,18 @@ export function BranchPicker({ root, current, changes }: Props) {
         type="button"
         aria-label={`Branch ${current}`}
         aria-expanded={open}
-        className="flex max-w-full items-center gap-1 rounded-md px-1 py-0.5 font-mono hover:bg-hover"
+        className="flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-0.5 font-mono hover:bg-hover"
         onClick={toggle}
       >
-        <GitBranch size={12} aria-hidden />
+        <GitBranch size={12} aria-hidden className="shrink-0" />
         <span className="truncate">{current}</span>
-        <ChevronDown size={12} aria-hidden />
+        <ChevronDown size={12} aria-hidden className="shrink-0" />
       </button>
       <button
         type="button"
-        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2 py-0.5 text-xs hover:bg-hover disabled:opacity-50"
+        className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs hover:bg-hover disabled:opacity-50 ${compact ? "border-transparent @[25rem]:border-border" : "border-border"}`}
+        aria-label="New branch"
+        title="New branch"
         disabled={running}
         onClick={() => {
           close();
@@ -152,7 +156,7 @@ export function BranchPicker({ root, current, changes }: Props) {
         }}
       >
         <GitBranchPlus size={14} aria-hidden />
-        New branch
+        <span className={compact ? "hidden @[25rem]:inline" : undefined}>New branch</span>
       </button>
       {/* Below the header only, cut off where the view ends. */}
       {open && <div aria-hidden data-backdrop onClick={close} className="absolute inset-x-0 top-full z-[9] h-screen bg-black/50" />}

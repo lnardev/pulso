@@ -198,6 +198,7 @@ function Rows({ items, ...shared }: Omit<RowProps, "item"> & { items: Item[] }) 
 }
 
 interface BarProps {
+  picker?: ReactNode;
   section: Section;
   provider: Provider;
   query: string;
@@ -222,10 +223,12 @@ function SearchBox({ query, onSearch }: Pick<BarProps, "query" | "onSearch">) {
   );
 }
 
-function SectionBar({ section, provider, query, onSearch, onSelect, onRefresh }: BarProps) {
+function SectionBar({ picker, section, provider, query, onSearch, onSelect, onRefresh }: BarProps) {
   const labels: Record<Section, string> = { requests: provider === "gitlab" ? "MRs" : "PRs", issues: "Issues" };
   return (
-    <div className="flex shrink-0 items-center gap-4 border-b border-border px-3 text-sm">
+    <div className="flex shrink-0 flex-wrap items-center gap-x-4 border-b border-border px-3 text-sm">
+      {/* A line of its own: beside the tabs it leaves no room to search. */}
+      {picker && <div className="flex w-full pt-1.5">{picker}</div>}
       <div role="tablist" className="flex gap-4">
         {(["requests", "issues"] as const).map((of) => (
           <button
@@ -281,7 +284,7 @@ function Listed({ section, repository, query, read, failed, onOpen }: ListedProp
 }
 
 /** The open pull requests and issues of a repository, one list at a time. */
-export function HostingView({ root }: { root: string }) {
+export function HostingView({ root, picker }: { root: string; picker?: ReactNode }) {
   const [section, setSection] = useState<Section>("requests");
   const [version, setVersion] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
@@ -301,7 +304,7 @@ export function HostingView({ root }: { root: string }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SectionBar section={section} provider={read?.listing?.provider ?? "github"} query={query} onSearch={setQuery} onSelect={select} onRefresh={() => setVersion((current) => current + 1)} />
+      <SectionBar picker={picker} section={section} provider={read?.listing?.provider ?? "github"} query={query} onSearch={setQuery} onSelect={select} onRefresh={() => setVersion((current) => current + 1)} />
       <Listed section={section} repository={root.split(/[\\/]/).filter(Boolean).pop() ?? root} query={query} read={read} failed={failed} onOpen={open} />
     </div>
   );

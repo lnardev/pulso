@@ -1,5 +1,5 @@
 import { FileDiff, History, type LucideIcon, Minus, Plus, RefreshCw, Undo2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { canDiscard, canStage, canUnstage, type ChangeFilter, selectionOf, sortChanges, totals, visibleChanges } from "../../../lib/changes";
 import { baseName } from "../../../lib/paths";
 import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
@@ -59,9 +59,11 @@ interface Props {
   onOpenCommit: (hash: string, path: string) => void;
   /** Shows the request of the branch. */
   onOpenRequest: () => void;
+  /** Chooses the repository, when the workspace has several. */
+  picker?: ReactNode;
 }
 
-export function ChangesView({ root, onOpen, onOpenCommit, onOpenRequest }: Props) {
+export function ChangesView({ root, onOpen, onOpenCommit, onOpenRequest, picker }: Props) {
   const [mode, setMode] = useState<Mode>("changes");
   const { cwd, status: stored, error, refresh } = useGitStore();
   // Until this folder's first answer, the stored status belongs to another one.
@@ -80,8 +82,9 @@ export function ChangesView({ root, onOpen, onOpenCommit, onOpenRequest }: Props
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="relative flex shrink-0 items-center gap-2 px-3 py-1.5 text-sm">
-        {status && <BranchPicker root={root} current={status.branch} changes={status.files.length} />}
+      <div className={`relative flex shrink-0 items-center px-3 py-1.5 text-sm ${picker ? "@container z-10 gap-1" : "gap-2"}`}>
+        {picker}
+        {status && <BranchPicker root={root} current={status.branch} changes={status.files.length} compact={Boolean(picker)} />}
         {status && <RequestBadge root={root} branch={status.branch} onOpen={onOpenRequest} />}
         <button type="button" className="icon-button ml-auto" aria-label="Refresh changes" title="Refresh changes" onClick={reload}>
           <RefreshCw size={16} aria-hidden />

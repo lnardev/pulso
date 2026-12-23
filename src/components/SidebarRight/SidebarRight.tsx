@@ -29,6 +29,13 @@ export function SidebarRight() {
   const own = useGitStore((state) => (state.cwd === root ? (state.status?.files.length ?? 0) : 0));
   const changed = folders.length > 0 ? folders.reduce((sum, folder) => sum + (statuses[folder]?.files.length ?? 0), 0) : own;
 
+  // Files shows every folder, so only the views of one repository offer the choice.
+  const picker = workspace && root && folders.length > 0 && (
+    <RepoPicker folders={folders} chosen={root} statuses={statuses} onChoose={(folder) => useAppStore.getState().selectRepo(workspace.id, folder)}
+      onRemove={(folder) => useAppStore.getState().removeFolder(workspace.id, folder)}
+    />
+  );
+
   return (
     <section aria-label="Inspector" className="flex h-full flex-col bg-bg">
       <div data-tauri-drag-region className="@container flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-2">
@@ -37,9 +44,6 @@ export function SidebarRight() {
       </div>
       {!workspace && (
         <p className="px-3 py-4 text-center text-sm text-muted">Open a workspace to {WITHOUT_WORKSPACE[view]}</p>
-      )}
-      {workspace && root && folders.length > 0 && (
-        <RepoPicker folders={folders} chosen={root} statuses={statuses} onChoose={(folder) => useAppStore.getState().selectRepo(workspace.id, folder)} />
       )}
       {workspace && (
         // Hidden rather than unmounted, so the file tree keeps its open folders.
@@ -52,10 +56,11 @@ export function SidebarRight() {
           onOpen={(path, filter) => useAppStore.getState().openFile(diffKey(path, filter))}
           onOpenCommit={(hash, path) => useAppStore.getState().openFile(commitKey(hash, path))}
           onOpenRequest={() => setView("pr")}
+          picker={picker}
         />
       )}
-      {workspace && root && view === "pr" && <PullRequestView key={`${workspace.id}:${root}`} root={root} />}
-      {workspace && root && view === "tasks" && <HostingView key={`${workspace.id}:${root}`} root={root} />}
+      {workspace && root && view === "pr" && <PullRequestView key={`${workspace.id}:${root}`} root={root} picker={picker} />}
+      {workspace && root && view === "tasks" && <HostingView key={`${workspace.id}:${root}`} root={root} picker={picker} />}
     </section>
   );
 }

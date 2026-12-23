@@ -1,9 +1,12 @@
+import { Check, ChevronDown, Folder, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { oneAtATime } from "../../lib/oneAtATime";
 import { baseName } from "../../lib/paths";
 import { type GitStatus, gitStatus } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import { useGitStore } from "../../store/useGitStore";
+import { ContextMenu, MenuItem } from "../ContextMenu";
 
 /** By folder; `null` outside a repository, absent until it has been read. */
 export type RepoStatuses = Readonly<Record<string, GitStatus | null | undefined>>;
@@ -40,10 +43,12 @@ export function useRepoStatuses(folders: readonly string[], chosen: string | nul
   return useMemo(() => (chosen !== null && current !== undefined ? { ...read, [chosen]: current } : read), [read, chosen, current]);
 }
 
-function label(folder: string, status: GitStatus | null | undefined): string {
-  if (status === undefined) return baseName(folder);
-  if (status === null) return `${baseName(folder)} · no repository`;
-  return `${baseName(folder)} · ${status.branch} · ${status.files.length}`;
+/** What is said of a repository in the list; nothing until it has been read. */
+function detail(status: GitStatus | null | undefined): string | undefined {
+  if (status === undefined) return undefined;
+  if (status === null) return "no repository";
+  const count = status.files.length;
+  return `${status.branch} · ${count} ${count === 1 ? "change" : "changes"}`;
 }
 
 interface Props {
@@ -51,19 +56,57 @@ interface Props {
   chosen: string;
   statuses: RepoStatuses;
   onChoose: (folder: string) => void;
+  /** Stops showing an added folder; the folder itself is not touched. */
+  onRemove: (folder: string) => void;
 }
 
-/** Which repository Changes, the pull request, Tasks and the Git button act on. */
-export function RepoPicker({ folders, chosen, statuses, onChoose }: Props) {
+/** The repositories to choose from, and what stops showing the added ones. */
+function RepoMenu({ at, folders, chosen, statuses, onChoose, onRemove, onClose }: Props & { at: { x: number; y: number }; onClose: () => void }) {
+  const picking = (act: (folder: string) => void, folder: string) => (): void => {
+    onClose();
+    act(folder);
+  };
+
+  // Out of the row, which contains what is fixed inside it.
+  return createPortal(
+    <ContextMenu label="Repositories" at={at} onClose={onClose}>
+      {folders.map((folder) => (
+        <MenuItem key={folder} icon={folder === chosen ? Check : Folder} label={baseName(folder)} hint={detail(statuses[folder])} onPick={picking(onChoose, folder)} />
+      ))}
+      <hr className="my-1 border-border" />
+      {/* The first is the workspace's own, which cannot leave it. */}
+      {folders.slice(1).map((folder) => (
+        <MenuItem key={folder} icon={X} label={`Remove ${baseName(folder)}`} onPick={picking(onRemove, folder)} />
+      ))}
+    </ContextMenu>,
+    document.body,
+  );
+}
+
+/** Which repository the view, and the Git button of the header, act on. It sits before the branch. */
+export function RepoPicker(props: Props) {
+  const { chosen } = props;
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+
   return (
-    <div className="shrink-0 border-b border-border px-3 py-1.5">
-      <select aria-label="Repository" title={chosen} className="w-full rounded-md border border-border bg-bg px-1 py-0.5 text-sm" value={chosen} onChange={(event) => onChoose(event.target.value)}>
-        {folders.map((folder) => (
-          <option key={folder} value={folder}>
-            {label(folder, statuses[folder])}
-          </option>
-        ))}
-      </select>
-    </div>
+    <>
+      <button
+        type="button"
+        aria-label={`Repository ${baseName(chosen)}`}
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        title={chosen}
+        className="flex max-w-36 shrink-0 items-center gap-1 rounded-md px-1 py-0.5 font-mono text-sm hover:bg-hover"
+        onClick={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          setAt({ x: box.left, y: box.bottom });
+        }}
+      >
+        <Folder size={12} aria-hidden className="shrink-0" />
+        <span className="truncate">{baseName(chosen)}</span>
+        <ChevronDown size={12} aria-hidden className="shrink-0" />
+      </button>
+      {at && <RepoMenu {...props} at={at} onClose={() => setAt(null)} />}
+    </>
   );
 }

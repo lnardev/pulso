@@ -52,11 +52,11 @@ export function App() {
           {!left.collapsed && <SidebarLeft />}
         </Panel>
         <Separator className="separator" />
-        <Panel id="center" minSize="320px">
+        <Panel id="center" minSize="260px">
           <TerminalPane />
         </Panel>
         <Separator className="separator" />
-        <Panel id="right" panelRef={rightRef} collapsible defaultSize="33%" minSize="220px" onResize={right.onResize}>
+        <Panel id="right" panelRef={rightRef} collapsible defaultSize="33%" minSize="360px" onResize={right.onResize}>
           {!right.collapsed && <SidebarRight />}
         </Panel>
       </Group>

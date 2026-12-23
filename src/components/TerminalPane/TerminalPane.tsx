@@ -1,3 +1,4 @@
+import { baseName } from "../../lib/paths";
 import { isMacOs } from "../../lib/platform";
 import { activeRoot, tabLabel, useAppStore } from "../../store/useAppStore";
 import { PanelToggle } from "../PanelToggle";
@@ -22,14 +23,14 @@ export function TerminalPane() {
     <section aria-label="Terminal" className="flex h-full flex-col bg-bg">
       <header
         data-tauri-drag-region
-        className={`flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 ${leftCollapsed && isMacOs ? "pl-20" : ""}`}
+        className={`@container relative z-20 flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 ${leftCollapsed && isMacOs ? "pl-20" : ""}`}
       >
         {leftCollapsed && <PanelToggle side="left" />}
         <h1 className="truncate text-sm">{activeTab ? tabLabel(activeTab) : "Pulso"}</h1>
         {(workspace ?? machine) && <span className="truncate text-sm text-muted">{(workspace ?? machine)?.name}</span>}
         <div className="ml-auto flex min-w-0 items-center gap-2">
           {/* A window left open for one repository must not carry over to another. */}
-          {workspace && repo && <GitButton key={`git:${workspace.id}:${repo}`} workspace={{ ...workspace, path: repo }} />}
+          {workspace && repo && <GitButton key={`git:${workspace.id}:${repo}`} workspace={{ ...workspace, path: repo }} repository={workspace.folders?.length ? baseName(repo) : undefined} />}
           {workspace && <IdeButton key={`ide:${workspace.id}`} folder={workspace.path} />}
           {rightCollapsed && <PanelToggle side="right" />}
         </div>

@@ -266,4 +266,12 @@ describe("TerminalPane with several folders", () => {
 
     await waitFor(() => expect(ipc.gitStatus).toHaveBeenLastCalledWith("/code/web"));
   });
+
+  it("names the repository beside the Git button, so a commit is not made in the wrong one", async () => {
+    ipc.gitStatus.mockResolvedValue({ branch: "main", upstream: null, ahead: 0, behind: 0, prefix: "", files: [] });
+    withWeb();
+    render(<TerminalPane />);
+
+    expect(await screen.findByTitle("Git acts on /code/api")).toHaveTextContent("api");
+  });
 });

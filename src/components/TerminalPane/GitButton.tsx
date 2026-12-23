@@ -88,7 +88,7 @@ function MenuToggle({ open, disabled, onToggle }: { open: boolean; disabled: boo
 }
 
 /** The action that is due, and a menu with every Git action of the project. */
-export function GitButton({ workspace }: { workspace: Workspace }) {
+export function GitButton({ workspace, repository }: { workspace: Workspace; repository?: string }) {
   const folder = workspace.path;
   const status = useFolderStatus(folder);
   const busy = useGitStore((state) => isBusy(state, folder));
@@ -101,6 +101,11 @@ export function GitButton({ workspace }: { workspace: Workspace }) {
 
   return (
     <div ref={wrapper} className="relative flex shrink-0 items-center gap-0.5">
+      {repository && (
+        <span title={`Git acts on ${workspace.path}`} className="max-w-28 truncate pr-1 text-xs text-muted @max-sm:hidden">
+          {repository}
+        </span>
+      )}
       {busy && <LoaderCircle size={14} aria-label="Git is working" className="animate-spin text-muted" />}
       <DueAction status={status} folder={folder} onPress={() => setMenu(false)} onCommit={() => open("commit")} />
       <MenuToggle open={menu} disabled={busy} onToggle={() => setMenu(!menu)} />

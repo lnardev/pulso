@@ -134,7 +134,12 @@ describe("SidebarRight", () => {
 
 describe("SidebarRight with several repositories", () => {
   const web: GitStatus = { ...changed, branch: "feature/web", files: [...changed.files, { ...changed.files[0], path: "page.ts" }] };
-  const picker = () => screen.findByRole("combobox", { name: "Repository" });
+  const picker = () => screen.findByRole("button", { name: /^Repository / });
+  const openChanges = () => userEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
+  const choose = async (name: RegExp) => {
+    await userEvent.click(await picker());
+    await userEvent.click(await screen.findByRole("menuitem", { name }));
+  };
   const id = () => useAppStore.getState().workspaces[0].id;
 
   beforeEach(() => {
@@ -151,19 +156,39 @@ describe("SidebarRight with several repositories", () => {
   it("offers each folder with its branch and changes, and counts them all on the Changes tab", async () => {
     useAppStore.getState().addFolder(id(), "/code/notes");
     render(<SidebarRight />);
+    await openChanges();
+    await userEvent.click(await picker());
 
-    expect(await screen.findByRole("option", { name: "web · feature/web · 2" })).toBeInTheDocument();
-    expect(await screen.findByRole("option", { name: "api · main · 1" })).toBeInTheDocument();
-    expect(await screen.findByRole("option", { name: "notes · no repository" })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /^web\s*feature\/web \u00b7 2 changes$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^api\s*main \u00b7 1 change$/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^notes\s*no repository$/ })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Changes.*3\s*changed/ })).toBeInTheDocument();
+  });
+
+  it("has no repository to choose under Files, which shows every folder", () => {
+    render(<SidebarRight />);
+
+    expect(screen.queryByRole("button", { name: /^Repository / })).not.toBeInTheDocument();
+  });
+
+  it("can be left from a folder that is not a repository", async () => {
+    useAppStore.getState().addFolder(id(), "/code/notes");
+    useAppStore.getState().selectRepo(id(), "/code/notes");
+    render(<SidebarRight />);
+    await openChanges();
+    expect(await screen.findByText("Not a git repository")).toBeInTheDocument();
+
+    await choose(/^api/);
+
+    expect(await screen.findByRole("button", { name: /a\.ts/ })).toBeInTheDocument();
   });
 
   it("shows the chosen repository in Changes and in its pull request", async () => {
     render(<SidebarRight />);
-    await userEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
+    await openChanges();
     expect(await screen.findByRole("button", { name: /a\.ts/ })).toBeInTheDocument();
 
-    await userEvent.selectOptions(await picker(), "/code/web");
+    await choose(/^web/);
 
     expect(await screen.findByRole("button", { name: /page\.ts/ })).toBeInTheDocument();
     await userEvent.click(tab("Pull request"));
@@ -176,21 +201,35 @@ describe("SidebarRight with several repositories", () => {
     useAppStore.getState().openFile(diffKey("a.ts", "all"));
     render(<SidebarRight />);
 
-    await userEvent.selectOptions(await picker(), "/code/web");
+    await openChanges();
+    await choose(/^web/);
 
     expect(useAppStore.getState().files.map((file) => file.path)).toEqual(["/code/api/README.md"]);
   });
 
   it("goes back to the workspace's own folder when the chosen one is removed", async () => {
     render(<SidebarRight />);
-    await userEvent.selectOptions(await picker(), "/code/web");
+    await openChanges();
+    await choose(/^web/);
     act(() => useAppStore.getState().openFile(diffKey("page.ts", "all")));
 
     act(() => useAppStore.getState().removeFolder(id(), "/code/web"));
 
-    expect(screen.queryByRole("combobox", { name: "Repository" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Repository / })).not.toBeInTheDocument();
     expect(useAppStore.getState().files).toEqual([]);
     await userEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
     expect(await screen.findByRole("button", { name: /a\.ts/ })).toBeInTheDocument();
+  });
+
+  it("stops showing an added folder from the list, but never the workspace's own", async () => {
+    render(<SidebarRight />);
+    await openChanges();
+    await userEvent.click(await picker());
+    expect(screen.queryByRole("menuitem", { name: "Remove api" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove web" }));
+
+    expect(useAppStore.getState().workspaces[0].folders).toEqual([]);
+    expect(screen.queryByRole("button", { name: /^Repository / })).not.toBeInTheDocument();
   });
 });
