@@ -1,4 +1,5 @@
-import { Fragment, useMemo, useState } from "react";
+import { CornerDownLeft, X } from "lucide-react";
+import { Fragment, type MouseEvent, useMemo, useState } from "react";
 import { changeIds, type DiffLine, type DiffLineKind, inlineChanges, selectionOf, splitAt } from "../../../lib/changes";
 import type { Token } from "../../../lib/highlight";
 import { colorDiff } from "../../../lib/highlightClient";
@@ -42,11 +43,6 @@ export interface Picking {
 /** What is done with a comment on a line: it answers why it could not be sent, or `null`. */
 export type OnComment = (line: DiffLine, text: string) => Promise<string | null>;
 
-const commentLabel = (line: DiffLine): string => {
-  if (line.kind === "add") return `Comment on added line ${line.newNo}`;
-  return line.kind === "del" ? `Comment on removed line ${line.oldNo}` : `Comment on line ${line.newNo}`;
-};
-
 /** Tells each line from the others of its diff by what it says and how many equal ones come before, not by its number, which moves when lines are added above it. */
 function lineIds(lines: readonly DiffLine[]): string[] {
   const seen = new Map<string, number>();
@@ -73,36 +69,35 @@ function CommentBox({ line, text, setText, onComment, onClose }: { line: DiffLin
   };
 
   return (
-    <div className="sticky left-0 my-1 ml-8 w-80 max-w-[90%] whitespace-normal rounded-lg border border-border bg-surface p-2 font-sans text-sm text-fg">
-      <textarea
-        autoFocus
-        aria-label="Comment"
-        placeholder="Leave a comment"
-        rows={3}
-        value={text}
-        className="w-full resize-none bg-transparent outline-none placeholder:text-muted"
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onClose();
-          else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-            event.preventDefault();
-            void send();
-          }
-        }}
-      />
+    <div className="sticky left-0 my-0.5 ml-8 w-96 max-w-[90%] whitespace-normal font-sans text-sm text-fg">
+      <div className="flex items-center gap-1 rounded-md border border-border bg-surface py-0.5 pl-2 pr-1">
+        <input
+          autoFocus
+          aria-label="Comment"
+          placeholder="Comment for the terminal"
+          value={text}
+          className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted"
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") onClose();
+            else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              void send();
+            }
+          }}
+        />
+        <button type="button" aria-label="Comment" title="Send to the terminal (Enter)" disabled={!text.trim() || busy} className="icon-button disabled:opacity-40" onClick={() => void send()}>
+          <CornerDownLeft size={14} aria-hidden />
+        </button>
+        <button type="button" aria-label="Cancel" title="Close (Esc)" className="icon-button" onClick={onClose}>
+          <X size={14} aria-hidden />
+        </button>
+      </div>
       {error && (
-        <p role="alert" className="break-words pb-1 text-xs text-red-400">
+        <p role="alert" className="break-words py-0.5 text-xs text-red-400">
           {error}
         </p>
       )}
-      <div className="flex justify-end gap-2 text-xs">
-        <button type="button" className="rounded-full px-3 py-1 text-muted hover:text-fg" onClick={onClose}>
-          Cancel
-        </button>
-        <button type="button" disabled={!text.trim() || busy} className="rounded-full bg-accent px-3 py-1 text-white disabled:opacity-40" onClick={() => void send()}>
-          Comment
-        </button>
-      </div>
     </div>
   );
 }
@@ -126,39 +121,98 @@ function PickBox({ label, ids, picking }: { label: string; ids: number[]; pickin
   );
 }
 
+/** Changed lines that follow one another, taken in or out of a commit together. */
+interface Block {
+  ids: number[];
+  /** The index of its first line, which tells it from the other blocks. */
+  start: number;
+  label: string;
+}
+
+/** The block each line belongs to, by the index of the line; a line on its own has its checkbox and needs none. */
+function blocksOf(lines: readonly DiffLine[], ids: readonly (number | null)[]): Map<number, Block> {
+  const blocks = new Map<number, Block>();
+  let run: number[] = [];
+  for (let index = 0; index <= lines.length; index++) {
+    if (ids[index] !== null && ids[index] !== undefined) {
+      run.push(index);
+      continue;
+    }
+    if (run.length > 1) {
+      const first = lines[run[0]];
+      const from = first.kind === "add" ? `added line ${first.newNo}` : `removed line ${first.oldNo}`;
+      const block = { ids: run.map((at) => ids[at] as number), start: run[0], label: `Include ${run.length} lines from ${from}` };
+      for (const at of run) blocks.set(at, block);
+    }
+    run = [];
+  }
+  return blocks;
+}
+
+const PRESSED = { all: true, some: "mixed", none: false } as const;
+const BAR = { all: "bg-accent", some: "bg-accent/50", none: "bg-border" } as const;
+
+interface HandleProps {
+  block: Block;
+  /** Whether this is the row that stands for the block to the keyboard and to screen readers. */
+  first: boolean;
+  picking: Picking;
+  lit: boolean;
+  onHover: (start: number | null) => void;
+}
+
+/** The strip beside a block: a click on any of its rows takes the whole of it in or out. */
+function BlockHandle({ block, first, picking, lit, onHover }: HandleProps) {
+  const state = selectionOf(block.ids.map(String), new Set(block.ids.filter((id) => picking.skipped.has(id)).map(String)));
+  return (
+    <button
+      type="button"
+      data-block
+      tabIndex={first ? undefined : -1}
+      aria-hidden={first ? undefined : true}
+      aria-label={first ? block.label : undefined}
+      aria-pressed={first ? PRESSED[state] : undefined}
+      title={block.label}
+      className={`w-2.5 shrink-0 cursor-pointer select-none ${BAR[state]} ${lit ? "opacity-100" : "opacity-60"}`}
+      onMouseEnter={() => onHover(block.start)}
+      onMouseLeave={() => onHover(null)}
+      onClick={() => picking.onToggle(block.ids)}
+    />
+  );
+}
+
 interface LineProps {
   line: DiffLine;
+  /** The strip of the block this line is in, if it is in one. */
+  handle?: HandleProps;
   /** The box that takes this line in or out of a commit, if lines are being chosen. */
   pick?: { label: string; ids: number[]; picking: Picking };
   /** Whether lines are being chosen, so that the rows without a box still line up. */
   choosing: boolean;
-  /** The button that opens a comment on this line, if lines can be commented. */
-  comment?: { label: string; open: () => void };
-  /** Whether lines can be commented, so that the rows without a button still line up. */
-  commenting: boolean;
+  /** Opens a comment on this line, if it can be commented. */
+  onComment?: () => void;
   tokens: Token[] | null;
   style: string;
   /** The characters of the line that differ from the one it replaces. */
   range: [number, number] | null;
 }
 
-function Line({ line, pick, choosing, comment, commenting, tokens, style, range }: LineProps) {
+function Line({ line, handle, pick, choosing, onComment, tokens, style, range }: LineProps) {
   const code = CODE_KINDS.has(line.kind);
   const body = code ? line.text.slice(1) : line.text;
   const tint = GUTTER[line.kind];
   const deeper = line.kind === "add" || line.kind === "del" ? CHANGED[line.kind] : "";
 
+  // With text selected the usual menu stays, to copy it.
+  const ask = (event: MouseEvent): void => {
+    if (window.getSelection()?.toString()) return;
+    event.preventDefault();
+    onComment?.();
+  };
+
   return (
-    <div data-line={line.kind} className={`group flex ${style}`}>
-      {commenting && (
-        <span className="flex w-5 shrink-0 items-center justify-center">
-          {comment && (
-            <button type="button" aria-label={comment.label} title={comment.label} className="size-4 select-none rounded bg-accent leading-none text-white opacity-0 focus:opacity-100 group-hover:opacity-100" onClick={comment.open}>
-              +
-            </button>
-          )}
-        </span>
-      )}
+    <div data-line={line.kind} className={`flex ${style}`} onContextMenu={onComment && ask}>
+      {handle ? <BlockHandle {...handle} /> : choosing && <span aria-hidden className="w-2.5 shrink-0" />}
       {pick ? <PickBox {...pick} /> : choosing && <span aria-hidden className="w-8 shrink-0" />}
       {/* Numbers and marker are columns of their own, left out of a copy. */}
       <LineNumber no={line.oldNo} tint={tint} />
@@ -186,9 +240,11 @@ export function DiffCode({ lines, path, picking, onComment }: { lines: readonly 
   // The line under which the box is open, and what was typed in it; they outlive a new reading of the diff while the line is still there.
   const [draft, setDraft] = useState<{ id: string; text: string } | null>(null);
   const names = useMemo(() => lineIds(lines), [lines]);
+  const blocks = useMemo(() => blocksOf(lines, ids), [lines, ids]);
+  const [hovered, setHovered] = useState<number | null>(null);
   const open = draft ? names.indexOf(draft.id) : -1;
-  const commentOf = (line: DiffLine, index: number): LineProps["comment"] =>
-    onComment && CODE_KINDS.has(line.kind) ? { label: commentLabel(line), open: () => setDraft({ id: names[index], text: draft?.id === names[index] ? draft.text : "" }) } : undefined;
+  const commentOf = (line: DiffLine, index: number): LineProps["onComment"] =>
+    onComment && CODE_KINDS.has(line.kind) ? () => setDraft({ id: names[index], text: draft?.id === names[index] ? draft.text : "" }) : undefined;
   const pickOf = (line: DiffLine, index: number): LineProps["pick"] => {
     if (!picking) return undefined;
     const id = ids[index];
@@ -197,16 +253,21 @@ export function DiffCode({ lines, path, picking, onComment }: { lines: readonly 
     return inHunk && inHunk.length > 0 ? { label: `Include hunk ${line.text.replace(/^(@@[^@]*@@).*/, "$1")}`, ids: inHunk, picking } : undefined;
   };
 
+  const handleOf = (index: number): LineProps["handle"] => {
+    const block = blocks.get(index);
+    return picking && block ? { block, picking, first: block.start === index, lit: hovered === block.start, onHover: setHovered } : undefined;
+  };
+
   return (
     <pre className="w-max min-w-full select-text bg-bg font-mono code-text text-fg">
       {lines.map((line, index) => (
         <Fragment key={index}>
           <Line
             line={line}
+            handle={handleOf(index)}
             pick={pickOf(line, index)}
             choosing={picking !== undefined}
-            comment={commentOf(line, index)}
-            commenting={onComment !== undefined}
+            onComment={commentOf(line, index)}
             tokens={coloring?.lines[index] ?? null}
             style={TINTED[line.kind]}
             range={ranges.get(index) ?? null}
