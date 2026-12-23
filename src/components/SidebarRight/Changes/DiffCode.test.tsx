@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseDiff } from "../../../lib/changes";
@@ -92,6 +92,34 @@ describe("DiffCode", () => {
       expect(onToggle).toHaveBeenLastCalledWith([0, 1]);
     });
 
+    const BLOCKS = parseDiff("@@ -1,3 +1,5 @@\n-a\n+b\n+c\n d\n+e\n f\n");
+    const handle = () => screen.getByRole("button", { name: "Include 3 lines from removed line 1" });
+
+    it("takes a whole block of changed lines in or out at once, from any of its rows", async () => {
+      const onToggle = vi.fn();
+      const { container } = render(<DiffCode lines={BLOCKS} path="a.ts" picking={picking([], onToggle)} />);
+
+      await userEvent.click(handle());
+      expect(onToggle).toHaveBeenLastCalledWith([0, 1, 2]);
+
+      const rows = container.querySelectorAll("[data-block]");
+      expect(rows).toHaveLength(3);
+      await userEvent.click(rows[2]);
+      expect(onToggle).toHaveBeenLastCalledWith([0, 1, 2]);
+      expect(onToggle).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows a block as taken only while all of its lines are", () => {
+      const { rerender } = render(<DiffCode lines={BLOCKS} path="a.ts" picking={picking()} />);
+      expect(handle()).toHaveAttribute("aria-pressed", "true");
+
+      rerender(<DiffCode lines={BLOCKS} path="a.ts" picking={picking([1])} />);
+      expect(handle()).toHaveAttribute("aria-pressed", "mixed");
+
+      rerender(<DiffCode lines={BLOCKS} path="a.ts" picking={picking([0, 1, 2])} />);
+      expect(handle()).toHaveAttribute("aria-pressed", "false");
+    });
+
     it("has no checkboxes when nothing is being chosen", () => {
       render(<DiffCode lines={TWO_HUNKS} path="a.ts" />);
 
@@ -100,28 +128,55 @@ describe("DiffCode", () => {
   });
 
   describe("commenting on a line", () => {
-    const ask = (name: string) => screen.getByRole("button", { name });
+    const lineOf = (kind: string) => document.querySelector(`[data-line="${kind}"]`) as HTMLElement;
+    /** A right click on the added or the removed line; answers whether the usual menu was left to open. */
+    const ask = (kind: "add" | "del") => fireEvent.contextMenu(lineOf(kind));
     const box = () => screen.getByRole("textbox", { name: "Comment" });
 
-    it("has no button to comment when nothing takes the comments", () => {
+    it("leaves the usual menu when nothing takes the comments", () => {
       render(<DiffCode lines={LINES} path="a.ts" />);
 
-      expect(screen.queryByRole("button", { name: /^Comment on/ })).not.toBeInTheDocument();
+      expect(ask("add")).toBe(true);
+      expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
     });
 
-    it("offers a button on each line of code, and none on a hunk header", () => {
+    it("shows nothing on a line until it is right clicked, and a hunk header takes no comment", () => {
       render(<DiffCode lines={LINES} path="a.ts" onComment={vi.fn()} />);
+      expect(screen.queryByRole("button")).not.toBeInTheDocument();
 
-      expect(ask("Comment on removed line 1")).toBeInTheDocument();
-      expect(ask("Comment on added line 1")).toBeInTheDocument();
-      expect(screen.getAllByRole("button", { name: /^Comment on/ })).toHaveLength(2);
+      expect(fireEvent.contextMenu(lineOf("hunk"))).toBe(true);
+      expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
+
+      expect(ask("add")).toBe(false);
+      expect(box()).toBeInTheDocument();
+    });
+
+    it("leaves the usual menu when text is selected, so that it can be copied", () => {
+      render(<DiffCode lines={LINES} path="a.ts" onComment={vi.fn()} />);
+      window.getSelection()?.selectAllChildren(lineOf("add"));
+
+      expect(ask("add")).toBe(true);
+      expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
+      window.getSelection()?.removeAllRanges();
+    });
+
+    it("is a single line that Enter sends", async () => {
+      const onComment = vi.fn(async () => null);
+      render(<DiffCode lines={LINES} path="a.ts" onComment={onComment} />);
+      ask("add");
+      expect(box().tagName).toBe("INPUT");
+
+      await userEvent.type(box(), "Why 2?{Enter}");
+
+      expect(onComment).toHaveBeenCalledWith(LINES[2], "Why 2?");
+      expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
     });
 
     it("opens a box under the line, and hands over the line and the text, then closes", async () => {
       const onComment = vi.fn(async () => null);
       render(<DiffCode lines={LINES} path="a.ts" onComment={onComment} />);
 
-      await userEvent.click(ask("Comment on added line 1"));
+      ask("add");
       expect(screen.getByRole("button", { name: "Comment" })).toBeDisabled();
       await userEvent.type(box(), "Why 2?");
       await userEvent.click(screen.getByRole("button", { name: "Comment" }));
@@ -134,7 +189,7 @@ describe("DiffCode", () => {
       const onComment = vi.fn(async () => "There is no terminal running to send it to.");
       render(<DiffCode lines={LINES} path="a.ts" onComment={onComment} />);
 
-      await userEvent.click(ask("Comment on added line 1"));
+      ask("add");
       await userEvent.type(box(), "Why 2?");
       await userEvent.click(screen.getByRole("button", { name: "Comment" }));
 
@@ -142,20 +197,20 @@ describe("DiffCode", () => {
       expect(box()).toHaveValue("Why 2?");
     });
 
-    it("sends with Ctrl+Enter, and closes with Cancel or Escape without sending", async () => {
+    it("sends with Ctrl+Enter too, and closes with Cancel or Escape without sending", async () => {
       const onComment = vi.fn(async () => null);
       render(<DiffCode lines={LINES} path="a.ts" onComment={onComment} />);
 
-      await userEvent.click(ask("Comment on added line 1"));
+      ask("add");
       await userEvent.type(box(), "one{Control>}{Enter}{/Control}");
       expect(onComment).toHaveBeenCalledWith(LINES[2], "one");
 
-      await userEvent.click(ask("Comment on removed line 1"));
+      ask("del");
       await userEvent.type(box(), "two");
       await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
 
-      await userEvent.click(ask("Comment on removed line 1"));
+      ask("del");
       await userEvent.keyboard("{Escape}");
       expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
       expect(onComment).toHaveBeenCalledTimes(1);
@@ -164,7 +219,7 @@ describe("DiffCode", () => {
     it("keeps the box and what was typed when the diff is read again, even if its line moved", async () => {
       const onComment = vi.fn(async () => null);
       const { rerender } = render(<DiffCode lines={LINES} path="a.ts" onComment={onComment} />);
-      await userEvent.click(ask("Comment on added line 1"));
+      ask("add");
       await userEvent.type(box(), "still here");
 
       const shifted = parseDiff("@@ -1 +1 @@\n context\n-const a = 1;\n+const a = 2;\n");
@@ -175,7 +230,7 @@ describe("DiffCode", () => {
 
     it("closes the box when the line it was about is gone", async () => {
       const { rerender } = render(<DiffCode lines={LINES} path="a.ts" onComment={vi.fn()} />);
-      await userEvent.click(ask("Comment on added line 1"));
+      ask("add");
 
       rerender(<DiffCode lines={parseDiff("@@ -1 +1 @@\n-const a = 1;\n+const a = 3;\n")} path="a.ts" onComment={vi.fn()} />);
 
@@ -185,8 +240,8 @@ describe("DiffCode", () => {
     it("shows one box at a time", async () => {
       render(<DiffCode lines={LINES} path="a.ts" onComment={vi.fn()} />);
 
-      await userEvent.click(ask("Comment on removed line 1"));
-      await userEvent.click(ask("Comment on added line 1"));
+      ask("del");
+      ask("add");
 
       expect(screen.getAllByRole("textbox", { name: "Comment" })).toHaveLength(1);
     });

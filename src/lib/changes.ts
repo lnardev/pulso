@@ -99,6 +99,21 @@ export function visibleChanges(files: readonly ChangedFile[], filter: ChangeFilt
 /** The files by their whole path. */
 export const sortChanges = (changes: readonly Change[]): Change[] => [...changes].sort((a, b) => a.file.path.localeCompare(b.file.path));
 
+/** What a row of the file tree says: what happened to a file, or that a folder holds a change. */
+export type TreeMark = ChangeKind | "inside";
+
+/** The marks of the file tree of a folder, by path from it with `/`; `prefix` is where it is in the repository. */
+export function treeMarks(files: readonly ChangedFile[], prefix: string): Map<string, TreeMark> {
+  const marks = new Map<string, TreeMark>();
+  for (const { path, kind } of files) {
+    if (!path.startsWith(prefix)) continue;
+    const parts = path.slice(prefix.length).replace(/\/$/, "").split("/");
+    for (let depth = 1; depth < parts.length; depth++) marks.set(parts.slice(0, depth).join("/"), "inside");
+    marks.set(parts.join("/"), kind);
+  }
+  return marks;
+}
+
 const LINE_KINDS: Record<string, DiffLineKind> = { "+": "add", "-": "del", " ": "context" };
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;

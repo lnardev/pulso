@@ -62,10 +62,10 @@ describe("themes", () => {
   });
 
   it("names and sizes the fonts of the interface, the content and the code", () => {
-    applyType({ ...DEFAULT_APPEARANCE, uiFont: ' In"ter ', uiSize: 16, contentSize: 18, fontFamily: "Cascadia Code", fontSize: 15, codeSize: 11 });
+    applyType({ ...DEFAULT_APPEARANCE, uiFont: ' In"ter ', uiSize: 16, contentSize: 18, fontFamily: "Cascadia Code", fontSize: 15, codeSize: 11, treeSize: 17 });
     expect(variable("--ui-font")).toBe('"Inter"');
     expect(["--text-xs", "--text-sm", "--text-base"].map(variable)).toEqual(["14px", "16px", "18px"]);
-    expect(["--content-size", "--code-size"].map(variable)).toEqual(["18px", "11px"]);
+    expect(["--content-size", "--code-size", "--tree-size"].map(variable)).toEqual(["18px", "11px", "17px"]);
     expect(variable("--font-mono")).toMatch(/^"Cascadia Code", /);
 
     applyType(DEFAULT_APPEARANCE);

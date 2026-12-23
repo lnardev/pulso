@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { diffKey } from "../../lib/changes";
 import type { GitStatus } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
+import { useBranchRequest } from "../../store/useBranchRequest";
 import { useGitStore } from "../../store/useGitStore";
 import { SidebarRight } from "./SidebarRight";
 
@@ -28,6 +29,7 @@ const changed: GitStatus = {
   upstream: null,
   ahead: 0,
   behind: 0,
+  prefix: "",
   files: [{ path: "a.ts", oldPath: null, kind: "modified", staged: null, unstaged: { added: 1, removed: 0 } }],
 };
 const tab = (name: string) => screen.getByRole("tab", { name });
@@ -37,6 +39,7 @@ describe("SidebarRight", () => {
     vi.clearAllMocks();
     useAppStore.setState(useAppStore.getInitialState());
     useGitStore.setState(useGitStore.getInitialState());
+    useBranchRequest.setState(useBranchRequest.getInitialState());
     ipc.gitStatus.mockResolvedValue(null);
   });
 
@@ -53,7 +56,17 @@ describe("SidebarRight", () => {
     expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("button", { name: "README.md" })).toBeInTheDocument();
     expect(ipc.fsReadDir).toHaveBeenCalledWith("/code/api");
+    // The Git button of the header already reads it; a second read would only cost.
     expect(ipc.gitStatus).not.toHaveBeenCalled();
+    expect(screen.getByRole("tab", { name: "Changes" })).toHaveTextContent(/^Changes$/);
+  });
+
+  it("says on the Changes tab how many files changed, without opening it", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useGitStore.setState({ cwd: "/code/api", status: changed });
+    render(<SidebarRight />);
+
+    expect(await screen.findByRole("tab", { name: /Changes.*1\s*changed/ })).toHaveAttribute("aria-selected", "false");
   });
 
   it("reads the repository when Changes is opened, keeping the files as they were", async () => {
@@ -75,7 +88,7 @@ describe("SidebarRight", () => {
     useAppStore.getState().addWorkspace("/code/api");
     render(<SidebarRight />);
 
-    expect(screen.getAllByRole("tab").map((entry) => entry.textContent)).toEqual(["Files", "Changes", "Pull request", "Tasks"]);
+    expect(screen.getAllByRole("tab").map((entry) => entry.getAttribute("title"))).toEqual(["Files", "Changes", "Pull request", "Tasks"]);
     expect(tab("Pull request")).toBeEnabled();
     await userEvent.click(tab("Pull request"));
 
@@ -93,16 +106,28 @@ describe("SidebarRight", () => {
     expect(tab("Issues")).toBeInTheDocument();
   });
 
+  it("goes to the pull request from its number in Changes", async () => {
+    ipc.gitStatus.mockResolvedValue(changed);
+    ipc.prCurrent.mockResolvedValue({ provider: "github", request: { number: 49, title: "feat", state: "open", draft: false, url: "u", base: "main", checks: null } } as never);
+    useAppStore.getState().addWorkspace("/code/api");
+    render(<SidebarRight />);
+    await userEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Pull request #49" }));
+
+    expect(tab("Pull request")).toHaveAttribute("aria-selected", "true");
+  });
+
   it("opens the chosen file's diff in the centre, leaving the panel on Changes", async () => {
     ipc.gitStatus.mockResolvedValue(changed);
     useAppStore.getState().addWorkspace("/code/api");
     render(<SidebarRight />);
-    await userEvent.click(tab("Changes"));
+    await userEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
 
     await userEvent.click(await screen.findByRole("button", { name: /a\.ts/ }));
 
     expect(useAppStore.getState().shownFile).toBe(diffKey("a.ts", "all"));
-    expect(tab("Changes")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab", { name: /^Changes/ })[0]).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByText("+new")).not.toBeInTheDocument();
   });
 });

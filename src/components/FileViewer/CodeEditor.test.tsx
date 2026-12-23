@@ -31,6 +31,11 @@ describe("CodeEditor", () => {
     expect(view.state.doc.toString()).toBe("one\ntwo\n");
   });
 
+  it("carries a long line over to the next one, so none is hidden to the side", () => {
+    const { content } = mount();
+    expect(content).toHaveClass("cm-lineWrapping");
+  });
+
   it("reports the whole text after each change", () => {
     const { view, onChange } = mount();
 

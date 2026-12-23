@@ -1,5 +1,6 @@
 import { Check, ChevronDown, GitBranch, GitBranchPlus, Search } from "lucide-react";
 import { useRef, useState } from "react";
+import { since } from "../../../lib/changes";
 import type { BranchList } from "../../../lib/tauri";
 import { useBranches } from "../../../lib/useBranches";
 import { useDismiss } from "../../../lib/useDismiss";
@@ -129,7 +130,7 @@ export function BranchPicker({ root, current, changes }: Props) {
   };
 
   return (
-    <div ref={wrapper} className="relative flex min-w-0 items-center gap-1">
+    <div ref={wrapper} className="flex min-w-0 items-center gap-1">
       <button
         type="button"
         aria-label={`Branch ${current}`}
@@ -153,6 +154,8 @@ export function BranchPicker({ root, current, changes }: Props) {
         <GitBranchPlus size={14} aria-hidden />
         New branch
       </button>
+      {/* Below the header only, cut off where the view ends. */}
+      {open && <div aria-hidden data-backdrop onClick={close} className="absolute inset-x-0 top-full z-[9] h-screen bg-black/50" />}
       {open && <BranchMenu root={root} current={current} changes={changes} running={running} switchError={error} onChoose={choose} />}
       {naming && <NewBranch from={current} onCreate={create} onCancel={() => setNaming(false)} />}
       {pending !== null && <BringChanges branch={pending} from={current} changes={changes} onConfirm={(leave) => void confirm(leave)} onCancel={cancel} />}
@@ -160,14 +163,28 @@ export function BranchPicker({ root, current, changes }: Props) {
   );
 }
 
-/** The current branch first, then the other local ones, then the remote ones. */
-function ordered(branches: BranchList, current: string): string[] {
-  const first = branches.local.filter((name) => name === current);
-  return [...first, ...branches.local.filter((name) => name !== current), ...branches.remote];
-}
-
 /** A remote branch also answers to its name without the remote. */
 const isNamed = (branch: string, name: string): boolean => branch === name || branch.slice(branch.indexOf("/") + 1) === name;
+
+interface Group {
+  name: "Default" | "Recent" | "Other";
+  branches: string[];
+}
+
+/** The main branch, the ones visited lately, and the rest by name; a remote one only when no local one has its name. */
+function grouped(list: BranchList): Group[] {
+  const remote = list.remote.filter((name) => !list.local.some((local) => name.slice(name.indexOf("/") + 1) === local));
+  const all = [...list.local, ...remote];
+  const main = list.default;
+  const first = main === null ? undefined : (all.find((name) => name === main) ?? remote.find((name) => name === `origin/${main}`));
+  const recent = list.recent.filter((name) => name !== first && list.local.includes(name));
+  const others = all.filter((name) => name !== first && !recent.includes(name)).sort((a, b) => a.localeCompare(b));
+  return [
+    { name: "Default", branches: first === undefined ? [] : [first] },
+    { name: "Recent", branches: recent },
+    { name: "Other", branches: others },
+  ];
+}
 
 interface MenuProps extends Props {
   running: boolean;
@@ -179,12 +196,13 @@ function BranchMenu({ root, current, running, switchError, onChoose }: MenuProps
   const [query, setQuery] = useState("");
   const { branches, error: listError } = useBranches(root);
   const error = switchError ?? listError;
-  const all = branches ? ordered(branches, current) : [];
-  const matches = all.filter((name) => name.toLowerCase().includes(query.toLowerCase()));
+  const groups = (branches ? grouped(branches) : [])
+    .map((group) => ({ ...group, branches: group.branches.filter((name) => name.toLowerCase().includes(query.toLowerCase())) }))
+    .filter((group) => group.branches.length > 0);
   const isNew = branches !== null && query !== "" && !branches.local.includes(query) && !branches.remote.some((name) => isNamed(name, query));
 
   return (
-    <div className="absolute left-0 top-full z-10 mt-1 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-border bg-surface shadow-lg">
+    <div className="absolute inset-x-2 top-full z-10 mt-1 max-w-md rounded-lg border border-border bg-surface shadow-lg">
       <BranchSearch query={query} onChange={setQuery} />
       {error && (
         <p role="alert" className="max-h-24 overflow-auto whitespace-pre-wrap break-words px-3 py-2 text-xs text-red-400">
@@ -192,7 +210,7 @@ function BranchMenu({ root, current, running, switchError, onChoose }: MenuProps
         </p>
       )}
       {!branches && !error && <p className="px-3 py-2 text-sm text-muted">Loading branches…</p>}
-      <BranchOptions names={matches} current={current} disabled={running} onChoose={onChoose} />
+      <BranchOptions groups={groups} updated={branches?.updated ?? {}} current={current} disabled={running} onChoose={onChoose} />
       {isNew && (
         <div className="p-1">
           <button type="button" disabled={running} className={ROW} onClick={() => onChoose(query, true)}>
@@ -225,25 +243,47 @@ function BranchSearch({ query, onChange }: { query: string; onChange: (query: st
   );
 }
 
-function BranchOptions({ names, current, disabled, onChoose }: { names: string[]; current: string; disabled: boolean; onChoose: Choose }) {
+interface OptionsProps {
+  groups: Group[];
+  updated: Record<string, number>;
+  current: string;
+  disabled: boolean;
+  onChoose: Choose;
+}
+
+function BranchOptions({ groups, updated, current, disabled, onChoose }: OptionsProps) {
   return (
-    <ul role="listbox" aria-label="Branches" className="max-h-72 space-y-0.5 overflow-auto p-1">
-      {names.map((name) => (
-        <li key={name} role="presentation">
-          <button
-            type="button"
-            role="option"
-            aria-selected={name === current}
-            disabled={disabled}
-            className={`${ROW} ${name === current ? "bg-hover" : ""}`}
-            onClick={() => onChoose(name, false)}
-          >
-            <GitBranch size={14} className="shrink-0 text-muted" aria-hidden />
-            <span className="min-w-0 flex-1 truncate">{name}</span>
-            {name === current && <Check size={14} className="shrink-0 text-muted" aria-hidden />}
-          </button>
-        </li>
+    <div role="listbox" aria-label="Branches" className="max-h-72 overflow-auto p-1">
+      {groups.map((group) => (
+        <div key={group.name} role="group" aria-label={group.name} className="space-y-0.5">
+          <p aria-hidden className="px-2.5 pb-1 pt-2 text-xs font-semibold text-muted">
+            {group.name}
+          </p>
+          {group.branches.map((name) => (
+            <BranchOption key={name} name={name} updated={updated[name]} selected={name === current} disabled={disabled} onChoose={onChoose} />
+          ))}
+        </div>
       ))}
-    </ul>
+    </div>
+  );
+}
+
+interface OptionProps {
+  name: string;
+  /** When its last commit was made; unknown for some. */
+  updated: number | undefined;
+  selected: boolean;
+  disabled: boolean;
+  onChoose: Choose;
+}
+
+function BranchOption({ name, updated, selected, disabled, onChoose }: OptionProps) {
+  return (
+    <button type="button" role="option" aria-selected={selected} disabled={disabled} title={name} className={`${ROW} ${selected ? "bg-hover" : ""}`} onClick={() => onChoose(name, false)}>
+      <GitBranch size={14} className="shrink-0 text-muted" aria-hidden />
+      <span data-branch className="min-w-0 flex-1 truncate">{name}</span>
+      {updated !== undefined && <span className="shrink-0 whitespace-nowrap text-xs text-muted">{since(updated)}</span>}
+      {selected && <Check size={14} className="shrink-0 text-muted" aria-hidden />}
+    </button>
   );
 }

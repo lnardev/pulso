@@ -5,7 +5,7 @@ import { isBusy, useGitStore } from "./useGitStore";
 const { gitStatus, gitCheckoutBranch } = vi.hoisted(() => ({ gitStatus: vi.fn(), gitCheckoutBranch: vi.fn() }));
 vi.mock("../lib/tauri", () => ({ gitStatus, gitCheckoutBranch }));
 
-const on = (branch: string): GitStatus => ({ branch, upstream: null, ahead: 0, behind: 0, files: [] });
+const on = (branch: string): GitStatus => ({ branch, upstream: null, ahead: 0, behind: 0, prefix: "", files: [] });
 const state = () => useGitStore.getState();
 
 describe("useGitStore", () => {

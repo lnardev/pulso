@@ -24,11 +24,11 @@ function caret(): Position | null {
 
 function Line({ number, text, tokens, background }: { number: number; text: string; tokens?: Token[]; background: string }) {
   return (
-    <div data-line={number} className="flex min-h-[1.6em] leading-[1.6]">
+    <div data-line={number} className="flex min-h-[calc(var(--code-line-height)*1em)] leading-[var(--code-line-height)]">
       <span aria-hidden className="sticky left-0 w-14 shrink-0 select-none pr-4 text-right text-muted" style={{ background }}>
         {number}
       </span>
-      <code className="whitespace-pre pr-4">
+      <code className="min-w-0 flex-1 whitespace-pre-wrap pr-4 [overflow-wrap:anywhere]">
         {tokens
           ? tokens.map((token, index) => (
               <span key={index} style={{ color: token.color }}>
@@ -59,11 +59,9 @@ export const CodeView = memo(function CodeView({ text, path, onPoint }: CodeView
 
   return (
     <pre className="min-h-0 flex-1 select-text overflow-auto py-2 font-mono code-text [tab-size:4]" style={{ background, color: coloring?.foreground }} onMouseUp={point}>
-      <div className="w-max min-w-full">
-        {lines.map((line, index) => (
-          <Line key={index} number={index + 1} text={line} tokens={coloring?.lines?.[index]} background={background} />
-        ))}
-      </div>
+      {lines.map((line, index) => (
+        <Line key={index} number={index + 1} text={line} tokens={coloring?.lines?.[index]} background={background} />
+      ))}
     </pre>
   );
 });

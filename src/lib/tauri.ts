@@ -214,6 +214,8 @@ export interface GitStatus {
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** Where the folder is inside its repository, as `app/`; the paths of the files are written from the root. */
+  prefix: string;
   files: ChangedFile[];
 }
 
@@ -266,6 +268,12 @@ export interface BranchList {
   local: string[];
   /** Named with their remote, as in `origin/main`. */
   remote: string[];
+  /** The main branch by name, without its remote. */
+  default: string | null;
+  /** The other local branches switched to lately, the latest first. */
+  recent: string[];
+  /** When the last commit of each branch was made, in seconds since the epoch. */
+  updated: Record<string, number>;
 }
 
 export const gitBranches = (cwd: string): Promise<BranchList> => invoke("git_branches", { cwd });

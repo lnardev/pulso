@@ -14,7 +14,7 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../../../lib/tauri", () => ipc);
 
-const status = (upstream: string | null, ahead: number, behind: number): GitStatus => ({ branch: "x", upstream, ahead, behind, files: [] });
+const status = (upstream: string | null, ahead: number, behind: number): GitStatus => ({ branch: "x", upstream, ahead, behind, prefix: "", files: [] });
 const show = (current: GitStatus) => {
   ipc.gitStatus.mockResolvedValue(current);
   return render(<SyncButton root="/code/api" status={current} />);

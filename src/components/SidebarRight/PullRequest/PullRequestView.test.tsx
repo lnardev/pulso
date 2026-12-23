@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitStatus, PrView, PullRequest } from "../../../lib/tauri";
+import { useBranchRequest } from "../../../store/useBranchRequest";
 import { useGitStore } from "../../../store/useGitStore";
 import { PullRequestView } from "./PullRequestView";
 
@@ -15,7 +16,7 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../../../lib/tauri", () => ipc);
 
-const onBranch: GitStatus = { branch: "feature/x", upstream: "origin/feature/x", ahead: 0, behind: 0, files: [] };
+const onBranch: GitStatus = { branch: "feature/x", upstream: "origin/feature/x", ahead: 0, behind: 0, prefix: "", files: [] };
 const request: PullRequest = { number: 7, title: "feat: panel", state: "open", draft: false, url: "https://github.com/me/site/pull/7", base: "main", checks: "passing" };
 const found = (change: Partial<PullRequest> = {}): PrView => ({ provider: "github", request: { ...request, ...change } });
 
@@ -23,6 +24,7 @@ describe("PullRequestView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useGitStore.setState(useGitStore.getInitialState());
+    useBranchRequest.setState(useBranchRequest.getInitialState());
     ipc.gitStatus.mockResolvedValue(onBranch);
     ipc.prCurrent.mockResolvedValue(found());
   });
@@ -62,6 +64,32 @@ describe("PullRequestView", () => {
     render(<PullRequestView root="/code/api" />);
     await userEvent.click(await screen.findByRole("button", { name: "Open on the web" }));
     expect(ipc.prOpenPage).toHaveBeenCalledWith("/code/api");
+  });
+
+  it("says why the page could not be opened", async () => {
+    ipc.prOpenPage.mockRejectedValueOnce("gh: not logged in");
+    render(<PullRequestView root="/code/api" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Open on the web" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("gh: not logged in");
+  });
+
+  it("numbers a merge request with the mark of GitLab", async () => {
+    ipc.prCurrent.mockResolvedValue({ provider: "gitlab", request });
+    render(<PullRequestView root="/code/api" />);
+
+    expect(await screen.findByText("!7")).toBeInTheDocument();
+  });
+
+  it("leaves what it reads for the rest of the panel, also after a refresh", async () => {
+    render(<PullRequestView root="/code/api" />);
+    await screen.findByText("feat: panel");
+    ipc.prCurrent.mockResolvedValue(found({ title: "feat: renamed" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh pull request" }));
+
+    expect(await screen.findByText("feat: renamed")).toBeInTheDocument();
+    expect(useBranchRequest.getState().reads["/code/api\nfeature/x"]?.view?.request?.title).toBe("feat: renamed");
   });
 
   it("offers to create one when the branch has none, and shows it once created", async () => {

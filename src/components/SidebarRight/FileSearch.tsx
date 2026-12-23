@@ -8,7 +8,15 @@ import { baseName } from "../../lib/paths";
 /** Waits for a pause in typing before walking the folder. */
 const TYPING_PAUSE_MS = 100;
 
-export function FileSearch({ root, toolbar, children }: { root: string; toolbar?: ReactNode; children: ReactNode }) {
+interface Props {
+  root: string;
+  /** The other folders of the workspace, searched too. */
+  folders?: string[];
+  toolbar?: ReactNode;
+  children: ReactNode;
+}
+
+export function FileSearch({ root, folders = [], toolbar, children }: Props) {
   const [query, setQuery] = useState("");
   const searching = query.trim() !== "";
 
@@ -28,7 +36,7 @@ export function FileSearch({ root, toolbar, children }: { root: string; toolbar?
           onKeyDown={(event) => event.key === "Escape" && setQuery("")}
         />
       </div>
-      {searching && <Matches root={root} query={query} />}
+      {searching && <Matches roots={[root, ...folders]} query={query} />}
       {/* Hidden rather than unmounted, so open folders stay open. */}
       <div hidden={searching} className="flex min-h-0 flex-1 flex-col">
         {children}
@@ -37,45 +45,68 @@ export function FileSearch({ root, toolbar, children }: { root: string; toolbar?
   );
 }
 
-function Matches({ root, query }: { root: string; query: string }) {
-  const [paths, setPaths] = useState<string[] | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const { error, open } = useOpenFile();
+/** What one folder answered. */
+interface Found {
+  folder: string;
+  paths: string[];
+  failure: string | null;
+}
+
+const searchIn = (folder: string, query: string): Promise<Found> =>
+  fsSearchFiles(folder, query)
+    .then((paths) => ({ folder, paths, failure: null }))
+    .catch((reason: unknown) => ({ folder, paths: [], failure: String(reason) }));
+
+/** The matches of each folder, after a pause in typing; `null` until the first answer. */
+function useMatches(roots: string[], query: string): Found[] | null {
+  const [found, setFound] = useState<Found[] | null>(null);
+  // The list is a new one on every render, so its contents are what starts a search.
+  const searched = roots.join("\n");
 
   useEffect(() => {
     let current = true;
     const timer = setTimeout(() => {
-      fsSearchFiles(root, query)
-        .then((found) => {
-          if (!current) return;
-          setPaths(found);
-          setFailure(null);
-        })
-        .catch((reason: unknown) => {
-          if (current) setFailure(String(reason));
-        });
+      void Promise.all(searched.split("\n").map((folder) => searchIn(folder, query))).then((answers) => {
+        if (current) setFound(answers);
+      });
     }, TYPING_PAUSE_MS);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [root, query]);
+  }, [searched, query]);
 
-  const problem = failure ?? error;
+  return found;
+}
+
+function Matches({ roots, query }: { roots: string[]; query: string }) {
+  const found = useMatches(roots, query);
+  const { error, open } = useOpenFile();
+  const problems = [...(found?.flatMap(({ failure }) => failure ?? []) ?? []), ...(error ? [error] : [])];
+  const empty = found?.every(({ paths, failure }) => failure === null && paths.length === 0);
 
   return (
     <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
-      {problem && (
-        <p role="alert" className="break-words px-1 text-xs text-red-400">
+      {problems.map((problem) => (
+        <p key={problem} role="alert" className="break-words px-1 text-xs text-red-400">
           {problem}
         </p>
-      )}
-      {!failure && paths?.length === 0 && <p className="px-1 text-xs text-muted">No matches</p>}
-      <ul>
-        {paths?.map((path) => (
-          <Match key={path} path={path} onOpen={() => open(`${root}/${path}`)} />
-        ))}
-      </ul>
+      ))}
+      {empty && <p className="px-1 text-xs text-muted">No matches</p>}
+      {found?.map(({ folder, paths }) => (
+        <section key={folder}>
+          {roots.length > 1 && paths.length > 0 && (
+            <h3 title={folder} className="truncate px-2 pb-0.5 pt-2 text-xs font-medium text-muted">
+              {baseName(folder)}
+            </h3>
+          )}
+          <ul>
+            {paths.map((path) => (
+              <Match key={path} path={path} onOpen={() => open(`${folder}/${path}`)} />
+            ))}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 }
@@ -85,7 +116,7 @@ function Match({ path, onOpen }: { path: string; onOpen: () => void }) {
 
   return (
     <li>
-      <button type="button" title={path} className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-hover" onClick={onOpen}>
+      <button type="button" title={path} className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left tree-text hover:bg-hover" onClick={onOpen}>
         <Icon size={14} aria-hidden className={`shrink-0 ${color}`} />
         <span className="truncate">{path}</span>
       </button>

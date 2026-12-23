@@ -18,6 +18,7 @@ describe("parseAppearance", () => {
       fontFamily: "Maple Mono",
       fontSize: 14,
       codeSize: 11,
+      treeSize: 18,
       fontWeight: 500,
       lineHeight: 130,
       syntaxTheme: "nord",
@@ -26,8 +27,8 @@ describe("parseAppearance", () => {
   });
 
   it("replaces what it does not know and keeps numbers within their limits", () => {
-    const edited = { theme: "neon", zoom: 9000, uiFont: 3, uiSize: 99, uiWeight: 5000, uiBrightness: 5, contentSize: 1, fontFamily: 12, fontSize: 1, codeSize: 1, fontWeight: "bold", lineHeight: Number.NaN, syntaxTheme: "matrix" };
-    expect(parseAppearance(edited)).toEqual({ ...DEFAULT_APPEARANCE, zoom: 200, uiSize: 20, uiWeight: 900, uiBrightness: 50, contentSize: 10, fontSize: 8, codeSize: 8 });
+    const edited = { theme: "neon", zoom: 9000, uiFont: 3, uiSize: 99, uiWeight: 5000, uiBrightness: 5, contentSize: 1, fontFamily: 12, fontSize: 1, codeSize: 1, treeSize: 99, fontWeight: "bold", lineHeight: Number.NaN, syntaxTheme: "matrix" };
+    expect(parseAppearance(edited)).toEqual({ ...DEFAULT_APPEARANCE, zoom: 200, uiSize: 20, uiWeight: 900, uiBrightness: 50, contentSize: 10, fontSize: 8, codeSize: 8, treeSize: 24 });
   });
 
   it.each([

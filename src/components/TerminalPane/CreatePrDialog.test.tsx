@@ -2,6 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitStatus, Workspace } from "../../lib/tauri";
+import { useBranchRequest } from "../../store/useBranchRequest";
 import { useGitStore } from "../../store/useGitStore";
 import { GitButton } from "./GitButton";
 
@@ -10,7 +11,7 @@ vi.mock("../../lib/tauri", () => ipc);
 
 const ADDRESS = "https://github.com/me/api/pull/7";
 const workspace: Workspace = { id: "w1", name: "api", path: "/code/api", archived: false };
-const published: GitStatus = { branch: "feature/x", upstream: "origin/feature/x", ahead: 0, behind: 0, files: [] };
+const published: GitStatus = { branch: "feature/x", upstream: "origin/feature/x", ahead: 0, behind: 0, prefix: "", files: [] };
 
 const dialog = () => screen.queryByRole("dialog", { name: "Create pull request" });
 const inDialog = () => within(dialog() as HTMLElement);
@@ -43,6 +44,16 @@ describe("CreatePrDialog", () => {
     expect(title()).toHaveValue("feat: the last one");
     expect(description()).toHaveValue("");
     expect(inDialog().getByRole("checkbox", { name: "Draft" })).not.toBeChecked();
+  });
+
+  it("reads the request of the branch again once created, for the panel to show it", async () => {
+    const reload = vi.fn(async () => {});
+    useBranchRequest.setState({ reload });
+    await open();
+
+    await userEvent.click(create());
+
+    expect(reload).toHaveBeenCalledWith("/code/api", "feature/x");
   });
 
   it("creates it with what was typed, closes, and shows its address to be copied", async () => {

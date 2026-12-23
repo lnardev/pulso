@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangedFile } from "../../../lib/tauri";
@@ -100,7 +100,7 @@ describe("DiffView", () => {
     show(both, "unstaged");
     await screen.findByText("removed");
 
-    await userEvent.click(screen.getByRole("button", { name: "Comment on removed line 1" }));
+    fireEvent.contextMenu(document.querySelector('[data-line="del"]') as HTMLElement);
     await userEvent.type(screen.getByRole("textbox", { name: "Comment" }), "Needed?");
     await userEvent.click(screen.getByRole("button", { name: "Comment" }));
 

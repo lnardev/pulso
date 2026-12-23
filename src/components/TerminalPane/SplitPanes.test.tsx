@@ -120,6 +120,7 @@ describe("TerminalPane split", () => {
       upstream: null,
       ahead: 0,
       behind: 0,
+      prefix: "",
       files: [{ path: "a.ts", oldPath: null, kind: "modified", staged: null, unstaged: { added: 1, removed: 0 } }],
     });
     await useGitStore.getState().refresh("/code/api");

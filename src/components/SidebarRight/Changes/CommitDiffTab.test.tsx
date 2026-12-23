@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../../store/useAppStore";
@@ -47,7 +47,7 @@ describe("CommitDiffTab", () => {
     render(<CommitDiffTab root="/code/api" hash={HASH} path="src/a.ts" />);
     await screen.findByText("fresh");
 
-    await userEvent.click(screen.getByRole("button", { name: "Comment on added line 1" }));
+    fireEvent.contextMenu(document.querySelector('[data-line="add"]') as HTMLElement);
     await userEvent.type(screen.getByRole("textbox", { name: "Comment" }), "Why?");
     await userEvent.click(screen.getByRole("button", { name: "Comment" }));
 

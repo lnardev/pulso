@@ -21,7 +21,14 @@ const TABS: readonly Tab[] = [
  */
 const labelFit = (selected: boolean): string => (selected ? "@max-[17rem]:sr-only" : "@max-[30rem]:sr-only");
 
-export function InspectorTabs({ active, onSelect }: { active: InspectorView; onSelect: (view: InspectorView) => void }) {
+interface Props {
+  active: InspectorView;
+  /** How many files have changes not yet committed. */
+  changed: number;
+  onSelect: (view: InspectorView) => void;
+}
+
+export function InspectorTabs({ active, changed, onSelect }: Props) {
   return (
     <div role="tablist" aria-label="Inspector views" className="flex min-w-0 gap-0.5 overflow-hidden text-sm">
       {TABS.map(({ view, label, icon: Icon }) => (
@@ -36,6 +43,12 @@ export function InspectorTabs({ active, onSelect }: { active: InspectorView; onS
         >
           <Icon size={14} aria-hidden />
           <span className={labelFit(view === active)}>{label}</span>
+          {view === "changes" && changed > 0 && (
+            <span className="rounded-full bg-hover px-1.5 text-xs">
+              {changed}
+              <span className="sr-only"> changed</span>
+            </span>
+          )}
         </button>
       ))}
     </div>

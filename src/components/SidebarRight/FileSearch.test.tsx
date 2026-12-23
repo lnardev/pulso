@@ -10,9 +10,9 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/tauri", () => ipc);
 
-const show = () =>
+const show = (folders?: string[]) =>
   render(
-    <FileSearch root="/code/api">
+    <FileSearch root="/code/api" folders={folders}>
       <p>the tree</p>
     </FileSearch>,
   );
@@ -79,5 +79,60 @@ describe("FileSearch", () => {
 
     expect(screen.getByRole("button", { name: "new.ts" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "old.ts" })).not.toBeInTheDocument();
+  });
+
+  describe("with folders added to the workspace", () => {
+    const found = (byFolder: Record<string, string[] | string>) =>
+      ipc.fsSearchFiles.mockImplementation(async (folder: string) => {
+        const answer = byFolder[folder];
+        if (typeof answer === "string") throw answer;
+        return answer;
+      });
+    const search = async () => {
+      show(["/code/web"]);
+      await userEvent.type(box(), "main");
+    };
+
+    it("searches them all and names the folder of the matches, even for the same path twice", async () => {
+      found({ "/code/api": ["src/main.rs"], "/code/web": ["src/main.rs"] });
+      await search();
+
+      expect(await screen.findAllByRole("button", { name: "src/main.rs" })).toHaveLength(2);
+      expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["api", "web"]);
+    });
+
+    it("opens a match inside its own folder", async () => {
+      useAppStore.getState().addWorkspace("/code/api");
+      found({ "/code/api": [], "/code/web": ["src/main.ts"] });
+      await search();
+
+      await userEvent.click(await screen.findByRole("button", { name: "src/main.ts" }));
+
+      expect(useAppStore.getState().shownFile).toBe("/code/web/src/main.ts");
+      expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["web"]);
+    });
+
+    it("keeps the matches of the others when one folder cannot be read", async () => {
+      found({ "/code/api": ["src/main.rs"], "/code/web": "cannot read /code/web" });
+      await search();
+
+      expect(await screen.findByRole("button", { name: "src/main.rs" })).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("cannot read /code/web");
+    });
+
+    it("says once that nothing matches anywhere", async () => {
+      found({ "/code/api": [], "/code/web": [] });
+      await search();
+
+      expect(await screen.findByText("No matches")).toBeInTheDocument();
+      expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    });
+  });
+
+  it("names no folder when there is only one", async () => {
+    show();
+    await userEvent.type(box(), "main");
+    await screen.findByRole("button", { name: "src/main.rs" });
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
   });
 });

@@ -18,7 +18,7 @@ vi.mock("../../lib/tauri", () => ipc);
 
 const workspace: Workspace = { id: "w1", name: "api", path: "/code/api", archived: false };
 const changed: ChangedFile = { path: "a", oldPath: null, kind: "modified", staged: null, unstaged: { added: 1, removed: 0 } };
-const status = (change: Partial<GitStatus> = {}): GitStatus => ({ branch: "main", upstream: "origin/main", ahead: 0, behind: 0, files: [], ...change });
+const status = (change: Partial<GitStatus> = {}): GitStatus => ({ branch: "main", upstream: "origin/main", ahead: 0, behind: 0, prefix: "", files: [], ...change });
 
 const button = (name: string) => screen.queryByRole("button", { name });
 

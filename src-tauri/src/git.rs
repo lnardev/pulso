@@ -1,5 +1,5 @@
 //! Reads and changes a repository through the `git` command line, never through a shell.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -57,6 +57,9 @@ pub struct GitStatus {
     pub upstream: Option<String>,
     pub ahead: u32,
     pub behind: u32,
+    /// Where the folder asked about is inside the repository, as `app/`; empty at its root.
+    /// The paths of the files are written from the root.
+    pub prefix: String,
     pub files: Vec<ChangedFile>,
 }
 
@@ -101,13 +104,23 @@ pub(crate) fn text(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// The repository's root, or `None` when `cwd` is not inside one.
-pub(crate) fn repository(cwd: &Path) -> Result<Option<PathBuf>, String> {
-    match text(cwd, &["rev-parse", "--show-toplevel"]) {
-        Ok(root) => Ok(Some(PathBuf::from(root.trim_end_matches('\n')))),
+/// The repository's root and where `cwd` is inside it, as `app/`; `None` outside one.
+fn located(cwd: &Path) -> Result<Option<(PathBuf, String)>, String> {
+    match text(cwd, &["rev-parse", "--show-toplevel", "--show-prefix"]) {
+        Ok(said) => {
+            // The prefix is the last line, and empty at the root.
+            let lines = said.strip_suffix('\n').unwrap_or(&said);
+            let (root, prefix) = lines.rsplit_once('\n').ok_or("git did not say where the folder is")?;
+            Ok(Some((PathBuf::from(root), prefix.to_string())))
+        }
         Err(error) if error.contains("not a git repository") => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// The repository's root, or `None` when `cwd` is not inside one.
+pub(crate) fn repository(cwd: &Path) -> Result<Option<PathBuf>, String> {
+    Ok(located(cwd)?.map(|(root, _)| root))
 }
 
 /// Line counts by new path, with the old path of renamed files.
@@ -269,7 +282,7 @@ fn untracked_stat(path: &Path) -> LineStat {
 
 /// `None` when `cwd` is not inside a repository.
 pub fn status(cwd: &Path) -> Result<Option<GitStatus>, String> {
-    let Some(root) = repository(cwd)? else {
+    let Some((root, prefix)) = located(cwd)? else {
         return Ok(None);
     };
     let listing = text(
@@ -283,6 +296,7 @@ pub fn status(cwd: &Path) -> Result<Option<GitStatus>, String> {
         ],
     )?;
     let mut status = parse_status(&listing);
+    status.prefix = prefix;
     let (staged, unstaged) = (numstat(&root, true)?, numstat(&root, false)?);
     for file in &mut status.files {
         let count = |counts: &Counts| {
@@ -376,6 +390,51 @@ pub struct BranchList {
     pub local: Vec<String>,
     /// Named with their remote, as in `origin/main`.
     pub remote: Vec<String>,
+    /// The main branch by name, without its remote.
+    #[serde(rename = "default")]
+    pub default_branch: Option<String>,
+    /// The other local branches switched to lately, the latest first.
+    pub recent: Vec<String>,
+    /// When the last commit of each branch was made, in seconds since the epoch.
+    pub updated: BTreeMap<String, i64>,
+}
+
+const REMOTE_PREFIX: &str = "refs/remotes/origin/";
+const RECENT_BRANCHES: usize = 5;
+/// How far back in the reflog the recent branches are looked for.
+const REFLOG_ENTRIES: &str = "200";
+
+/// The branch `origin` calls its default, else its `main` or `master`.
+pub(crate) fn remote_default(root: &Path) -> Option<String> {
+    let head = text(root, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
+    let named = head.ok().and_then(|head| head.trim_end().strip_prefix(REMOTE_PREFIX).map(str::to_string));
+    named.or_else(|| main_branch(root, REMOTE_PREFIX))
+}
+
+/// `main`, or else `master`, among the branches under `prefix`.
+fn main_branch(root: &Path, prefix: &str) -> Option<String> {
+    ["main", "master"]
+        .into_iter()
+        .find(|name| has_ref(root, &format!("{prefix}{name}")).unwrap_or(false))
+        .map(str::to_string)
+}
+
+/// The local branches the head was switched to, the latest first.
+fn recent_branches(root: &Path, local: &[String], default: Option<&str>) -> Vec<String> {
+    // A repository without commits has no reflog to read.
+    let log = text(root, &["reflog", "show", "--no-show-signature", "-n", REFLOG_ENTRIES, "--format=%gs", "HEAD"]).unwrap_or_default();
+    let mut recent: Vec<String> = Vec::new();
+    for switch in log.lines().filter_map(|line| line.strip_prefix("checkout: moving from ")) {
+        let Some((_, to)) = switch.split_once(" to ") else {
+            continue;
+        };
+        let listed = local.iter().any(|name| name == to);
+        if listed && default != Some(to) && !recent.iter().any(|name| name == to) {
+            recent.push(to.to_string());
+        }
+    }
+    recent.truncate(RECENT_BRANCHES);
+    recent
 }
 
 pub(crate) fn has_ref(root: &Path, name: &str) -> Result<bool, String> {
@@ -401,7 +460,7 @@ pub fn branches(cwd: &Path) -> Result<BranchList, String> {
         &root,
         &[
             "for-each-ref",
-            "--format=%(refname)%00%(symref)",
+            "--format=%(refname)%00%(symref)%00%(committerdate:unix)",
             "refs/heads",
             "refs/remotes",
         ],
@@ -411,13 +470,24 @@ pub fn branches(cwd: &Path) -> Result<BranchList, String> {
         ..BranchList::default()
     };
     // A symbolic ref such as `origin/HEAD` is an alias of a branch already listed.
-    for name in listing.lines().filter_map(|line| line.strip_suffix('\0')) {
-        if let Some(local) = name.strip_prefix("refs/heads/") {
-            list.local.push(local.to_string());
+    for line in listing.lines() {
+        let Some((name, date)) = line.split_once("\0\0") else {
+            continue;
+        };
+        let (branches, short) = if let Some(local) = name.strip_prefix("refs/heads/") {
+            (&mut list.local, local)
         } else if let Some(remote) = name.strip_prefix("refs/remotes/") {
-            list.remote.push(remote.to_string());
+            (&mut list.remote, remote)
+        } else {
+            continue;
+        };
+        branches.push(short.to_string());
+        if let Ok(seconds) = date.parse() {
+            list.updated.insert(short.to_string(), seconds);
         }
     }
+    list.default_branch = remote_default(&root).or_else(|| main_branch(&root, "refs/heads/"));
+    list.recent = recent_branches(&root, &list.local, list.default_branch.as_deref());
     Ok(list)
 }
 
@@ -632,6 +702,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_folder_inside_the_repository_says_where_it_is() {
+        let dir = init("prefix");
+        write(&dir, "app/a.txt", "a\n");
+        assert_eq!(read_status(&dir).prefix, "");
+        let found = read_status(&dir.join("app"));
+        assert_eq!(found.prefix, "app/");
+        assert_eq!(found.files[0].path, "app/a.txt");
+    }
+
+    #[test]
     fn a_new_repository_names_its_branch_and_untracked_files() {
         let dir = init("unborn");
         write(&dir, "new dir/año \"x\".txt", "one\ntwo");
@@ -830,6 +910,42 @@ pub(crate) mod tests {
         assert_eq!(list.current, "main");
         assert_eq!(list.local, ["feature/x", "main"]);
         assert_eq!(list.remote, ["origin/topic"]);
+    }
+
+    #[test]
+    fn branches_say_their_last_commit_and_which_one_is_the_default() {
+        let dir = committed("branch-dates");
+        run(&dir, &["branch", "feature/x"]);
+        let list = branches(&dir).expect("branches");
+        assert_eq!(list.default_branch.as_deref(), Some("main"));
+        assert!(list.updated["main"] > 0);
+        assert_eq!(list.updated["main"], list.updated["feature/x"]);
+
+        with_remote(&dir);
+        assert_eq!(branches(&dir).expect("branches").default_branch.as_deref(), Some("topic"));
+    }
+
+    #[test]
+    fn the_recent_branches_are_the_ones_switched_to_latest_first_and_still_there() {
+        let dir = committed("branch-recent");
+        assert_eq!(branches(&dir).expect("branches").recent, Vec::<String>::new());
+        for name in ["a1", "a2", "a3", "a4", "a5", "a6", "gone"] {
+            run(&dir, &["switch", "-q", "-c", name]);
+        }
+        run(&dir, &["switch", "-q", "a2"]);
+        run(&dir, &["branch", "-q", "-D", "gone"]);
+
+        assert_eq!(branches(&dir).expect("branches").recent, ["a2", "a6", "a5", "a4", "a3"]);
+    }
+
+    #[test]
+    fn a_repository_without_commits_or_a_main_branch_has_neither_default_nor_recent() {
+        let dir = init("branch-unborn");
+        run(&dir, &["symbolic-ref", "HEAD", "refs/heads/dev"]);
+        write(&dir, "a", "a\n");
+        commit_all(&dir);
+        let list = branches(&dir).expect("branches");
+        assert_eq!((list.default_branch, list.recent), (None, Vec::new()));
     }
 
     #[test]

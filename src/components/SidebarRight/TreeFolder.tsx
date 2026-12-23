@@ -1,7 +1,10 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { TreeMark } from "../../lib/changes";
 import { fileIcon } from "../../lib/fileIcons";
+import { relativePath, slashed } from "../../lib/paths";
 import { NameField } from "../NameField";
+import { STATUS } from "./Changes/ChangeList";
 import { Indent } from "./Indent";
 import { type FileNode, fsReadDir } from "../../lib/tauri";
 
@@ -12,6 +15,9 @@ export interface TreeState {
   showHidden: boolean;
   /** The file that is open in front, to mark it in the tree. */
   shown: string | null;
+  /** The workspace's own folder, and what git says of what is in it. */
+  root: string;
+  marks: ReadonlyMap<string, TreeMark>;
   toggle: (path: string) => void;
   open: (path: string) => void;
   /** A right click on an entry, at the pointer. */
@@ -85,6 +91,7 @@ function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
   const expanded = node.isDir && tree.expanded.has(node.path);
   const Chevron = expanded ? ChevronDown : ChevronRight;
   const { Icon, color } = fileIcon(node.name);
+  const mark = tree.marks.get(slashed(relativePath(tree.root, node.path)));
 
   if (tree.renaming === node.path) {
     return (
@@ -97,7 +104,7 @@ function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
   return (
     <button
       type="button"
-      className={`flex w-full items-center gap-2.5 px-4 py-1.5 text-left text-sm hover:bg-hover ${tree.shown === node.path ? "bg-hover" : ""}`}
+      className={`flex w-full items-center gap-2.5 px-4 py-1.5 text-left tree-text hover:bg-hover ${tree.shown === node.path ? "bg-hover" : ""}`}
       aria-current={tree.shown === node.path ? "true" : undefined}
       aria-expanded={node.isDir ? expanded : undefined}
       onClick={() => (node.isDir ? tree.toggle(node.path) : tree.open(node.path))}
@@ -107,7 +114,27 @@ function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
       }}
     >
       {node.isDir ? <Chevron size={14} aria-hidden className="shrink-0 text-muted" /> : <Icon size={14} aria-hidden className={`shrink-0 ${color}`} />}
-      <span className="truncate">{node.name}</span>
+      <span className={`truncate ${mark && mark !== "inside" ? STATUS[mark].color : ""}`}>{node.name}</span>
+      {mark && <Mark mark={mark} />}
     </button>
+  );
+}
+
+/** At the end of a row: a square for a changed file, a dot for a folder that holds one. */
+function Mark({ mark }: { mark: TreeMark }) {
+  if (mark === "inside") {
+    return (
+      <span title="has changes" className="ml-auto flex shrink-0">
+        <span aria-hidden className="size-1.5 rounded-full bg-amber-400" />
+        <span className="sr-only">has changes</span>
+      </span>
+    );
+  }
+  const { Icon, color } = STATUS[mark];
+  return (
+    <span title={mark} className="ml-auto flex shrink-0">
+      <Icon size={14} aria-hidden className={color} />
+      <span className="sr-only">{mark}</span>
+    </span>
   );
 }
