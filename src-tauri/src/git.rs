@@ -1,5 +1,5 @@
 //! Reads and changes a repository through the `git` command line, never through a shell.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -390,6 +390,51 @@ pub struct BranchList {
     pub local: Vec<String>,
     /// Named with their remote, as in `origin/main`.
     pub remote: Vec<String>,
+    /// The main branch by name, without its remote.
+    #[serde(rename = "default")]
+    pub default_branch: Option<String>,
+    /// The other local branches switched to lately, the latest first.
+    pub recent: Vec<String>,
+    /// When the last commit of each branch was made, in seconds since the epoch.
+    pub updated: BTreeMap<String, i64>,
+}
+
+const REMOTE_PREFIX: &str = "refs/remotes/origin/";
+const RECENT_BRANCHES: usize = 5;
+/// How far back in the reflog the recent branches are looked for.
+const REFLOG_ENTRIES: &str = "200";
+
+/// The branch `origin` calls its default, else its `main` or `master`.
+pub(crate) fn remote_default(root: &Path) -> Option<String> {
+    let head = text(root, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
+    let named = head.ok().and_then(|head| head.trim_end().strip_prefix(REMOTE_PREFIX).map(str::to_string));
+    named.or_else(|| main_branch(root, REMOTE_PREFIX))
+}
+
+/// `main`, or else `master`, among the branches under `prefix`.
+fn main_branch(root: &Path, prefix: &str) -> Option<String> {
+    ["main", "master"]
+        .into_iter()
+        .find(|name| has_ref(root, &format!("{prefix}{name}")).unwrap_or(false))
+        .map(str::to_string)
+}
+
+/// The local branches the head was switched to, the latest first.
+fn recent_branches(root: &Path, local: &[String], default: Option<&str>) -> Vec<String> {
+    // A repository without commits has no reflog to read.
+    let log = text(root, &["reflog", "show", "--no-show-signature", "-n", REFLOG_ENTRIES, "--format=%gs", "HEAD"]).unwrap_or_default();
+    let mut recent: Vec<String> = Vec::new();
+    for switch in log.lines().filter_map(|line| line.strip_prefix("checkout: moving from ")) {
+        let Some((_, to)) = switch.split_once(" to ") else {
+            continue;
+        };
+        let listed = local.iter().any(|name| name == to);
+        if listed && default != Some(to) && !recent.iter().any(|name| name == to) {
+            recent.push(to.to_string());
+        }
+    }
+    recent.truncate(RECENT_BRANCHES);
+    recent
 }
 
 pub(crate) fn has_ref(root: &Path, name: &str) -> Result<bool, String> {
@@ -415,7 +460,7 @@ pub fn branches(cwd: &Path) -> Result<BranchList, String> {
         &root,
         &[
             "for-each-ref",
-            "--format=%(refname)%00%(symref)",
+            "--format=%(refname)%00%(symref)%00%(committerdate:unix)",
             "refs/heads",
             "refs/remotes",
         ],
@@ -425,13 +470,24 @@ pub fn branches(cwd: &Path) -> Result<BranchList, String> {
         ..BranchList::default()
     };
     // A symbolic ref such as `origin/HEAD` is an alias of a branch already listed.
-    for name in listing.lines().filter_map(|line| line.strip_suffix('\0')) {
-        if let Some(local) = name.strip_prefix("refs/heads/") {
-            list.local.push(local.to_string());
+    for line in listing.lines() {
+        let Some((name, date)) = line.split_once("\0\0") else {
+            continue;
+        };
+        let (branches, short) = if let Some(local) = name.strip_prefix("refs/heads/") {
+            (&mut list.local, local)
         } else if let Some(remote) = name.strip_prefix("refs/remotes/") {
-            list.remote.push(remote.to_string());
+            (&mut list.remote, remote)
+        } else {
+            continue;
+        };
+        branches.push(short.to_string());
+        if let Ok(seconds) = date.parse() {
+            list.updated.insert(short.to_string(), seconds);
         }
     }
+    list.default_branch = remote_default(&root).or_else(|| main_branch(&root, "refs/heads/"));
+    list.recent = recent_branches(&root, &list.local, list.default_branch.as_deref());
     Ok(list)
 }
 
@@ -854,6 +910,42 @@ pub(crate) mod tests {
         assert_eq!(list.current, "main");
         assert_eq!(list.local, ["feature/x", "main"]);
         assert_eq!(list.remote, ["origin/topic"]);
+    }
+
+    #[test]
+    fn branches_say_their_last_commit_and_which_one_is_the_default() {
+        let dir = committed("branch-dates");
+        run(&dir, &["branch", "feature/x"]);
+        let list = branches(&dir).expect("branches");
+        assert_eq!(list.default_branch.as_deref(), Some("main"));
+        assert!(list.updated["main"] > 0);
+        assert_eq!(list.updated["main"], list.updated["feature/x"]);
+
+        with_remote(&dir);
+        assert_eq!(branches(&dir).expect("branches").default_branch.as_deref(), Some("topic"));
+    }
+
+    #[test]
+    fn the_recent_branches_are_the_ones_switched_to_latest_first_and_still_there() {
+        let dir = committed("branch-recent");
+        assert_eq!(branches(&dir).expect("branches").recent, Vec::<String>::new());
+        for name in ["a1", "a2", "a3", "a4", "a5", "a6", "gone"] {
+            run(&dir, &["switch", "-q", "-c", name]);
+        }
+        run(&dir, &["switch", "-q", "a2"]);
+        run(&dir, &["branch", "-q", "-D", "gone"]);
+
+        assert_eq!(branches(&dir).expect("branches").recent, ["a2", "a6", "a5", "a4", "a3"]);
+    }
+
+    #[test]
+    fn a_repository_without_commits_or_a_main_branch_has_neither_default_nor_recent() {
+        let dir = init("branch-unborn");
+        run(&dir, &["symbolic-ref", "HEAD", "refs/heads/dev"]);
+        write(&dir, "a", "a\n");
+        commit_all(&dir);
+        let list = branches(&dir).expect("branches");
+        assert_eq!((list.default_branch, list.recent), (None, Vec::new()));
     }
 
     #[test]

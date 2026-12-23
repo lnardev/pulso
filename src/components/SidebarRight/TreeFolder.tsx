@@ -104,7 +104,7 @@ function Row({ node, tree }: { node: FileNode; tree: TreeState }) {
   return (
     <button
       type="button"
-      className={`flex w-full items-center gap-2.5 px-4 py-1.5 text-left text-sm hover:bg-hover ${tree.shown === node.path ? "bg-hover" : ""}`}
+      className={`flex w-full items-center gap-2.5 px-4 py-1.5 text-left tree-text hover:bg-hover ${tree.shown === node.path ? "bg-hover" : ""}`}
       aria-current={tree.shown === node.path ? "true" : undefined}
       aria-expanded={node.isDir ? expanded : undefined}
       onClick={() => (node.isDir ? tree.toggle(node.path) : tree.open(node.path))}

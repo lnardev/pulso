@@ -475,4 +475,19 @@ describe("FileTree", () => {
       expect(screen.getByRole("button", { name: "src" })).toBeInTheDocument();
     });
   });
+
+  it("writes its names at the size chosen for the tree, not at that of the interface", async () => {
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
+
+    expect(await button("src")).toHaveClass("tree-text");
+    expect(await button("src")).not.toHaveClass("text-sm");
+  });
+
+  it("writes the name of each added folder at the size of the tree too", async () => {
+    render(<FileTree root="/code/api" folders={["/code/web"]} workspaceId="w1" />);
+
+    const title = await screen.findByRole("heading", { name: "web" });
+    expect(title).toHaveClass("tree-text");
+    expect(title).not.toHaveClass("text-sm");
+  });
 });

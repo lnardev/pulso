@@ -86,7 +86,15 @@
 
   /* Code in Files and diffs in Changes follow the size chosen for them. */
   .code-text {
+    /* The room between lines of an open file, as tall as the lines are apart. */
+    --code-line-height: 2.2;
     font-size: var(--code-size, 13px);
+  }
+
+  /* The names in Files follow their own size, not that of the interface. */
+  .tree-text {
+    font-size: var(--tree-size, 15px);
+    line-height: 1.4;
   }
 
   /* A rendered markdown file; Tailwind's reset leaves it unstyled. */

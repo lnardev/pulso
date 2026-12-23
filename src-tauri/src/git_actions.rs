@@ -11,7 +11,7 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::line_pick::apply_selection;
-use crate::git::{diff_head, git_command, has_ref, repository, spec, status, text, ChangeKind, ChangedFile};
+use crate::git::{diff_head, git_command, has_ref, remote_default, repository, spec, status, text, ChangeKind, ChangedFile};
 use crate::process::Running;
 use crate::pty::PtyManager;
 
@@ -496,17 +496,7 @@ impl Repo {
 
     /// The branch `origin` calls its default, else `main` or `master`.
     pub(crate) fn base_branch(&self) -> Result<String, String> {
-        const PREFIX: &str = "refs/remotes/origin/";
-        let head = text(&self.root, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
-        let named = head.ok().and_then(|head| head.trim_end().strip_prefix(PREFIX).map(str::to_string));
-        named
-            .or_else(|| {
-                ["main", "master"]
-                    .into_iter()
-                    .find(|name| has_ref(&self.root, &format!("{PREFIX}{name}")).unwrap_or(false))
-                    .map(str::to_string)
-            })
-            .ok_or_else(|| "cannot tell which branch of 'origin' is the main one".to_string())
+        remote_default(&self.root).ok_or_else(|| "cannot tell which branch of 'origin' is the main one".to_string())
     }
 
     /// Merges what the main branch of `origin` has now into the current one.

@@ -2,6 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitStatus, Workspace } from "../../lib/tauri";
+import { useBranchRequest } from "../../store/useBranchRequest";
 import { useGitStore } from "../../store/useGitStore";
 import { GitButton } from "./GitButton";
 
@@ -43,6 +44,16 @@ describe("CreatePrDialog", () => {
     expect(title()).toHaveValue("feat: the last one");
     expect(description()).toHaveValue("");
     expect(inDialog().getByRole("checkbox", { name: "Draft" })).not.toBeChecked();
+  });
+
+  it("reads the request of the branch again once created, for the panel to show it", async () => {
+    const reload = vi.fn(async () => {});
+    useBranchRequest.setState({ reload });
+    await open();
+
+    await userEvent.click(create());
+
+    expect(reload).toHaveBeenCalledWith("/code/api", "feature/x");
   });
 
   it("creates it with what was typed, closes, and shows its address to be copied", async () => {

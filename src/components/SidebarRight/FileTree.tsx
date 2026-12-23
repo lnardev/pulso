@@ -57,7 +57,7 @@ function FolderTitle({ folder, open, onToggle, onMenu }: { folder: string; open:
   return (
     <h3
       title={folder}
-      className="text-sm font-medium text-muted"
+      className="tree-text font-medium text-muted"
       onContextMenu={
         onMenu &&
         ((event) => {

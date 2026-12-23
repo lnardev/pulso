@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitStatus, PrView, PullRequest } from "../../../lib/tauri";
+import { useBranchRequest } from "../../../store/useBranchRequest";
 import { useGitStore } from "../../../store/useGitStore";
 import { PullRequestView } from "./PullRequestView";
 
@@ -23,6 +24,7 @@ describe("PullRequestView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useGitStore.setState(useGitStore.getInitialState());
+    useBranchRequest.setState(useBranchRequest.getInitialState());
     ipc.gitStatus.mockResolvedValue(onBranch);
     ipc.prCurrent.mockResolvedValue(found());
   });
@@ -77,6 +79,17 @@ describe("PullRequestView", () => {
     render(<PullRequestView root="/code/api" />);
 
     expect(await screen.findByText("!7")).toBeInTheDocument();
+  });
+
+  it("leaves what it reads for the rest of the panel, also after a refresh", async () => {
+    render(<PullRequestView root="/code/api" />);
+    await screen.findByText("feat: panel");
+    ipc.prCurrent.mockResolvedValue(found({ title: "feat: renamed" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh pull request" }));
+
+    expect(await screen.findByText("feat: renamed")).toBeInTheDocument();
+    expect(useBranchRequest.getState().reads["/code/api\nfeature/x"]?.view?.request?.title).toBe("feat: renamed");
   });
 
   it("offers to create one when the branch has none, and shows it once created", async () => {

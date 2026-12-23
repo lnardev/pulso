@@ -54,6 +54,12 @@ describe("FileView", () => {
     expect(screen.getByText(written)).toBeInTheDocument();
   });
 
+  it("carries a long line over to the next one instead of scrolling sideways", async () => {
+    const container = await show("/code/api/a.ts", "a very long line");
+
+    expect(container.querySelector("[data-line] code")).toHaveClass("whitespace-pre-wrap");
+  });
+
   it("colours the code with the highlight theme", async () => {
     highlight.colorFile.mockResolvedValue({ background: "#000000", foreground: "#ffffff", lines: [[{ content: "one", color: "#ff0000" }]] });
 

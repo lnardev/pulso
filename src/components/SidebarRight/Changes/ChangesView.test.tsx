@@ -1,9 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangedFile, GitStatus } from "../../../lib/tauri";
 import { diffKey } from "../../../lib/changes";
 import { useAppStore } from "../../../store/useAppStore";
+import { useBranchRequest } from "../../../store/useBranchRequest";
 import { useCommitDraft } from "../../../store/useCommitDraft";
 import { useGitStore } from "../../../store/useGitStore";
 import { useLineSelection } from "../../../store/useLineSelection";
@@ -11,9 +12,10 @@ import { ChangesView } from "./ChangesView";
 
 const ipc = vi.hoisted(() => ({
   gitStatus: vi.fn(),
+  prCurrent: vi.fn(),
   gitDiff: vi.fn(async () => "@@ -1 +1 @@\n-old\n+new\n"),
   gitDiffHead: vi.fn(async () => "@@ -1 +1 @@\n-old\n+new\n"),
-  gitBranches: vi.fn(async () => ({ current: "feature/x", local: ["feature/x", "main"], remote: [] })),
+  gitBranches: vi.fn(async () => ({ current: "feature/x", local: ["feature/x", "main"], remote: [], default: "main", recent: [], updated: {} })),
   gitCheckoutBranch: vi.fn(async () => {}),
   gitStashed: vi.fn(async () => 0),
   gitRestoreStash: vi.fn(async () => {}),
@@ -40,6 +42,7 @@ const status = (changes: ChangedFile[]): GitStatus => ({ branch: "feature/x", up
 
 const onOpen = vi.fn();
 const onOpenCommit = vi.fn();
+const onOpenRequest = vi.fn();
 const row = (name: RegExp) => screen.findByRole("button", { name });
 const summary = () => screen.getByRole("group", { name: "Summary" });
 
@@ -48,15 +51,17 @@ describe("ChangesView", () => {
     vi.clearAllMocks();
     useGitStore.setState(useGitStore.getInitialState());
     useCommitDraft.setState(useCommitDraft.getInitialState());
+    useBranchRequest.setState(useBranchRequest.getInitialState());
     useAppStore.setState(useAppStore.getInitialState());
     useLineSelection.setState(useLineSelection.getInitialState());
     ipc.gitStatus.mockResolvedValue(status(files));
     ipc.gitStashed.mockResolvedValue(0);
     ipc.gitRestoreStash.mockResolvedValue(undefined);
+    ipc.prCurrent.mockResolvedValue({ provider: "github", request: null });
   });
 
   it("shows the branch, the totals and the changed files", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
     expect(await row(/main\.rs.*\+5.*-1/)).toBeInTheDocument();
     expect(screen.getByText("feature/x")).toBeInTheDocument();
@@ -68,7 +73,7 @@ describe("ChangesView", () => {
   });
 
   it("marks each file at the end of its row with a square for what happened to it, not with a letter", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
     const mark = async (name: RegExp) => (await row(name)).closest("[data-change]")?.querySelector("svg[data-status]");
 
     expect(await mark(/main\.rs/)).toHaveClass("lucide-square-dot");
@@ -78,7 +83,7 @@ describe("ChangesView", () => {
   });
 
   it("says in words what happened to each file, besides the square that shows it", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
     const changeOf = async (name: RegExp) => (await row(name)).closest("[data-change]");
 
     expect(await changeOf(/main\.rs/)).toHaveTextContent("modified");
@@ -87,7 +92,7 @@ describe("ChangesView", () => {
   });
 
   it("gives Changes and History an icon each, which stays when a narrow panel hides their names", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
     await row(/main\.rs/);
 
     for (const name of [/^Changes/, /^History/]) {
@@ -101,7 +106,7 @@ describe("ChangesView", () => {
     const changed = (path: string, more: Partial<ChangedFile> = {}): ChangedFile => ({ path, oldPath: null, kind: "modified", staged: null, unstaged: { added: 4, removed: 1 }, ...more });
     const show = async (changes: ChangedFile[]) => {
       ipc.gitStatus.mockResolvedValue(status(changes));
-      const view = render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      const view = render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
       await screen.findByRole("checkbox", { name: `Include ${changes[0].path}` });
       return view;
     };
@@ -146,7 +151,7 @@ describe("ChangesView", () => {
   });
 
   it("filters the files and totals", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
     await row(/main\.rs/);
 
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Filter changes" }), "staged");
@@ -155,16 +160,108 @@ describe("ChangesView", () => {
     expect(screen.queryByRole("button", { name: /logo\.png/ })).not.toBeInTheDocument();
   });
 
+  describe("the request of the branch", () => {
+    const request = { number: 49, title: "feat", state: "open", draft: false, url: "u", base: "main", checks: "passing" };
+    const show = () => render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
+    const answer = (change: object = {}, provider = "github") => ipc.prCurrent.mockResolvedValue({ provider, request: { ...request, ...change } });
+    const badge = () => screen.findByRole("button", { name: /request #49|request !49/i });
+
+    it("shows its number and checks beside the branch, and opens it", async () => {
+      answer();
+      show();
+
+      expect(await badge()).toHaveAccessibleName("Pull request #49, Checks passing");
+      expect(await badge()).toHaveTextContent("#49");
+      await userEvent.click(await badge());
+      expect(onOpenRequest).toHaveBeenCalled();
+    });
+
+    it.each([
+      ["merged", "Merged"],
+      ["closed", "Closed"],
+    ])("says in words that it is %s", async (state, word) => {
+      answer({ state });
+      show();
+
+      expect(await badge()).toHaveTextContent(word);
+    });
+
+    it("calls it a merge request for GitLab", async () => {
+      answer({ checks: null }, "gitlab");
+      show();
+
+      expect(await badge()).toHaveAccessibleName("Merge request !49");
+    });
+
+    it("is asked for once per branch, however often git is read", async () => {
+      answer();
+      const first = show();
+      await badge();
+      await act(() => useGitStore.getState().refresh("/code/api"));
+      first.unmount();
+      show();
+      await badge();
+
+      expect(ipc.prCurrent).toHaveBeenCalledTimes(1);
+    });
+
+    it("is asked for again by Refresh changes, so that one made elsewhere shows up", async () => {
+      show();
+      await row(/main\.rs/);
+      answer();
+
+      await userEvent.click(screen.getByRole("button", { name: "Refresh changes" }));
+
+      expect(await badge()).toHaveTextContent("#49");
+    });
+
+    it("is asked for again on coming back to a branch", async () => {
+      show();
+      await row(/main\.rs/);
+      const on = (branch: string) => act(() => useGitStore.setState({ status: { ...status(files), branch } }));
+      on("main");
+      answer();
+      on("feature/x");
+
+      expect(await badge()).toHaveTextContent("#49");
+      expect(ipc.prCurrent).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not show the one of the branch left behind", async () => {
+      answer();
+      show();
+      await badge();
+      ipc.prCurrent.mockResolvedValue({ provider: "github", request: null });
+      act(() => useGitStore.setState({ status: { ...status(files), branch: "main" } }));
+
+      await waitFor(() => expect(screen.queryByRole("button", { name: /request #49/i })).not.toBeInTheDocument());
+      expect(ipc.prCurrent).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["the branch has none", () => ipc.prCurrent.mockResolvedValue({ provider: "github", request: null })],
+      ["it cannot be read", () => ipc.prCurrent.mockRejectedValue("gh is not installed")],
+    ])("shows nothing when %s", async (_case, arrange) => {
+      arrange();
+      show();
+      await row(/main\.rs/);
+      await waitFor(() => expect(ipc.prCurrent).toHaveBeenCalled());
+
+      expect(screen.queryByRole("button", { name: /request [#!]/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
   it("marks the row of the diff that is open", async () => {
     useAppStore.setState({ shownFile: diffKey("src/main.rs", "all") });
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
     expect(await row(/main\.rs/)).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("button", { name: /logo\.png/ })).not.toHaveAttribute("aria-current");
   });
 
   it("asks for the diff of the chosen file with the filter in use", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
     await row(/main\.rs/);
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Filter changes" }), "staged");
 
@@ -175,7 +272,7 @@ describe("ChangesView", () => {
   });
 
   it("reads the repository again after switching branches", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
     await row(/main\.rs/);
     ipc.gitStatus.mockResolvedValue({ ...status([]), branch: "main" });
 
@@ -189,7 +286,7 @@ describe("ChangesView", () => {
 
   it("offers to bring back the changes left on this branch, and stops offering once they are back", async () => {
     ipc.gitStashed.mockResolvedValue(2);
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
     await screen.findByRole("button", { name: "Restore" });
     expect(screen.getByText(/2 changed files were left on/)).toHaveTextContent("feature/x");
@@ -205,7 +302,7 @@ describe("ChangesView", () => {
   it("says why the left changes could not be brought back, and keeps the offer", async () => {
     ipc.gitStashed.mockResolvedValue(1);
     ipc.gitRestoreStash.mockRejectedValue("conflict in a");
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Restore" }));
 
@@ -214,14 +311,14 @@ describe("ChangesView", () => {
   });
 
   it("shows no offer when nothing was left", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
     await row(/main\.rs/);
 
     expect(screen.queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
   });
 
   it("reads the repository again on refresh", async () => {
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
     await row(/main\.rs/);
     ipc.gitStatus.mockResolvedValue(status([]));
 
@@ -232,7 +329,7 @@ describe("ChangesView", () => {
 
   describe("tabs", () => {
     it("counts the changes and switches to the history of the branch", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
       const changes = await screen.findByRole("tab", { name: /Changes.*3/ });
       expect(changes).toHaveAttribute("aria-selected", "true");
@@ -253,7 +350,7 @@ describe("ChangesView", () => {
     const inRow = async (name: RegExp) => within((await row(name)).closest("li") as HTMLElement);
 
     it("stages a file from its own row, then reads the repository again", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
       ipc.gitStatus.mockClear();
 
       await userEvent.click((await inRow(/logo\.png/)).getByRole("button", { name: "Stage" }));
@@ -263,7 +360,7 @@ describe("ChangesView", () => {
     });
 
     it("offers each action only where it applies", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
       const both = await inRow(/main\.rs/);
       expect(both.getByRole("button", { name: "Stage" })).toBeInTheDocument();
@@ -278,7 +375,7 @@ describe("ChangesView", () => {
     });
 
     it("unstages a file from its row", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
       await userEvent.click((await inRow(/after\.md/)).getByRole("button", { name: "Unstage" }));
 
@@ -286,7 +383,7 @@ describe("ChangesView", () => {
     });
 
     it("discards a file only once it is confirmed", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
       const discard = (await inRow(/logo\.png/)).getByRole("button", { name: "Discard changes" });
 
       ipc.confirmDiscard.mockResolvedValueOnce(false);
@@ -299,7 +396,7 @@ describe("ChangesView", () => {
     });
 
     it("stages, unstages and discards every file in view from the summary", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
       await row(/main\.rs/);
 
       await userEvent.click(within(summary()).getByRole("button", { name: "Stage all" }));
@@ -315,7 +412,7 @@ describe("ChangesView", () => {
 
     it("names a single file in the confirmation of Discard all", async () => {
       ipc.gitStatus.mockResolvedValue(status([files[2]]));
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
       await userEvent.click(await within(await screen.findByRole("group", { name: "Summary" })).findByRole("button", { name: "Discard all" }));
 
@@ -323,7 +420,7 @@ describe("ChangesView", () => {
     });
 
     it("leaves out of the summary actions what the filter hides", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
       await row(/main\.rs/);
       await userEvent.selectOptions(screen.getByRole("combobox", { name: "Filter changes" }), "staged");
 
@@ -334,7 +431,7 @@ describe("ChangesView", () => {
 
     it("says why an action failed, and lets the message go", async () => {
       ipc.gitStage.mockRejectedValueOnce("'logo.png' is in conflict");
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
       await userEvent.click((await inRow(/logo\.png/)).getByRole("button", { name: "Stage" }));
 
@@ -349,11 +446,11 @@ describe("ChangesView", () => {
     ["when git cannot be read", () => ipc.gitStatus.mockRejectedValue("cannot run git"), "cannot run git"],
   ])("says so %s", async (_case, arrange, message) => {
     arrange();
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
   describe("the draft of a commit", () => {
-    const view = (root = "/code/api") => render(<ChangesView root={root} onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    const view = (root = "/code/api") => render(<ChangesView root={root} onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
     const summaryField = () => screen.findByRole("textbox", { name: "Summary" });
     const box = (path: string) => screen.findByRole("checkbox", { name: `Include ${path}` });
     const write = async () => {
@@ -411,7 +508,7 @@ describe("ChangesView", () => {
 
   it("counts a single file in the singular", async () => {
     ipc.gitStatus.mockResolvedValue(status([files[0]]));
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
     expect(await screen.findByRole("checkbox", { name: "1 changed file" })).toBeInTheDocument();
   });
@@ -421,7 +518,7 @@ describe("ChangesView", () => {
     const commitButton = (name: RegExp) => within(box()).getByRole("button", { name });
 
     it("ticks every file at first and counts them in the button", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
       expect(await screen.findByRole("checkbox", { name: "3 changed files" })).toBeChecked();
       expect(screen.getByRole("checkbox", { name: "Include src/main.rs" })).toBeChecked();
@@ -429,7 +526,7 @@ describe("ChangesView", () => {
     });
 
     it("unticks a file or all of them", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
       const all = await screen.findByRole("checkbox", { name: "3 changed files" });
 
       await userEvent.click(screen.getByRole("checkbox", { name: "Include src/main.rs" }));
@@ -448,7 +545,7 @@ describe("ChangesView", () => {
     });
 
     it("commits only the ticked files with the summary and the description", async () => {
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
       await userEvent.click(await screen.findByRole("checkbox", { name: "Include logo.png" }));
 
       await userEvent.type(screen.getByRole("textbox", { name: "Summary" }), "Fix it");
@@ -467,7 +564,7 @@ describe("ChangesView", () => {
 
       it("shows the file as mixed and sends the lines left out with the commit", async () => {
         leaveOut([1, 2]);
-        render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+        render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
         expect(await screen.findByRole("checkbox", { name: "Include src/main.rs" })).toHaveProperty("indeterminate", true);
         expect(screen.getByRole("checkbox", { name: "3 changed files" })).toHaveProperty("indeterminate", true);
@@ -482,7 +579,7 @@ describe("ChangesView", () => {
 
       it("counts a file with every line left out as unticked", async () => {
         leaveOut([0, 1, 2, 3]);
-        render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+        render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
         expect(await screen.findByRole("checkbox", { name: "Include src/main.rs" })).not.toBeChecked();
         await userEvent.type(screen.getByRole("textbox", { name: "Summary" }), "Rest");
@@ -493,7 +590,7 @@ describe("ChangesView", () => {
 
       it("puts back all the lines of a mixed file when it is ticked", async () => {
         leaveOut([1]);
-        render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+        render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
         await userEvent.click(await screen.findByRole("checkbox", { name: "Include src/main.rs" }));
 
@@ -504,7 +601,7 @@ describe("ChangesView", () => {
 
     it("keeps what was written when the commit fails", async () => {
       ipc.gitCommit.mockRejectedValueOnce("hook refused");
-      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 
       await userEvent.type(await screen.findByRole("textbox", { name: "Summary" }), "Fix it");
       await userEvent.click(commitButton(/Commit 3 files/));

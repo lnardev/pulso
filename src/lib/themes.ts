@@ -100,7 +100,7 @@ function quoted(name: string): string | null {
 }
 
 /** Applies the fonts, weight and sizes of the interface, the rendered text and the code. */
-export function applyType({ uiFont, uiSize, uiWeight, uiBrightness, contentSize, fontFamily, codeSize }: Appearance): void {
+export function applyType({ uiFont, uiSize, uiWeight, uiBrightness, contentSize, fontFamily, codeSize, treeSize }: Appearance): void {
   const code = quoted(fontFamily);
   const variables: Record<string, string | null> = {
     "--ui-font": quoted(uiFont),
@@ -112,6 +112,7 @@ export function applyType({ uiFont, uiSize, uiWeight, uiBrightness, contentSize,
     "--text-base": `${uiSize + 2}px`,
     "--content-size": `${contentSize}px`,
     "--code-size": `${codeSize}px`,
+    "--tree-size": `${treeSize}px`,
   };
   const { style } = document.documentElement;
   for (const [name, value] of Object.entries(variables)) {

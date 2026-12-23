@@ -1,6 +1,7 @@
 import { ExternalLink, GitMerge, GitPullRequest, GitPullRequestArrow, GitPullRequestClosed, GitPullRequestDraft, type LucideIcon, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type PrView, type PullRequest, prCurrent, prOpenPage, type RequestState } from "../../../lib/tauri";
+import { type PullRequest, prOpenPage, type RequestState } from "../../../lib/tauri";
+import { type BranchRequest, requestKey, useBranchRequest } from "../../../store/useBranchRequest";
 import { useGitStore } from "../../../store/useGitStore";
 import { CreatePrDialog, WORDS } from "../../TerminalPane/CreatePrDialog";
 import { CHECK_LOOKS, Pill, PILL_COLORS } from "../../Hosting/Pill";
@@ -18,37 +19,20 @@ const STATES: Record<RequestState, PillLook> = {
   closed: { label: "Closed", Icon: GitPullRequestClosed, color: PILL_COLORS.red },
 };
 
-interface Read {
-  key: string;
-  view: PrView | null;
-  error: string | null;
-}
-
-/** The request of the branch; `null` while it is being read, and again after the branch or a refresh changes the question. */
-function useRequest(root: string, branch: string | null, version: number): Read | null {
-  const key = `${root}\n${branch}\n${version}`;
-  const [read, setRead] = useState<Read | null>(null);
-
+/** The request of the branch, asked again each time the view is shown; `undefined` until the first answer. */
+function useRequest(root: string, branch: string | null): BranchRequest | undefined {
   useEffect(() => {
-    if (branch === null) return;
-    let current = true;
-    prCurrent(root)
-      .then((view) => current && setRead({ key, view, error: null }))
-      .catch((failure: unknown) => current && setRead({ key, view: null, error: String(failure) }));
-    return () => {
-      current = false;
-    };
-  }, [root, branch, key]);
+    if (branch !== null) void useBranchRequest.getState().reload(root, branch);
+  }, [root, branch]);
 
-  return read?.key === key ? read : null;
+  return useBranchRequest((state) => (branch === null ? undefined : state.reads[requestKey(root, branch)]));
 }
 
 export function PullRequestView({ root }: { root: string }) {
   const { cwd, status: stored, error: gitError, refresh } = useGitStore();
   const status = cwd === root ? stored : undefined;
-  const [version, setVersion] = useState(0);
   const [creating, setCreating] = useState(false);
-  const read = useRequest(root, status ? status.branch : null, version);
+  const read = useRequest(root, status ? status.branch : null);
   const noun = NOUN[read?.view?.provider ?? "github"];
 
   useEffect(() => {
@@ -57,7 +41,7 @@ export function PullRequestView({ root }: { root: string }) {
 
   const reload = (): void => {
     void refresh(root);
-    setVersion((current) => current + 1);
+    if (status) void useBranchRequest.getState().reload(root, status.branch);
   };
 
   return (
@@ -70,16 +54,7 @@ export function PullRequestView({ root }: { root: string }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <Body status={status} gitError={gitError} read={read} onCreate={() => setCreating(true)} root={root} />
       </div>
-      {creating && status && (
-        <CreatePrDialog
-          folder={root}
-          status={status}
-          onClose={() => {
-            setCreating(false);
-            setVersion((current) => current + 1);
-          }}
-        />
-      )}
+      {creating && status && <CreatePrDialog folder={root} status={status} onClose={() => setCreating(false)} />}
     </div>
   );
 }
@@ -88,7 +63,7 @@ interface BodyProps {
   root: string;
   status: ReturnType<typeof useGitStore.getState>["status"];
   gitError: string | null;
-  read: Read | null;
+  read: BranchRequest | undefined;
   onCreate: () => void;
 }
 

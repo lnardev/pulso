@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { diffKey } from "../../lib/changes";
 import type { GitStatus } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
+import { useBranchRequest } from "../../store/useBranchRequest";
 import { useGitStore } from "../../store/useGitStore";
 import { SidebarRight } from "./SidebarRight";
 
@@ -38,6 +39,7 @@ describe("SidebarRight", () => {
     vi.clearAllMocks();
     useAppStore.setState(useAppStore.getInitialState());
     useGitStore.setState(useGitStore.getInitialState());
+    useBranchRequest.setState(useBranchRequest.getInitialState());
     ipc.gitStatus.mockResolvedValue(null);
   });
 
@@ -102,6 +104,18 @@ describe("SidebarRight", () => {
 
     expect(await screen.findByText("No open pull requests")).toBeInTheDocument();
     expect(tab("Issues")).toBeInTheDocument();
+  });
+
+  it("goes to the pull request from its number in Changes", async () => {
+    ipc.gitStatus.mockResolvedValue(changed);
+    ipc.prCurrent.mockResolvedValue({ provider: "github", request: { number: 49, title: "feat", state: "open", draft: false, url: "u", base: "main", checks: null } } as never);
+    useAppStore.getState().addWorkspace("/code/api");
+    render(<SidebarRight />);
+    await userEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Pull request #49" }));
+
+    expect(tab("Pull request")).toHaveAttribute("aria-selected", "true");
   });
 
   it("opens the chosen file's diff in the centre, leaving the panel on Changes", async () => {

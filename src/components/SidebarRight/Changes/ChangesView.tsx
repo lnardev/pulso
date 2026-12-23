@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { canDiscard, canStage, canUnstage, type ChangeFilter, selectionOf, sortChanges, totals, visibleChanges } from "../../../lib/changes";
 import { baseName } from "../../../lib/paths";
 import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
+import { useBranchRequest } from "../../../store/useBranchRequest";
 import { draftOf, useCommitDraft } from "../../../store/useCommitDraft";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
 import { chosenLines, useLineSelection } from "../../../store/useLineSelection";
@@ -12,6 +13,7 @@ import { HistoryView } from "./HistoryView";
 import { CommitBox } from "./CommitBox";
 import { LeftChanges } from "./LeftChanges";
 import { LineCounts } from "./LineCounts";
+import { RequestBadge } from "./RequestBadge";
 import { SyncButton } from "./SyncButton";
 
 const FILTERS: Record<ChangeFilter, string> = { all: "All changes", staged: "Staged", unstaged: "Unstaged" };
@@ -51,7 +53,15 @@ function Modes({ mode, count, onSelect }: { mode: Mode; count: number | null; on
   );
 }
 
-export function ChangesView({ root, onOpen, onOpenCommit }: { root: string; onOpen: Open; onOpenCommit: (hash: string, path: string) => void }) {
+interface Props {
+  root: string;
+  onOpen: Open;
+  onOpenCommit: (hash: string, path: string) => void;
+  /** Shows the request of the branch. */
+  onOpenRequest: () => void;
+}
+
+export function ChangesView({ root, onOpen, onOpenCommit, onOpenRequest }: Props) {
   const [mode, setMode] = useState<Mode>("changes");
   const { cwd, status: stored, error, refresh } = useGitStore();
   // Until this folder's first answer, the stored status belongs to another one.
@@ -62,11 +72,18 @@ export function ChangesView({ root, onOpen, onOpenCommit }: { root: string; onOp
     void refresh(root);
   }, [root, refresh]);
 
+  /** Git and the service, which may have changed without the branch changing. */
+  const reload = (): void => {
+    void refresh(root);
+    if (status) void useBranchRequest.getState().reload(root, status.branch);
+  };
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-sm">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="relative flex shrink-0 items-center gap-2 px-3 py-1.5 text-sm">
         {status && <BranchPicker root={root} current={status.branch} changes={status.files.length} />}
-        <button type="button" className="icon-button ml-auto" aria-label="Refresh changes" title="Refresh changes" onClick={() => void refresh(root)}>
+        {status && <RequestBadge root={root} branch={status.branch} onOpen={onOpenRequest} />}
+        <button type="button" className="icon-button ml-auto" aria-label="Refresh changes" title="Refresh changes" onClick={reload}>
           <RefreshCw size={16} aria-hidden />
         </button>
       </div>

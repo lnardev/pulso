@@ -7,7 +7,9 @@ import { BranchPicker } from "./BranchPicker";
 const ipc = vi.hoisted(() => ({ gitBranches: vi.fn(), gitCheckoutBranch: vi.fn(), gitStatus: vi.fn(async () => null) }));
 vi.mock("../../../lib/tauri", () => ipc);
 
-const names = () => screen.queryAllByRole("option").map((option) => option.textContent);
+const names = () => screen.queryAllByRole("option").map((option) => option.querySelector("[data-branch]")?.textContent);
+const list = (change: object = {}) => ({ current: "main", local: ["feature/x", "main"], remote: ["origin/main", "origin/topic"], default: "main", recent: [], updated: {}, ...change });
+const group = (name: string) => [...(screen.queryByRole("group", { name })?.querySelectorAll("[data-branch]") ?? [])].map((entry) => entry.textContent);
 const search = () => screen.getByRole("textbox", { name: "Search branches" });
 
 async function open(changes = 0): Promise<void> {
@@ -20,13 +22,13 @@ describe("BranchPicker", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useGitStore.setState(useGitStore.getInitialState());
-    ipc.gitBranches.mockResolvedValue({ current: "main", local: ["feature/x", "main"], remote: ["origin/main", "origin/topic"] });
+    ipc.gitBranches.mockResolvedValue(list());
     ipc.gitCheckoutBranch.mockResolvedValue(undefined);
   });
 
   it("lists every branch, the current one first, and filters while typing", async () => {
     await open();
-    expect(names()).toEqual(["main", "feature/x", "origin/main", "origin/topic"]);
+    expect(names()).toEqual(["main", "feature/x", "origin/topic"]);
     expect(screen.getByRole("option", { name: "main" })).toHaveAttribute("aria-selected", "true");
 
     await userEvent.type(search(), "FEAT");
@@ -37,8 +39,76 @@ describe("BranchPicker", () => {
     await open();
     const ticked = screen.getAllByRole("option").filter((option) => option.querySelector(".lucide-check"));
 
-    expect(ticked.map((option) => option.textContent)).toEqual(["main"]);
+    expect(ticked.map((option) => option.querySelector("[data-branch]")?.textContent)).toEqual(["main"]);
     for (const option of screen.getAllByRole("option")) expect(option.querySelector(".lucide-git-branch")).not.toBeNull();
+  });
+
+  describe("in groups", () => {
+    const many = { current: "topic-b", local: ["main", "old", "topic-a", "topic-b", "zed"], remote: ["origin/main", "origin/old", "origin/review"], recent: ["topic-b", "topic-a"] };
+    const show = async (change: object = {}) => {
+      ipc.gitBranches.mockResolvedValue(list({ ...many, ...change }));
+      render(<BranchPicker root="/code/api" current="topic-b" changes={0} />);
+      await userEvent.click(screen.getByRole("button", { name: "Branch topic-b" }));
+      await screen.findAllByRole("option", { name: /main/ });
+    };
+
+    it("puts the default first, then the recent ones as visited, then the others by name", async () => {
+      await show();
+
+      expect(group("Default")).toEqual(["main"]);
+      expect(group("Recent")).toEqual(["topic-b", "topic-a"]);
+      expect(group("Other")).toEqual(["old", "origin/review", "zed"]);
+      expect(screen.getByRole("option", { name: /topic-b/ }).querySelector(".lucide-check")).not.toBeNull();
+    });
+
+    it("says when each one had its last commit", async () => {
+      await show({ updated: { main: Date.now() / 1000 - 2 * 86_400, "origin/review": Date.now() / 1000 - 3 * 3600 } });
+
+      expect(screen.getByRole("option", { name: /main/ })).toHaveTextContent("2 days ago");
+      expect(screen.getByRole("option", { name: /origin\/review/ })).toHaveTextContent("3 hours ago");
+      expect(screen.getByRole("option", { name: /zed/ })).not.toHaveTextContent("ago");
+    });
+
+    it("leaves out the heading of a group with nothing to show", async () => {
+      await show();
+      await userEvent.type(search(), "zed");
+
+      expect(screen.queryByRole("group", { name: "Default" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: "Recent" })).not.toBeInTheDocument();
+      expect(group("Other")).toEqual(["zed"]);
+    });
+
+    it("has no default group when the repository has no main branch", async () => {
+      await show({ default: null });
+
+      expect(screen.queryByRole("group", { name: "Default" })).not.toBeInTheDocument();
+      expect(group("Other")).toContain("main");
+    });
+
+    it("offers the default from the remote when there is no local one", async () => {
+      await show({ local: ["topic-b"], remote: ["origin/main"], recent: [] });
+
+      expect(group("Default")).toEqual(["origin/main"]);
+      expect(group("Other")).toEqual(["topic-b"]);
+    });
+
+    it("does not take a branch whose name only ends like the default for it", async () => {
+      await show({ local: ["feature/main", "topic-b"], remote: ["origin/main"], recent: [] });
+
+      expect(group("Default")).toEqual(["origin/main"]);
+      expect(group("Other")).toEqual(["feature/main", "topic-b"]);
+    });
+  });
+
+  it("dims what is behind while open, and a click there closes it", async () => {
+    await open();
+    const dimmed = document.querySelector("[data-backdrop]");
+    expect(dimmed).not.toBeNull();
+
+    await userEvent.click(dimmed!);
+
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(document.querySelector("[data-backdrop]")).toBeNull();
   });
 
   it("switches to the chosen branch and closes", async () => {

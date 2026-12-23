@@ -42,6 +42,7 @@ export function SidebarRight() {
         <ChangesView key={workspace.id} root={workspace.path} 
           onOpen={(path, filter) => useAppStore.getState().openFile(diffKey(path, filter))}
           onOpenCommit={(hash, path) => useAppStore.getState().openFile(commitKey(hash, path))}
+          onOpenRequest={() => setView("pr")}
         />
       )}
       {workspace && view === "pr" && <PullRequestView key={workspace.id} root={workspace.path} />}

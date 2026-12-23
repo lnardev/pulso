@@ -58,7 +58,7 @@ function FontSelect({ label, value, groups, onChange }: FontSelectProps) {
   );
 }
 
-type Sized = "uiSize" | "uiWeight" | "uiBrightness" | "contentSize" | "fontSize" | "codeSize" | "fontWeight" | "lineHeight" | "zoom";
+type Sized = "uiSize" | "uiWeight" | "uiBrightness" | "contentSize" | "fontSize" | "codeSize" | "treeSize" | "fontWeight" | "lineHeight" | "zoom";
 
 function Size({ field, name, suffix }: { field: Sized; name: string; suffix?: string }) {
   const value = useAppStore((state) => state.appearance[field]);
@@ -114,6 +114,9 @@ function CodeRows({ fonts }: { fonts: SystemFonts }) {
       </Row>
       <Row label="Files and changes size" hint="Used for the code in Files and the diffs in Changes.">
         <Size field="codeSize" name="files and changes size" suffix="px" />
+      </Row>
+      <Row label="File tree size" hint="Used for the names in Files and in its search.">
+        <Size field="treeSize" name="file tree size" suffix="px" />
       </Row>
       <Row label="Terminal size" hint="Used for terminal output.">
         <Size field="fontSize" name="terminal size" suffix="px" />

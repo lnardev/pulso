@@ -25,6 +25,8 @@ export interface Appearance {
   fontSize: number;
   /** The size of the code in Files and of the diffs in Changes. */
   codeSize: number;
+  /** The names in the file tree and in its search. */
+  treeSize: number;
   fontWeight: number;
   /** Percentage of the terminal font's own line height. */
   lineHeight: number;
@@ -43,6 +45,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   fontFamily: "",
   fontSize: 13,
   codeSize: 12,
+  treeSize: 15,
   fontWeight: 400,
   lineHeight: 100,
   syntaxTheme: "github",
@@ -56,6 +59,7 @@ export const LIMITS = {
   contentSize: { min: 10, max: 28, step: 1 },
   fontSize: { min: 8, max: 32, step: 1 },
   codeSize: { min: 8, max: 32, step: 1 },
+  treeSize: { min: 11, max: 24, step: 1 },
   fontWeight: { min: 100, max: 900, step: 100 },
   lineHeight: { min: 100, max: 200, step: 10 },
 } as const;
@@ -94,6 +98,7 @@ export function parseAppearance(saved: unknown): Appearance {
     fontFamily: written(fields.fontFamily),
     fontSize: within(fields.fontSize, "fontSize"),
     codeSize: within(fields.codeSize, "codeSize"),
+    treeSize: within(fields.treeSize, "treeSize"),
     fontWeight: within(fields.fontWeight, "fontWeight"),
     lineHeight: within(fields.lineHeight, "lineHeight"),
     syntaxTheme: oneOf(fields.syntaxTheme, SYNTAX_THEMES, DEFAULT_APPEARANCE.syntaxTheme),

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { gitPush, type GitStatus, prCreate, type PrPrefill, prPrefill, type Provider } from "../../lib/tauri";
 import { isBusy, useGitStore } from "../../store/useGitStore";
 import { BUTTON, Modal } from "./Modal";
+import { useBranchRequest } from "../../store/useBranchRequest";
 
 const FIELD = "shrink-0 rounded-md border border-border bg-surface p-2 text-sm";
 
@@ -52,6 +53,8 @@ function useCreatePr({ folder, status, onClose }: Props) {
     run(folder, async () => {
       if (status.upstream === null || status.ahead > 0) await gitPush(folder);
       const address = await prCreate(folder, title, body, draft);
+      // Not waited for: the request is made, whatever asking about it answers.
+      void useBranchRequest.getState().reload(folder, status.branch);
       onClose();
       return address;
     });

@@ -116,7 +116,7 @@ function Match({ path, onOpen }: { path: string; onOpen: () => void }) {
 
   return (
     <li>
-      <button type="button" title={path} className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-hover" onClick={onOpen}>
+      <button type="button" title={path} className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left tree-text hover:bg-hover" onClick={onOpen}>
         <Icon size={14} aria-hidden className={`shrink-0 ${color}`} />
         <span className="truncate">{path}</span>
       </button>
