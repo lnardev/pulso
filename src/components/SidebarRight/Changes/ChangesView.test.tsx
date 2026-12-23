@@ -387,13 +387,14 @@ describe("ChangesView", () => {
       expect(await box("logo.png")).toBeChecked();
     });
 
-    it("ticks every file again once committed", async () => {
+    it("empties the text once committed, and keeps out what was unticked", async () => {
       view();
       await write();
       await userEvent.click(screen.getByRole("button", { name: /Commit 2 files/ }));
 
-      expect(await box("logo.png")).toBeChecked();
-      expect(await summaryField()).toHaveValue("");
+      await waitFor(async () => expect(await summaryField()).toHaveValue(""));
+      expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("");
+      expect(await box("logo.png")).not.toBeChecked();
     });
   });
 

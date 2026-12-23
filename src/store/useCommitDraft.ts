@@ -16,7 +16,6 @@ interface CommitDrafts {
   edit: (root: string, change: Partial<Draft>) => void;
   /** Forgets the boxes of the files that are no longer among the changed ones. */
   prune: (root: string, paths: readonly string[]) => void;
-  clear: (root: string) => void;
 }
 
 export const draftOf = ({ drafts }: CommitDrafts, root: string): Draft => drafts[root] ?? EMPTY;
@@ -29,9 +28,5 @@ export const useCommitDraft = create<CommitDrafts>()((set, get) => ({
     const changed = new Set(paths);
     const kept = [...excluded].filter((path) => changed.has(path));
     if (kept.length < excluded.size) get().edit(root, { excluded: new Set(kept) });
-  },
-  clear: (root) => {
-    const { [root]: _cleared, ...others } = get().drafts;
-    set({ drafts: others });
   },
 }));

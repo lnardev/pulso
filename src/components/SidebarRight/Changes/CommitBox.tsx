@@ -28,7 +28,8 @@ export function CommitBox({ root, branch, paths, partial }: Props) {
     setFailure(null);
     const done = await useGitStore.getState().run(root, () => gitCommit(root, paths, commitMessage(summary, description), partial));
     if (done) {
-      useCommitDraft.getState().clear(root);
+      // What was unticked stays out of the next commit too.
+      edit(root, { summary: "", description: "" });
       useLineSelection.getState().clear(root);
     } else setFailure(useGitStore.getState().runs[root]?.error ?? "The commit failed");
   };
