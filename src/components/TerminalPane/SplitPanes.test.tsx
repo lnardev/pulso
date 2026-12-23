@@ -175,3 +175,85 @@ describe("TerminalPane split", () => {
     expect(border).toHaveAttribute("aria-valuenow", "48");
   });
 });
+
+describe("TerminalPane with several folders", () => {
+  const ACTIONS = ["Open Claude with all folders", "Open Codex with all folders", "Open Gemini with all folders", "Tell the agent about the folders"];
+  const pick = async (entry: string) => {
+    await userEvent.click(screen.getByRole("button", { name: "Pane actions" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: entry }));
+  };
+
+  beforeEach(() => {
+    resetTerminalMocks();
+    useAppStore.setState(useAppStore.getInitialState());
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addTab();
+  });
+
+  const withWeb = () => useAppStore.getState().addFolder(useAppStore.getState().workspaces[0].id, "/code/web");
+
+  it("offers nothing about folders to a workspace with one", async () => {
+    render(<TerminalPane />);
+    await userEvent.click(screen.getByRole("button", { name: "Pane actions" }));
+
+    for (const name of ACTIONS) expect(screen.queryByRole("menuitem", { name })).not.toBeInTheDocument();
+  });
+
+  it("opens a new terminal that runs the agent with the folders, once", async () => {
+    withWeb();
+    const view = render(<TerminalPane />);
+    await spawned(1);
+
+    await pick("Open Claude with all folders");
+
+    await spawned(2);
+    await waitFor(() => expect(ipc.ptyWrite).toHaveBeenCalledWith(useAppStore.getState().tabs[1].sessionId, "claude --add-dir '/code/web'\r"));
+    view.unmount();
+    render(<TerminalPane />);
+    await spawned(4);
+    expect(ipc.ptyWrite).toHaveBeenCalledTimes(1);
+  });
+
+  it("types the folders into the running terminal without pressing Enter", async () => {
+    withWeb();
+    render(<TerminalPane />);
+    await spawned(1);
+
+    await pick("Tell the agent about the folders");
+
+    expect(ipc.ptyWrite).toHaveBeenCalledExactlyOnceWith(useAppStore.getState().tabs[0].sessionId, "This workspace spans several folders; work across all of them: '/code/api' '/code/web' ");
+  });
+
+  it("says why when there is no terminal to tell", async () => {
+    withWeb();
+    render(<TerminalPane />);
+    await spawned(1);
+    act(() => useAppStore.getState().markExited(useAppStore.getState().tabs[0].id));
+
+    await pick("Tell the agent about the folders");
+
+    expect(useAppStore.getState().notice).toBe("There is no terminal running to send it to. Open one first.");
+  });
+
+  it("types no command for a folder whose name the terminal would read as keys", async () => {
+    useAppStore.getState().addFolder(useAppStore.getState().workspaces[0].id, "/code/a\nb");
+    render(<TerminalPane />);
+    await spawned(1);
+
+    await pick("Open Claude with all folders");
+
+    expect(useAppStore.getState().tabs).toHaveLength(1);
+    expect(useAppStore.getState().notice).toBe("A folder name has characters that cannot be typed into a terminal.");
+  });
+
+  it("offers only the note on Windows, whose shells quote differently", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows");
+    withWeb();
+    render(<TerminalPane />);
+    await userEvent.click(screen.getByRole("button", { name: "Pane actions" }));
+
+    expect(screen.queryByRole("menuitem", { name: ACTIONS[0] })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: ACTIONS[3] })).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+});

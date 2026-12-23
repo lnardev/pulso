@@ -99,8 +99,10 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
       throw error;
     });
     spawned = true;
-    if (disposed) await release(sessionId);
-    else if ((!unsized || fitted) && (terminal.cols !== cols || terminal.rows !== rows)) await ptyResize(sessionId, terminal.cols, terminal.rows);
+    if (disposed) return release(sessionId);
+    const command = useAppStore.getState().takeStartInput(tabId);
+    if (command !== undefined) await ptyWrite(sessionId, `${command}\r`).catch(ignoreClosedSession);
+    if ((!unsized || fitted) && (terminal.cols !== cols || terminal.rows !== rows)) await ptyResize(sessionId, terminal.cols, terminal.rows);
   };
   connect()
     .catch((error: unknown) => {

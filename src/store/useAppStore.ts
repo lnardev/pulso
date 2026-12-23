@@ -41,6 +41,8 @@ export interface TerminalTab {
   paneId?: string;
   /** Its session was found running on its machine. */
   resumed?: boolean;
+  /** A command to run once its shell has started. */
+  startInput?: string;
 }
 
 /** What the user called it, else Terminal and its place among those of its workspace. */
@@ -155,6 +157,10 @@ interface AppState extends AppConfig {
   activeTabId: string | null;
   nextTabNumber: number;
   addTab: () => void;
+  /** Opens a terminal in the focused pane that runs the command. */
+  addCommandTab: (command: string) => void;
+  /** Hands over the command of the tab, so that it runs only once. */
+  takeStartInput: (id: string) => string | undefined;
   selectTab: (id: string) => void;
   closeTab: (id: string) => void;
   renameTab: (id: string, name: string) => void;
@@ -226,8 +232,8 @@ const newTab = (state: AppState, paneId: string): TerminalTab => ({
 
 const onStoppingMachine = (state: AppState): boolean => state.activeWorkspaceId !== null && state.stopping.has(state.activeWorkspaceId);
 
-const addedTab = (state: AppState, paneId: string) => {
-  const tab = newTab(state, paneId);
+const addedTab = (state: AppState, paneId: string, startInput?: string) => {
+  const tab = { ...newTab(state, paneId), startInput };
   return { tabs: [...state.tabs, tab], activeTabId: tab.id, shownFile: null, nextTabNumber: state.nextTabNumber + 1 };
 };
 
@@ -289,11 +295,17 @@ const withoutFile = (state: AppState, path: string) => {
   return { files, drafts, shownFile: neighbourOf(state.files, closing)?.path ?? null };
 };
 
-export const useAppStore = create<AppState>()((set) => {
+export const useAppStore = create<AppState>()((set, get) => {
   /** For what changes the tabs or the focus: the panes are put in order after it. */
   const move = (change: (state: AppState) => Partial<AppState>): void => set((state) => arrange(state, change(state)));
 
   return {
+  addCommandTab: (command) => move((state) => (onStoppingMachine(state) ? {} : addedTab(state, panesOf(state).focused, command))),
+  takeStartInput: (id) => {
+    const input = get().tabs.find((tab) => tab.id === id)?.startInput;
+    if (input !== undefined) set((state) => ({ tabs: updateTab(state.tabs, id, { startInput: undefined }) }));
+    return input;
+  },
   workspaces: [],
   machines: [],
   addMachine: (name, destination, port) => set((state) => ({ machines: [...state.machines, { id: crypto.randomUUID(), name, destination, port }] })),
