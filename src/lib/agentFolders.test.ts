@@ -24,6 +24,6 @@ describe("launchCommand", () => {
 
 describe("folderNote", () => {
   it("names every folder, quoted so that a shell would not run them", () => {
-    expect(folderNote(["/code/api", "/code/my web"])).toBe("This workspace spans several folders; work across all of them: '/code/api' '/code/my web' ");
+    expect(folderNote(["/code/api", "/code/my web"])).toBe("This workspace spans several folders, work across all of them: '/code/api' '/code/my web' ");
   });
 });

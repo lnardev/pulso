@@ -21,5 +21,5 @@ export function launchCommand(agent: FolderAgent, folders: readonly string[]): s
 
 /** What tells a running agent, whichever it is, where to work; `null` when a folder cannot be typed. */
 export function folderNote(folders: readonly string[]): string | null {
-  return typable(folders) ? `This workspace spans several folders; work across all of them: ${folders.map(quoted).join(" ")} ` : null;
+  return typable(folders) ? `This workspace spans several folders, work across all of them: ${folders.map(quoted).join(" ")} ` : null;
 }
