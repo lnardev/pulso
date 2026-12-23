@@ -5,6 +5,7 @@ import { useOpenFile } from "../../lib/useOpenFile";
 import { type FileNode, fsRename, pickDirectory } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import { useGitStore } from "../../store/useGitStore";
+import type { RepoStatuses } from "./RepoPicker";
 import { ChevronDown, ChevronRight, Folder, FolderOpen, X } from "lucide-react";
 import { ContextMenu, MenuItem } from "../ContextMenu";
 import { EntryMenu } from "./EntryMenu";
@@ -35,11 +36,23 @@ function useFolders(root: string) {
 }
 
 const NO_MARKS: ReadonlyMap<string, TreeMark> = new Map();
+const NO_STATUSES: RepoStatuses = {};
 
-/** What git says of the files of `root`; nothing while the status is of another folder. */
-function useMarks(root: string): ReadonlyMap<string, TreeMark> {
-  const status = useGitStore((state) => (state.cwd === root ? state.status : undefined));
-  return useMemo(() => (status ? treeMarks(status.files, status.prefix) : NO_MARKS), [status]);
+/** What git says of the files of each folder: from the Git store for the one it holds, else from `statuses`. */
+function useMarks(folders: readonly string[], statuses: RepoStatuses): ReadonlyMap<string, ReadonlyMap<string, TreeMark>> {
+  const cwd = useGitStore((state) => state.cwd);
+  const current = useGitStore((state) => state.status);
+  const key = folders.join("\0");
+  return useMemo(
+    () =>
+      new Map(
+        key.split("\0").map((folder) => {
+          const status = folder === cwd ? current : statuses[folder];
+          return [folder, status ? treeMarks(status.files, status.prefix) : NO_MARKS];
+        }),
+      ),
+    [key, cwd, current, statuses],
+  );
 }
 
 interface Props {
@@ -48,6 +61,8 @@ interface Props {
   /** The others shown beside it, each under its own name. */
   folders: string[];
   workspaceId: string;
+  /** The status of each folder, when there are several. */
+  statuses?: RepoStatuses;
 }
 
 /** The name of one of several folders; it folds the folder, and a right click offers to stop showing it. */
@@ -75,7 +90,7 @@ function FolderTitle({ folder, open, onToggle, onMenu }: { folder: string; open:
   );
 }
 
-export function FileTree({ root, folders, workspaceId }: Props) {
+export function FileTree({ root, folders, workspaceId, statuses = NO_STATUSES }: Props) {
   const { expanded, target, setTarget, toggle, collapse } = useFolders(root);
   const [version, setVersion] = useState(0);
   const [creating, setCreating] = useState<EntryKind | null>(null);
@@ -91,7 +106,7 @@ export function FileTree({ root, folders, workspaceId }: Props) {
   const diskVersion = useAppStore((state) => state.diskVersion);
   const shown = useAppStore((state) => state.shownFile);
   const { error, open } = useOpenFile();
-  const marks = useMarks(root);
+  const marks = useMarks(roots, statuses);
   const openFile = (path: string): void => {
     setTarget(parentPath(path));
     open(path);
@@ -136,7 +151,7 @@ export function FileTree({ root, folders, workspaceId }: Props) {
             {folders.length > 0 && (
               <FolderTitle folder={folder} open={!folded.has(folder)} onToggle={() => toggleFolded(folder)} onMenu={folder === root ? undefined : (x, y) => setLeaving({ folder, x, y })} />
             )}
-            {!folded.has(folder) && <TreeFolder path={folder} tree={{ expanded, version: version + diskVersion, showHidden, shown, root, marks, toggle, open: openFile, menu: showMenu, renaming, endRename }} />}
+            {!folded.has(folder) && <TreeFolder path={folder} tree={{ expanded, version: version + diskVersion, showHidden, shown, root: folder, marks: marks.get(folder) ?? NO_MARKS, toggle, open: openFile, menu: showMenu, renaming, endRename }} />}
           </section>
         ))}
       </div>

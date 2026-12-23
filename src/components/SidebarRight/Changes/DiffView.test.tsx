@@ -106,4 +106,19 @@ describe("DiffView", () => {
 
     expect(ipc.ptyWrite).toHaveBeenCalledWith("s1", "a.ts:1 (removed) `removed` Needed?");
   });
+
+  it("names a file of another folder of the workspace by its whole path", async () => {
+    useAppStore.setState(useAppStore.getInitialState());
+    useAppStore.getState().addWorkspace("/code/main");
+    useAppStore.getState().addTab();
+    useAppStore.getState().setSession(useAppStore.getState().tabs[0].id, "s1");
+    render(<DiffView root="/code/web" file={both} filter="unstaged" />);
+    await screen.findByText("removed");
+
+    fireEvent.contextMenu(document.querySelector('[data-line="del"]') as HTMLElement);
+    await userEvent.type(screen.getByRole("textbox", { name: "Comment" }), "Needed?");
+    await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(ipc.ptyWrite).toHaveBeenLastCalledWith("s1", "/code/web/a.ts:1 (removed) `removed` Needed?");
+  });
 });

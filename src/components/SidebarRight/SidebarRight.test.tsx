@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { diffKey } from "../../lib/changes";
@@ -129,5 +129,68 @@ describe("SidebarRight", () => {
     expect(useAppStore.getState().shownFile).toBe(diffKey("a.ts", "all"));
     expect(screen.getAllByRole("tab", { name: /^Changes/ })[0]).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByText("+new")).not.toBeInTheDocument();
+  });
+});
+
+describe("SidebarRight with several repositories", () => {
+  const web: GitStatus = { ...changed, branch: "feature/web", files: [...changed.files, { ...changed.files[0], path: "page.ts" }] };
+  const picker = () => screen.findByRole("combobox", { name: "Repository" });
+  const id = () => useAppStore.getState().workspaces[0].id;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAppStore.setState(useAppStore.getInitialState());
+    useGitStore.setState(useGitStore.getInitialState());
+    useBranchRequest.setState(useBranchRequest.getInitialState());
+    ipc.prCurrent.mockResolvedValue({ provider: "github", request: null });
+    ipc.gitStatus.mockImplementation((async (folder: string) => (folder === "/code/web" ? web : folder === "/code/api" ? changed : null)) as never);
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addFolder(id(), "/code/web");
+  });
+
+  it("offers each folder with its branch and changes, and counts them all on the Changes tab", async () => {
+    useAppStore.getState().addFolder(id(), "/code/notes");
+    render(<SidebarRight />);
+
+    expect(await screen.findByRole("option", { name: "web · feature/web · 2" })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "api · main · 1" })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "notes · no repository" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Changes.*3\s*changed/ })).toBeInTheDocument();
+  });
+
+  it("shows the chosen repository in Changes and in its pull request", async () => {
+    render(<SidebarRight />);
+    await userEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
+    expect(await screen.findByRole("button", { name: /a\.ts/ })).toBeInTheDocument();
+
+    await userEvent.selectOptions(await picker(), "/code/web");
+
+    expect(await screen.findByRole("button", { name: /page\.ts/ })).toBeInTheDocument();
+    await userEvent.click(tab("Pull request"));
+    expect(await screen.findByText("feature/web has no pull request yet")).toBeInTheDocument();
+    expect(ipc.prCurrent).toHaveBeenLastCalledWith("/code/web");
+  });
+
+  it("closes the diffs of the repository that is left, and keeps the open files", async () => {
+    useAppStore.getState().openFile("/code/api/README.md");
+    useAppStore.getState().openFile(diffKey("a.ts", "all"));
+    render(<SidebarRight />);
+
+    await userEvent.selectOptions(await picker(), "/code/web");
+
+    expect(useAppStore.getState().files.map((file) => file.path)).toEqual(["/code/api/README.md"]);
+  });
+
+  it("goes back to the workspace's own folder when the chosen one is removed", async () => {
+    render(<SidebarRight />);
+    await userEvent.selectOptions(await picker(), "/code/web");
+    act(() => useAppStore.getState().openFile(diffKey("page.ts", "all")));
+
+    act(() => useAppStore.getState().removeFolder(id(), "/code/web"));
+
+    expect(screen.queryByRole("combobox", { name: "Repository" })).not.toBeInTheDocument();
+    expect(useAppStore.getState().files).toEqual([]);
+    await userEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
+    expect(await screen.findByRole("button", { name: /a\.ts/ })).toBeInTheDocument();
   });
 });

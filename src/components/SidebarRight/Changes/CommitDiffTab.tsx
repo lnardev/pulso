@@ -39,7 +39,7 @@ export function CommitDiffTab({ root, hash, path }: { root: string; hash: string
         </p>
       )}
       {!error && diff === null && <p className="px-3 py-1 text-xs text-muted">Loading diff…</p>}
-      <div className="min-h-0 flex-1 overflow-auto pb-2">{diff !== null && <DiffLines diff={diff} path={path} />}</div>
+      <div className="min-h-0 flex-1 overflow-auto pb-2">{diff !== null && <DiffLines root={root} diff={diff} path={path} />}</div>
     </div>
   );
 }

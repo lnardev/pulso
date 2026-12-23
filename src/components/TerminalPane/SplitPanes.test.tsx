@@ -221,7 +221,7 @@ describe("TerminalPane with several folders", () => {
 
     await pick("Tell the agent about the folders");
 
-    expect(ipc.ptyWrite).toHaveBeenCalledExactlyOnceWith(useAppStore.getState().tabs[0].sessionId, "This workspace spans several folders; work across all of them: '/code/api' '/code/web' ");
+    expect(ipc.ptyWrite).toHaveBeenCalledExactlyOnceWith(useAppStore.getState().tabs[0].sessionId, "This workspace spans several folders, work across all of them: '/code/api' '/code/web' ");
   });
 
   it("says why when there is no terminal to tell", async () => {
@@ -255,5 +255,15 @@ describe("TerminalPane with several folders", () => {
     expect(screen.queryByRole("menuitem", { name: ACTIONS[0] })).not.toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: ACTIONS[3] })).toBeInTheDocument();
     vi.restoreAllMocks();
+  });
+
+  it("has the Git button follow the chosen repository", async () => {
+    withWeb();
+    render(<TerminalPane />);
+    await spawned(1);
+
+    act(() => useAppStore.getState().selectRepo(useAppStore.getState().workspaces[0].id, "/code/web"));
+
+    await waitFor(() => expect(ipc.gitStatus).toHaveBeenLastCalledWith("/code/web"));
   });
 });
