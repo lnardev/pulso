@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../store/useAppStore";
 import { useGitStore } from "../store/useGitStore";
 import { onFsChanged, watchWorkspace } from "./tauri";
@@ -22,12 +23,19 @@ function oneAtATime(work: () => Promise<void>): () => Promise<void> {
   };
 }
 
-/** Keeps the files and the Git state of the project in front up to date. */
+/** Keeps the files of every folder of the project in front, and the Git state of its own, up to date. */
 export function useWorkspaceWatch(): void {
-  const path = useAppStore((state) => state.workspaces.find((entry) => entry.id === state.activeWorkspaceId)?.path ?? null);
+  // Its own folder first; none in Home.
+  const paths = useAppStore(
+    useShallow((state) => {
+      const workspace = state.workspaces.find((entry) => entry.id === state.activeWorkspaceId);
+      return workspace ? [workspace.path, ...(workspace.folders ?? [])] : [];
+    }),
+  );
 
   useEffect(() => {
     let current = true;
+    const path = paths[0] ?? null;
     // Reading over an unfinished read would drop its answer, and under steady changes every one.
     const readGit = oneAtATime(async () => {
       if (current && path !== null) await useGitStore.getState().refresh(path);
@@ -36,19 +44,19 @@ export function useWorkspaceWatch(): void {
       path === null
         ? null
         : onFsChanged((root) => {
-            if (!current || root !== path) return;
+            if (!current || !paths.includes(root)) return;
             useAppStore.getState().diskChanged();
-            void readGit();
+            if (root === path) void readGit();
           });
     // Listening first, so that no change goes by unheard.
     asked = asked
       .then(() => listening)
-      .then(() => watchWorkspace(path))
+      .then(() => watchWorkspace(paths))
       .catch((error: unknown) => console.warn(`Changes will not show by themselves. ${String(error)}`));
     return () => {
       current = false;
       // A failure to listen is already reported above.
       void listening?.then((stop) => stop()).catch(() => {});
     };
-  }, [path]);
+  }, [paths]);
 }

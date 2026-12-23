@@ -129,7 +129,7 @@ export const onAgentsChanged = (handler: (agents: Agent[]) => void): Promise<Unl
   listen<Agent[]>("agents-changed", (event) => handler(event.payload));
 
 /** Watches one workspace folder at a time; `null` watches none. */
-export const watchWorkspace = (path: string | null): Promise<void> => invoke("watch_workspace", { path });
+export const watchWorkspace = (paths: string[]): Promise<void> => invoke("watch_workspace", { paths });
 
 /** Called with the watched folder when something in it changes. */
 export const onFsChanged = (handler: (root: string) => void): Promise<UnlistenFn> =>

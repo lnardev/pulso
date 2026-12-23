@@ -76,37 +76,47 @@ fn watch(root: &Path, on_change: impl Fn() + Send + 'static) -> Result<Recommend
     Ok(watcher)
 }
 
-/// The one watcher of the app.
+/// The watchers of the app, one for each folder shown.
 #[derive(Default)]
-pub struct Watch(Mutex<Option<RecommendedWatcher>>);
+pub struct Watch(Mutex<Vec<RecommendedWatcher>>);
 
 impl Watch {
-    fn current(&self) -> MutexGuard<'_, Option<RecommendedWatcher>> {
+    fn current(&self) -> MutexGuard<'_, Vec<RecommendedWatcher>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn stop(&self) {
-        self.current().take();
+        self.current().clear();
     }
 
-    /// Watches `root` instead of the folder before; `None` watches nothing.
-    pub fn replace(&self, root: Option<&Path>, on_change: impl Fn() + Send + 'static) -> Result<(), String> {
+    /// Watches `roots` instead of the folders before. One that cannot be
+    /// watched is reported, and the others are watched all the same.
+    pub fn replace(&self, roots: &[&Path], on_change: impl Fn(&Path) + Clone + Send + 'static) -> Result<(), String> {
         let mut current = self.current();
-        current.take();
-        if let Some(root) = root {
-            *current = Some(watch(root, on_change)?);
+        current.clear();
+        let mut failures = Vec::new();
+        for root in roots {
+            let (told, on_change) = (root.to_path_buf(), on_change.clone());
+            match watch(root, move || on_change(&told)) {
+                Ok(watcher) => current.push(watcher),
+                Err(failure) => failures.push(failure),
+            }
         }
-        Ok(())
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("; "))
+        }
     }
 }
 
-/// Emits `fs-changed` with `path`, as given, while it is the folder watched.
+/// Emits `fs-changed` with the path, as given, of the folder that changed.
 #[tauri::command(async)]
-pub fn watch_workspace(app: AppHandle, watching: State<'_, Watch>, path: Option<String>) -> Result<(), String> {
-    let root = path.clone().unwrap_or_default();
-    watching.replace(path.as_deref().map(Path::new), move || {
+pub fn watch_workspace(app: AppHandle, watching: State<'_, Watch>, paths: Vec<String>) -> Result<(), String> {
+    let roots: Vec<&Path> = paths.iter().map(Path::new).collect();
+    watching.replace(&roots, move |root| {
         // Emitting only fails while the app is shutting down.
-        let _ = app.emit("fs-changed", &root);
+        let _ = app.emit("fs-changed", root.to_string_lossy());
     })
 }
 
@@ -116,12 +126,13 @@ mod tests {
     use crate::git::status;
     use crate::git::tests::{commit_all, committed, empty_dir, write};
     use std::fs;
+    use std::path::PathBuf;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 
     const ARRIVES: Duration = Duration::from_secs(5);
     const QUIET: Duration = Duration::from_millis(800);
 
-    fn signal() -> (impl Fn() + Send + 'static, Receiver<()>) {
+    fn signal() -> (impl Fn() + Clone + Send + 'static, Receiver<()>) {
         let (sender, receiver) = mpsc::channel();
         (move || { let _ = sender.send(()); }, receiver)
     }
@@ -133,7 +144,7 @@ mod tests {
 
     fn watching(folder: &Path) -> (Watch, Receiver<()>) {
         let (watch, (on_change, events)) = (Watch::default(), signal());
-        watch.replace(Some(folder), on_change).expect("watch");
+        watch.replace(&[folder], move |_| on_change()).expect("watch");
         settle(&events);
         (watch, events)
     }
@@ -249,7 +260,7 @@ mod tests {
         let (watch, before) = watching(&first);
         let (on_change, after) = signal();
 
-        watch.replace(Some(&second), on_change).expect("watch");
+        watch.replace(&[&second], move |_| on_change()).expect("watch");
         settle(&after);
         write(&first, "late", "x");
 
@@ -274,7 +285,7 @@ mod tests {
         let folder = empty_dir("watch-missing");
         let (watch, before) = watching(&folder);
 
-        let said = watch.replace(Some(&folder.join("gone")), || {});
+        let said = watch.replace(&[&folder.join("gone")], |_| {});
 
         assert!(said.is_err(), "{said:?}");
         assert_eq!(before.recv_timeout(ARRIVES), Err(RecvTimeoutError::Disconnected));
@@ -288,6 +299,57 @@ mod tests {
         fs::remove_dir_all(&folder).expect("remove");
         settle(&events);
 
-        assert_eq!(watch.replace(None, || {}), Ok(()));
+        assert_eq!(watch.replace(&[], |_| {}), Ok(()));
+    }
+
+    fn watching_all(roots: &[&Path]) -> (Watch, Result<(), String>, Receiver<PathBuf>) {
+        let watch = Watch::default();
+        let (sender, events) = mpsc::channel();
+        let said = watch.replace(roots, move |root| { let _ = sender.send(root.to_path_buf()); });
+        while events.recv_timeout(QUIET).is_ok() {}
+        (watch, said, events)
+    }
+
+    fn told(events: &Receiver<PathBuf>) -> Vec<PathBuf> {
+        let mut roots: Vec<PathBuf> = events.recv_timeout(ARRIVES).into_iter().collect();
+        roots.extend(std::iter::from_fn(|| events.recv_timeout(QUIET).ok()));
+        roots.sort();
+        roots.dedup();
+        roots
+    }
+
+    #[test]
+    fn a_change_is_told_with_the_folder_it_happened_in() {
+        let (api, web) = (empty_dir("watch-two-api"), empty_dir("watch-two-web"));
+        let (_watch, said, events) = watching_all(&[&api, &web]);
+        assert_eq!(said, Ok(()));
+
+        write(&web, "page", "x");
+        assert_eq!(told(&events), vec![web.clone()]);
+        write(&api, "route", "x");
+        assert_eq!(told(&events), vec![api.clone()]);
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_reported_and_the_others_are_watched() {
+        let api = empty_dir("watch-partial");
+        let (_watch, said, events) = watching_all(&[&api.join("gone"), &api]);
+        assert!(said.is_err_and(|error| error.contains("gone")));
+
+        write(&api, "a", "x");
+        assert_eq!(told(&events), vec![api.clone()]);
+    }
+
+    #[test]
+    fn a_folder_inside_another_is_told_for_both_and_then_stops() {
+        let outer = empty_dir("watch-nested");
+        let inner = outer.join("web");
+        fs::create_dir_all(&inner).expect("folder");
+        let (_watch, _, events) = watching_all(&[&outer, &inner]);
+
+        write(&inner, "page", "x");
+
+        assert_eq!(told(&events), vec![outer.clone(), inner.clone()]);
+        assert_eq!(events.recv_timeout(QUIET), Err(RecvTimeoutError::Timeout));
     }
 }
