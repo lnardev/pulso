@@ -1,6 +1,6 @@
 import { FileDiff, History, type LucideIcon, Minus, Plus, RefreshCw, Undo2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { canDiscard, canStage, canUnstage, type ChangeFilter, groupChanges, selectionOf, totals, visibleChanges } from "../../../lib/changes";
+import { canDiscard, canStage, canUnstage, type ChangeFilter, selectionOf, sortChanges, totals, visibleChanges } from "../../../lib/changes";
 import { baseName } from "../../../lib/paths";
 import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
@@ -196,7 +196,7 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
       )}
       {changes.length === 0 && <p className="px-3 py-2 text-sm text-muted">No changes</p>}
       <div className="min-h-0 flex-1 overflow-auto pb-2">
-        <ChangeList groups={groupChanges(changes)} onSelect={(path) => onOpen(path, filter)} actions={actions} />
+        <ChangeList changes={sortChanges(changes)} onSelect={(path) => onOpen(path, filter)} actions={actions} />
       </div>
       <CommitBox root={root} branch={status.branch} paths={included} partial={partial} />
     </>

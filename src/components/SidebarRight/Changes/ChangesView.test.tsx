@@ -50,15 +50,14 @@ describe("ChangesView", () => {
     ipc.gitRestoreStash.mockResolvedValue(undefined);
   });
 
-  it("shows the branch, the totals and the changed files by folder", async () => {
+  it("shows the branch, the totals and the changed files", async () => {
     render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
 
     expect(await row(/main\.rs.*\+5.*-1/)).toBeInTheDocument();
     expect(screen.getByText("feature/x")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Pull origin.*1 commit behind/ })).toBeInTheDocument();
     expect(summary()).toHaveTextContent("+5 -1");
-    expect(screen.getByRole("button", { name: /^src.*\+5.*-1/ })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("button", { name: /docs\/before\.md → after\.md/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /docs\/before\.md\s*→\s*docs\/after\.md/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /logo\.png/ })).not.toHaveTextContent("+");
     expect(ipc.gitStatus).toHaveBeenCalledWith("/code/api");
   });
@@ -93,37 +92,62 @@ describe("ChangesView", () => {
     }
   });
 
-  it("names a folder by its whole path, with its files right under it and no folders inside", async () => {
-    const deep: ChangedFile = { path: "src/components/Panel/Tab.tsx", oldPath: null, kind: "modified", staged: null, unstaged: { added: 4, removed: 1 } };
-    ipc.gitStatus.mockResolvedValue(status([deep, files[0]]));
-    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+  describe("flat list", () => {
+    const changed = (path: string, more: Partial<ChangedFile> = {}): ChangedFile => ({ path, oldPath: null, kind: "modified", staged: null, unstaged: { added: 4, removed: 1 }, ...more });
+    const show = async (changes: ChangedFile[]) => {
+      ipc.gitStatus.mockResolvedValue(status(changes));
+      const view = render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+      await screen.findByRole("checkbox", { name: `Include ${changes[0].path}` });
+      return view;
+    };
+    const rows = (container: HTMLElement) => [...container.querySelectorAll("[data-change] button[title]:not(.icon-button)")];
 
-    const group = await screen.findByRole("button", { name: /^src\/components\/Panel.*\+4.*-1/ });
-    expect(group).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("button", { name: /Tab\.tsx/ })).toHaveAttribute("title", "src/components/Panel/Tab.tsx");
-    expect(screen.queryByRole("button", { name: /^components/ })).not.toBeInTheDocument();
+    it("gives each file one row with its whole path, and no folder rows, folder boxes or guide lines", async () => {
+      const { container } = await show([changed("src/components/Panel/Tab.tsx"), changed("src/main.rs")]);
+
+      expect(rows(container).map((entry) => entry.querySelector("[data-path]")?.textContent)).toEqual(["src/components/Panel/Tab.tsx", "src/main.rs"]);
+      expect(container.querySelector("[aria-expanded][title^='src']")).toBeNull();
+      expect(container.querySelectorAll("[data-guide]")).toHaveLength(0);
+      expect(screen.queryByRole("checkbox", { name: /folder/i })).not.toBeInTheDocument();
+    });
+
+    it("dims the folder and not the name", async () => {
+      await show([changed("src/components/Tab.tsx")]);
+
+      expect(screen.getByText("src/components/")).toHaveClass("text-muted");
+      expect(screen.getByText("Tab.tsx")).not.toHaveClass("text-muted");
+    });
+
+    it("tells apart two files of the same name by their folders", async () => {
+      const { container } = await show([changed("a/index.ts"), changed("b/index.ts")]);
+
+      expect(rows(container).map((entry) => entry.querySelector("[data-path]")?.textContent)).toEqual(["a/index.ts", "b/index.ts"]);
+    });
+
+    it("shows both whole paths of a file renamed between folders", async () => {
+      const { container } = await show([changed("guides/after.md", { kind: "renamed", oldPath: "docs/before.md" })]);
+
+      expect(rows(container)[0].querySelector("[data-path]")).toHaveTextContent("docs/before.md → guides/after.md");
+    });
+
+    it.each([
+      ["an untracked folder, by its name", "app/", "app"],
+      ["a file of the root, with no folder", "README.md", "README.md"],
+    ])("shows %s", async (_case, path, shown) => {
+      const { container } = await show([changed(path, { kind: "untracked" })]);
+
+      expect(rows(container)[0].querySelector("[data-path]")?.textContent).toBe(shown);
+    });
   });
 
-  it("draws a guide line down each open folder of the changes", async () => {
-    const { container } = render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
-    await row(/main\.rs/);
-    // `src` and `docs` are open.
-    expect(container.querySelectorAll("[data-guide]")).toHaveLength(2);
-
-    await userEvent.click(screen.getByRole("button", { name: /^src/ }));
-    expect(container.querySelectorAll("[data-guide]")).toHaveLength(1);
-  });
-
-  it("filters the files and totals, and closes a folder", async () => {
+  it("filters the files and totals", async () => {
     render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
     await row(/main\.rs/);
 
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Filter changes" }), "staged");
+
     expect(summary()).toHaveTextContent("+3 -1");
     expect(screen.queryByRole("button", { name: /logo\.png/ })).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: /^src/ }));
-    expect(screen.queryByRole("button", { name: /main\.rs/ })).not.toBeInTheDocument();
   });
 
   it("asks for the diff of the chosen file with the filter in use", async () => {
@@ -327,7 +351,7 @@ describe("ChangesView", () => {
       expect(commitButton(/Commit 3 files to feature\/x/)).toBeDisabled();
     });
 
-    it("unticks a file, a folder or all of them", async () => {
+    it("unticks a file or all of them", async () => {
       render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
       const all = await screen.findByRole("checkbox", { name: "3 changed files" });
 
@@ -335,7 +359,7 @@ describe("ChangesView", () => {
       expect(all).toHaveProperty("indeterminate", true);
       expect(commitButton(/Commit 2 files/)).toBeInTheDocument();
 
-      await userEvent.click(screen.getByRole("checkbox", { name: "Include folder docs" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Include docs/after.md" }));
       expect(commitButton(/Commit 1 file to/)).toBeInTheDocument();
 
       await userEvent.click(all);

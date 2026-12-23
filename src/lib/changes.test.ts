@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeIds, groupChanges, commitKey, inlineChanges, splitAt, syncAction, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, since, selectionOf, totals, visibleChanges } from "./changes";
+import { changeIds, sortChanges, commitKey, inlineChanges, splitAt, syncAction, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, since, selectionOf, totals, visibleChanges } from "./changes";
 import type { ChangedFile, LineStat } from "./tauri";
 
 const stat = (added: number | null, removed: number | null): LineStat => ({ added, removed });
@@ -35,25 +35,19 @@ describe("visibleChanges", () => {
   });
 });
 
-describe("groupChanges", () => {
-  it("groups the files by the whole folder they are in, ordered by name, with the lines of what is inside", () => {
-    const groups = groupChanges(visibleChanges(files, "all"));
+describe("sortChanges", () => {
+  it("orders the files by their whole path, with those of the root among the folders", () => {
+    const changes = visibleChanges(files, "all");
 
-    expect(groups.map((group) => group.folder)).toEqual(["src", "src/lib", ""]);
-    const [src, lib, root] = groups;
-    expect([src.added, src.removed]).toEqual([3, 3]);
-    expect(src.changes.map((change) => change.file.path)).toEqual(["src/b.ts"]);
-    expect(lib.changes.map((change) => change.file.path)).toEqual(["src/lib/a.ts"]);
-    expect(root.changes.map((change) => change.file.path)).toEqual(["logo.png", "README.md"]);
+    expect(sortChanges(changes).map((change) => change.file.path)).toEqual(["logo.png", "README.md", "src/b.ts", "src/lib/a.ts"]);
   });
 
-  it("leaves the files of the root for last, and a new folder is a file of its parent", () => {
-    const groups = groupChanges(visibleChanges([file("z.ts", null, stat(1, 0)), file("app/", null, stat(null, null)), file("app/a.ts", null, stat(1, 0))], "all"));
+  it("leaves the list it was given as it was", () => {
+    const changes = visibleChanges(files, "all");
 
-    expect(groups.map((group) => [group.folder, group.changes.map((change) => change.file.path)])).toEqual([
-      ["app", ["app/a.ts"]],
-      ["", ["app/", "z.ts"]],
-    ]);
+    sortChanges(changes);
+
+    expect(changes.map((change) => change.file.path)).toEqual(["src/b.ts", "src/lib/a.ts", "logo.png", "README.md"]);
   });
 });
 

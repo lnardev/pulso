@@ -71,12 +71,6 @@ export interface LineTotals {
   removed: number;
 }
 
-/** The changed files of one folder, whose whole path names the group; `""` is the root. */
-export interface ChangeGroup extends LineTotals {
-  folder: string;
-  changes: Change[];
-}
-
 export type DiffLineKind = "add" | "del" | "hunk" | "context" | "meta";
 
 export interface DiffLine {
@@ -102,23 +96,8 @@ export function visibleChanges(files: readonly ChangedFile[], filter: ChangeFilt
   });
 }
 
-/** The folder a file is in. An untracked folder is reported as `name/` and is a file of its parent. */
-const folderOf = (path: string): string => path.replace(/\/$/, "").split("/").slice(0, -1).join("/");
-
-const byName = (a: Change, b: Change): number => a.file.path.localeCompare(b.file.path);
-
-/** The files by the whole folder they are in, no deeper levels: the folders by path, then the files of the root. */
-export function groupChanges(changes: readonly Change[]): ChangeGroup[] {
-  const folders = new Map<string, Change[]>();
-  for (const change of changes) {
-    const folder = folderOf(change.file.path);
-    folders.set(folder, [...(folders.get(folder) ?? []), change]);
-  }
-  const groups = [...folders].map(([folder, inside]): ChangeGroup => ({ folder, changes: inside.sort(byName), ...totals(inside) }));
-  const nested = groups.filter((group) => group.folder !== "").sort((a, b) => a.folder.localeCompare(b.folder));
-  const root = groups.find((group) => group.folder === "");
-  return root ? [...nested, root] : nested;
-}
+/** The files by their whole path. */
+export const sortChanges = (changes: readonly Change[]): Change[] => [...changes].sort((a, b) => a.file.path.localeCompare(b.file.path));
 
 const LINE_KINDS: Record<string, DiffLineKind> = { "+": "add", "-": "del", " ": "context" };
 
