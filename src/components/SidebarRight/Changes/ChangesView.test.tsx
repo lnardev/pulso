@@ -2,6 +2,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangedFile, GitStatus } from "../../../lib/tauri";
+import { diffKey } from "../../../lib/changes";
+import { useAppStore } from "../../../store/useAppStore";
 import { useCommitDraft } from "../../../store/useCommitDraft";
 import { useGitStore } from "../../../store/useGitStore";
 import { useLineSelection } from "../../../store/useLineSelection";
@@ -34,7 +36,7 @@ const files: ChangedFile[] = [
   { path: "docs/after.md", oldPath: "docs/before.md", kind: "renamed", staged: { added: 0, removed: 0 }, unstaged: null },
   { path: "logo.png", oldPath: null, kind: "untracked", staged: null, unstaged: { added: null, removed: null } },
 ];
-const status = (changes: ChangedFile[]): GitStatus => ({ branch: "feature/x", upstream: "origin/feature/x", ahead: 2, behind: 1, files: changes });
+const status = (changes: ChangedFile[]): GitStatus => ({ branch: "feature/x", upstream: "origin/feature/x", ahead: 2, behind: 1, prefix: "", files: changes });
 
 const onOpen = vi.fn();
 const onOpenCommit = vi.fn();
@@ -46,6 +48,7 @@ describe("ChangesView", () => {
     vi.clearAllMocks();
     useGitStore.setState(useGitStore.getInitialState());
     useCommitDraft.setState(useCommitDraft.getInitialState());
+    useAppStore.setState(useAppStore.getInitialState());
     useLineSelection.setState(useLineSelection.getInitialState());
     ipc.gitStatus.mockResolvedValue(status(files));
     ipc.gitStashed.mockResolvedValue(0);
@@ -150,6 +153,14 @@ describe("ChangesView", () => {
 
     expect(summary()).toHaveTextContent("+3 -1");
     expect(screen.queryByRole("button", { name: /logo\.png/ })).not.toBeInTheDocument();
+  });
+
+  it("marks the row of the diff that is open", async () => {
+    useAppStore.setState({ shownFile: diffKey("src/main.rs", "all") });
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+    expect(await row(/main\.rs/)).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: /logo\.png/ })).not.toHaveAttribute("aria-current");
   });
 
   it("asks for the diff of the chosen file with the filter in use", async () => {

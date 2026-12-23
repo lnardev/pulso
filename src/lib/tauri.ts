@@ -214,6 +214,8 @@ export interface GitStatus {
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** Where the folder is inside its repository, as `app/`; the paths of the files are written from the root. */
+  prefix: string;
   files: ChangedFile[];
 }
 

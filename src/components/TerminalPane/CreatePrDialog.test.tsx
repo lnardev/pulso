@@ -10,7 +10,7 @@ vi.mock("../../lib/tauri", () => ipc);
 
 const ADDRESS = "https://github.com/me/api/pull/7";
 const workspace: Workspace = { id: "w1", name: "api", path: "/code/api", archived: false };
-const published: GitStatus = { branch: "feature/x", upstream: "origin/feature/x", ahead: 0, behind: 0, files: [] };
+const published: GitStatus = { branch: "feature/x", upstream: "origin/feature/x", ahead: 0, behind: 0, prefix: "", files: [] };
 
 const dialog = () => screen.queryByRole("dialog", { name: "Create pull request" });
 const inDialog = () => within(dialog() as HTMLElement);

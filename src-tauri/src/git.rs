@@ -57,6 +57,9 @@ pub struct GitStatus {
     pub upstream: Option<String>,
     pub ahead: u32,
     pub behind: u32,
+    /// Where the folder asked about is inside the repository, as `app/`; empty at its root.
+    /// The paths of the files are written from the root.
+    pub prefix: String,
     pub files: Vec<ChangedFile>,
 }
 
@@ -101,13 +104,23 @@ pub(crate) fn text(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// The repository's root, or `None` when `cwd` is not inside one.
-pub(crate) fn repository(cwd: &Path) -> Result<Option<PathBuf>, String> {
-    match text(cwd, &["rev-parse", "--show-toplevel"]) {
-        Ok(root) => Ok(Some(PathBuf::from(root.trim_end_matches('\n')))),
+/// The repository's root and where `cwd` is inside it, as `app/`; `None` outside one.
+fn located(cwd: &Path) -> Result<Option<(PathBuf, String)>, String> {
+    match text(cwd, &["rev-parse", "--show-toplevel", "--show-prefix"]) {
+        Ok(said) => {
+            // The prefix is the last line, and empty at the root.
+            let lines = said.strip_suffix('\n').unwrap_or(&said);
+            let (root, prefix) = lines.rsplit_once('\n').ok_or("git did not say where the folder is")?;
+            Ok(Some((PathBuf::from(root), prefix.to_string())))
+        }
         Err(error) if error.contains("not a git repository") => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// The repository's root, or `None` when `cwd` is not inside one.
+pub(crate) fn repository(cwd: &Path) -> Result<Option<PathBuf>, String> {
+    Ok(located(cwd)?.map(|(root, _)| root))
 }
 
 /// Line counts by new path, with the old path of renamed files.
@@ -269,7 +282,7 @@ fn untracked_stat(path: &Path) -> LineStat {
 
 /// `None` when `cwd` is not inside a repository.
 pub fn status(cwd: &Path) -> Result<Option<GitStatus>, String> {
-    let Some(root) = repository(cwd)? else {
+    let Some((root, prefix)) = located(cwd)? else {
         return Ok(None);
     };
     let listing = text(
@@ -283,6 +296,7 @@ pub fn status(cwd: &Path) -> Result<Option<GitStatus>, String> {
         ],
     )?;
     let mut status = parse_status(&listing);
+    status.prefix = prefix;
     let (staged, unstaged) = (numstat(&root, true)?, numstat(&root, false)?);
     for file in &mut status.files {
         let count = |counts: &Counts| {
@@ -629,6 +643,16 @@ pub(crate) mod tests {
     #[test]
     fn a_folder_outside_git_has_no_status() {
         assert_eq!(status(&empty_dir("plain")), Ok(None));
+    }
+
+    #[test]
+    fn a_folder_inside_the_repository_says_where_it_is() {
+        let dir = init("prefix");
+        write(&dir, "app/a.txt", "a\n");
+        assert_eq!(read_status(&dir).prefix, "");
+        let found = read_status(&dir.join("app"));
+        assert_eq!(found.prefix, "app/");
+        assert_eq!(found.files[0].path, "app/a.txt");
     }
 
     #[test]

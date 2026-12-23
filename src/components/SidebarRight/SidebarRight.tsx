@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useAppStore } from "../../store/useAppStore";
+import { useGitStore } from "../../store/useGitStore";
 import { commitKey, diffKey } from "../../lib/changes";
 import { HostingView } from "../Hosting/HostingView";
 import { PanelToggle } from "../PanelToggle";
@@ -19,11 +20,13 @@ const WITHOUT_WORKSPACE: Record<InspectorView, string> = {
 export function SidebarRight() {
   const workspace = useAppStore((state) => state.workspaces.find((entry) => entry.id === state.activeWorkspaceId));
   const [view, setView] = useState<InspectorView>("files");
+  // Read by the Git button of the header, which is always there.
+  const changed = useGitStore((state) => (state.cwd === workspace?.path ? (state.status?.files.length ?? 0) : 0));
 
   return (
     <section aria-label="Inspector" className="flex h-full flex-col bg-bg">
       <div data-tauri-drag-region className="@container flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-2">
-        <InspectorTabs active={view} onSelect={setView} />
+        <InspectorTabs active={view} changed={changed} onSelect={setView} />
         <PanelToggle side="right" />
       </div>
       {!workspace && (

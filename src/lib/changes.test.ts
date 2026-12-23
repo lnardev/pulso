@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeIds, sortChanges, commitKey, inlineChanges, splitAt, syncAction, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, since, selectionOf, totals, visibleChanges } from "./changes";
+import { changeIds, sortChanges, treeMarks, commitKey, inlineChanges, splitAt, syncAction, commitMessage, diffKey, parseDiff, parseCommitKey, parseDiffKey, since, selectionOf, totals, visibleChanges } from "./changes";
 import type { ChangedFile, LineStat } from "./tauri";
 
 const stat = (added: number | null, removed: number | null): LineStat => ({ added, removed });
@@ -232,7 +232,7 @@ describe("splitAt", () => {
 });
 
 describe("syncAction", () => {
-  const branch = (upstream: string | null, ahead: number, behind: number) => ({ branch: "x", upstream, ahead, behind, files: [] });
+  const branch = (upstream: string | null, ahead: number, behind: number) => ({ branch: "x", upstream, ahead, behind, prefix: "", files: [] });
 
   it("publishes a branch that follows nothing, pulls what is behind, pushes what is ahead, else fetches", () => {
     expect(syncAction(branch(null, 0, 0))).toBe("publish");
@@ -269,5 +269,30 @@ describe("selectionOf with lines left out", () => {
 
   it("does not count lines left out of a file that is unticked", () => {
     expect(selectionOf(["b"], new Set(["b"]), new Set(["b"]))).toBe("none");
+  });
+});
+
+describe("treeMarks", () => {
+  const changed = (path: string, kind: ChangedFile["kind"] = "modified"): ChangedFile => ({ path, oldPath: null, kind, staged: null, unstaged: stat(1, 0) });
+
+  it("marks each file by what happened to it, and every folder above it", () => {
+    const marks = treeMarks([changed("src/lib/a.ts"), changed("new.md", "untracked")], "");
+
+    expect([...marks]).toEqual([
+      ["src", "inside"],
+      ["src/lib", "inside"],
+      ["src/lib/a.ts", "modified"],
+      ["new.md", "untracked"],
+    ]);
+  });
+
+  it("names them from the folder of the workspace, leaving out what is outside it", () => {
+    const marks = treeMarks([changed("app/a.ts"), changed("apple/b.ts"), changed("root.ts")], "app/");
+
+    expect([...marks]).toEqual([["a.ts", "modified"]]);
+  });
+
+  it("marks a nested repository, listed with a final slash, by its name", () => {
+    expect([...treeMarks([changed("vendor/", "untracked")], "")]).toEqual([["vendor", "untracked"]]);
   });
 });

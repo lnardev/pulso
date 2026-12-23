@@ -1,10 +1,11 @@
 import { Minus, Plus, SquareArrowRight, SquareDot, SquareMinus, SquarePlus, SquareX, Undo2, type LucideIcon } from "lucide-react";
-import { type Change, canDiscard, canStage, canUnstage, selectionOf } from "../../../lib/changes";
+import { type Change, canDiscard, canStage, canUnstage, parseDiffKey, selectionOf } from "../../../lib/changes";
 import type { ChangedFile, ChangeKind } from "../../../lib/tauri";
+import { useAppStore } from "../../../store/useAppStore";
 import { LineCounts } from "./LineCounts";
 
 /** The square at the end of a row: what happened to the file, and in which colour. */
-const STATUS: Record<ChangeKind, { Icon: LucideIcon; color: string }> = {
+export const STATUS: Record<ChangeKind, { Icon: LucideIcon; color: string }> = {
   modified: { Icon: SquareDot, color: "text-amber-400" },
   added: { Icon: SquarePlus, color: "text-green-400" },
   untracked: { Icon: SquarePlus, color: "text-green-400" },
@@ -46,11 +47,14 @@ export function TickBox({ label, paths, actions }: { label: string; paths: strin
 
 /** The changed files, one row each. */
 export function ChangeList({ changes, onSelect, actions }: { changes: Change[]; onSelect: (path: string) => void; actions: FileActions }) {
+  // The file whose diff is in front, whichever of its sides it shows.
+  const shown = useAppStore((state) => parseDiffKey(state.shownFile ?? "")?.path);
+
   return (
     <ul>
       {changes.map((change) => (
         <li key={change.file.path}>
-          <FileRow change={change} select={onSelect} actions={actions} />
+          <FileRow change={change} current={change.file.path === shown} select={onSelect} actions={actions} />
         </li>
       ))}
     </ul>
@@ -69,7 +73,7 @@ function FilePath({ path }: { path: string }) {
   );
 }
 
-function FileRow({ change, select, actions }: { change: Change; select: (path: string) => void; actions: FileActions }) {
+function FileRow({ change, current, select, actions }: { change: Change; current: boolean; select: (path: string) => void; actions: FileActions }) {
   const { file, added, removed, counted } = change;
   const status = STATUS[file.kind];
   const act = (title: string, Icon: typeof Plus, shown: boolean, run: (file: ChangedFile) => void) =>
@@ -80,9 +84,9 @@ function FileRow({ change, select, actions }: { change: Change; select: (path: s
     );
 
   return (
-    <div data-change className="group flex items-center pl-4 hover:bg-hover">
+    <div data-change className={`group flex items-center pl-4 hover:bg-hover ${current ? "bg-hover" : ""}`}>
       <TickBox label={`Include ${file.path}`} paths={[file.path]} actions={actions} />
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-2.5 pr-2 text-left text-base" title={file.path} onClick={() => select(file.path)}>
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-2.5 pr-2 text-left text-sm" title={file.path} aria-current={current ? "true" : undefined} onClick={() => select(file.path)}>
         <span data-path className="flex min-w-0">
           {file.oldPath && (
             <>

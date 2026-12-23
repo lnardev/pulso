@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
+import { useGitStore } from "../../store/useGitStore";
 import { FileTree } from "./FileTree";
 
 const ipc = vi.hoisted(() => ({
@@ -37,6 +38,7 @@ describe("FileTree", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAppStore.setState(useAppStore.getInitialState());
+    useGitStore.setState(useGitStore.getInitialState());
     ipc.fsReadDir.mockImplementation(async (path: string) => {
       const entries = disk[path];
       if (!entries) throw `cannot read ${path}: Permission denied`;
@@ -438,6 +440,39 @@ describe("FileTree", () => {
       await userEvent.click(screen.getByRole("menuitem", { name: "Remove folder" }));
 
       expect(workspace().folders).toEqual([]);
+    });
+  });
+
+  describe("changes of git", () => {
+    const changed = (path: string, kind: "modified" | "untracked") => ({ path, oldPath: null, kind, staged: null, unstaged: { added: 1, removed: 0 } });
+    const withStatus = (cwd: string, prefix = "") =>
+      useGitStore.setState({ cwd, status: { branch: "main", upstream: null, ahead: 0, behind: 0, prefix, files: [changed(`${prefix}mi año.md`, "modified"), changed(`${prefix}src/main.rs`, "untracked")] } });
+    const show = () => render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
+
+    it("says which files changed and which folders hold a change", async () => {
+      withStatus("/code/api");
+      show();
+
+      expect(await screen.findByRole("button", { name: /mi año\.md.*modified/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /src.*has changes/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "empty" })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: /src/ }));
+      expect(await screen.findByRole("button", { name: /main\.rs.*untracked/ })).toBeInTheDocument();
+    });
+
+    it("finds them when the workspace is a folder inside the repository", async () => {
+      withStatus("/code/api", "packages/api/");
+      show();
+
+      expect(await screen.findByRole("button", { name: /mi año\.md.*modified/ })).toBeInTheDocument();
+    });
+
+    it("marks nothing with the status of another folder", async () => {
+      withStatus("/code/other");
+      show();
+
+      expect(await button("mi año.md")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "src" })).toBeInTheDocument();
     });
   });
 });

@@ -24,6 +24,9 @@ export function parentPath(path: string): string {
   return start > 0 && (parent === "" || parent.endsWith(":")) ? path.slice(0, start) : parent;
 }
 
+/** `path` with the `/` that git writes, whatever the system separates with. */
+export const slashed = (path: string): string => path.split(separator()).join("/");
+
 /** `path` as written from `root`; the whole path when it is not inside it. */
 export function relativePath(root: string, path: string): string {
   const base = root.slice(0, lastPart(root).end);

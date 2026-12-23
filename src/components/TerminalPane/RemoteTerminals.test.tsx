@@ -100,7 +100,7 @@ describe("terminals on another machine", () => {
 
 describe("the header over a remote terminal", () => {
   it("drops the buttons of the project seen before", async () => {
-    ipc.gitStatus.mockResolvedValue({ branch: "main", upstream: null, ahead: 0, behind: 0, files: [] } as never);
+    ipc.gitStatus.mockResolvedValue({ branch: "main", upstream: null, ahead: 0, behind: 0, prefix: "", files: [] } as never);
     render(<TerminalPane />);
     act(() => state().addWorkspace("/code/api"));
     expect(await screen.findByRole("button", { name: /git/i })).toBeInTheDocument();

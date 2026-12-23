@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { type TreeMark, treeMarks } from "../../lib/changes";
 import { useContextMenu } from "../../lib/useContextMenu";
 import { useOpenFile } from "../../lib/useOpenFile";
 import { type FileNode, fsRename, pickDirectory } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
+import { useGitStore } from "../../store/useGitStore";
 import { ChevronDown, ChevronRight, Folder, FolderOpen, X } from "lucide-react";
 import { ContextMenu, MenuItem } from "../ContextMenu";
 import { EntryMenu } from "./EntryMenu";
@@ -30,6 +32,14 @@ function useFolders(root: string) {
   };
 
   return { expanded, target, setTarget, toggle, collapse };
+}
+
+const NO_MARKS: ReadonlyMap<string, TreeMark> = new Map();
+
+/** What git says of the files of `root`; nothing while the status is of another folder. */
+function useMarks(root: string): ReadonlyMap<string, TreeMark> {
+  const status = useGitStore((state) => (state.cwd === root ? state.status : undefined));
+  return useMemo(() => (status ? treeMarks(status.files, status.prefix) : NO_MARKS), [status]);
 }
 
 interface Props {
@@ -81,6 +91,7 @@ export function FileTree({ root, folders, workspaceId }: Props) {
   const diskVersion = useAppStore((state) => state.diskVersion);
   const shown = useAppStore((state) => state.shownFile);
   const { error, open } = useOpenFile();
+  const marks = useMarks(root);
   const openFile = (path: string): void => {
     setTarget(parentPath(path));
     open(path);
@@ -125,7 +136,7 @@ export function FileTree({ root, folders, workspaceId }: Props) {
             {folders.length > 0 && (
               <FolderTitle folder={folder} open={!folded.has(folder)} onToggle={() => toggleFolded(folder)} onMenu={folder === root ? undefined : (x, y) => setLeaving({ folder, x, y })} />
             )}
-            {!folded.has(folder) && <TreeFolder path={folder} tree={{ expanded, version: version + diskVersion, showHidden, shown, toggle, open: openFile, menu: showMenu, renaming, endRename }} />}
+            {!folded.has(folder) && <TreeFolder path={folder} tree={{ expanded, version: version + diskVersion, showHidden, shown, root, marks, toggle, open: openFile, menu: showMenu, renaming, endRename }} />}
           </section>
         ))}
       </div>

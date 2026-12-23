@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { baseName, parentPath, relativePath } from "./paths";
+import { baseName, parentPath, relativePath, slashed } from "./paths";
 
 const on = (system: string): void => {
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue(system);
@@ -7,6 +7,13 @@ const on = (system: string): void => {
 
 describe("paths", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("writes a path the way git does, keeping a backslash that is part of a name", () => {
+    on("Windows");
+    expect(slashed("src\\lib\\a.ts")).toBe("src/lib/a.ts");
+    on("Mac");
+    expect(slashed("src/odd\\name")).toBe("src/odd\\name");
+  });
 
   it.each([
     ["/code/api", "api", "/code"],

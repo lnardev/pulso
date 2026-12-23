@@ -15,7 +15,7 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../../../lib/tauri", () => ipc);
 
-const onBranch: GitStatus = { branch: "feature/x", upstream: "origin/feature/x", ahead: 0, behind: 0, files: [] };
+const onBranch: GitStatus = { branch: "feature/x", upstream: "origin/feature/x", ahead: 0, behind: 0, prefix: "", files: [] };
 const request: PullRequest = { number: 7, title: "feat: panel", state: "open", draft: false, url: "https://github.com/me/site/pull/7", base: "main", checks: "passing" };
 const found = (change: Partial<PullRequest> = {}): PrView => ({ provider: "github", request: { ...request, ...change } });
 

@@ -31,7 +31,7 @@ describe("MergeDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useGitStore.setState(useGitStore.getInitialState());
-    ipc.gitStatus.mockResolvedValue({ branch: "main", upstream: null, ahead: 0, behind: 0, files: [] });
+    ipc.gitStatus.mockResolvedValue({ branch: "main", upstream: null, ahead: 0, behind: 0, prefix: "", files: [] });
     ipc.gitBranches.mockResolvedValue({ current: "main", local: ["feature/x", "main"], remote: ["origin/main"] });
     ipc.gitMergeLocally.mockResolvedValue("Already up to date.");
   });
