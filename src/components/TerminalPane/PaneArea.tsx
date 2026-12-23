@@ -4,7 +4,7 @@ import { parseCommitKey, parseDiffKey } from "../../lib/changes";
 import { place, type Rect } from "../../lib/panes";
 import { usePaneShortcuts } from "../../lib/usePaneShortcuts";
 import { paneOf, panesOf, shownIn } from "../../store/arrange";
-import { type FileTab, useAppStore } from "../../store/useAppStore";
+import { activeRoot, type FileTab, useAppStore } from "../../store/useAppStore";
 import { FileView } from "../FileViewer/FileView";
 import { CommitDiffTab } from "../SidebarRight/Changes/CommitDiffTab";
 import { DiffTab } from "../SidebarRight/Changes/DiffTab";
@@ -50,7 +50,7 @@ export function PaneArea() {
   usePaneShortcuts();
   // Only what is drawn: anything else in the store would redraw an open file.
   const state = useAppStore(
-    useShallow(({ tabs, files, workspaces, panes, activeWorkspaceId, activeTabId, shownFile }) => ({ tabs, files, workspaces, panes, activeWorkspaceId, activeTabId, shownFile })),
+    useShallow(({ tabs, files, workspaces, panes, activeWorkspaceId, activeTabId, shownFile, repos }) => ({ tabs, files, workspaces, panes, activeWorkspaceId, activeTabId, shownFile, repos })),
   );
   const { panes, dividers, split } = usePanes();
   const { tabs, files, activeWorkspaceId } = state;
@@ -58,6 +58,10 @@ export function PaneArea() {
   const here = (item: { workspaceId: string | null }): boolean => item.workspaceId === activeWorkspaceId;
   const rects = new Map(panes.map((pane) => [pane.id, pane.rect]));
   const folderOf = (id: string | null): string | null => state.workspaces.find((entry) => entry.id === id)?.path ?? null;
+  const repoOf = (id: string): string | null => {
+    const workspace = state.workspaces.find((entry) => entry.id === id);
+    return workspace ? activeRoot(workspace, state.repos) : null;
+  };
   const hasItems = tabs.some(here) || files.some(here);
 
   return (
@@ -68,7 +72,7 @@ export function PaneArea() {
           return (
             <div key={id} role="group" aria-label={`Pane ${index + 1}`} className="absolute flex flex-col" style={at(rect)} onPointerDownCapture={(event) => event.button === 0 && focusPane(id)}>
               <TabBar pane={id} split={split} />
-              {file && <Opened key={`${file.workspaceId}:${file.path}`} file={file} root={folderOf(file.workspaceId)} />}
+              {file && <Opened key={`${file.workspaceId}:${file.path}`} file={file} root={repoOf(file.workspaceId)} />}
             </div>
           );
         })}

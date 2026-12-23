@@ -4,6 +4,7 @@ import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from "../lib/
 import { type Direction, paneIds, resizeSplit, splitPane } from "../lib/panes";
 import type { Agent, AppConfig, Machine, PtyLink, Workspace } from "../lib/tauri";
 import { arrange, type Panes, paneOf, panesOf, withPanes } from "./arrange";
+import { parseCommitKey, parseDiffKey } from "../lib/changes";
 import { baseName, relativePath } from "../lib/paths";
 
 export type PanelSide = "left" | "right";
@@ -41,6 +42,8 @@ export interface TerminalTab {
   paneId?: string;
   /** Its session was found running on its machine. */
   resumed?: boolean;
+  /** A command to run once its shell has started. */
+  startInput?: string;
 }
 
 /** What the user called it, else Terminal and its place among those of its workspace. */
@@ -53,6 +56,12 @@ function freeOrdinal(tabs: readonly TerminalTab[], workspaceId: string | null): 
   while (taken.has(ordinal)) ordinal += 1;
   return ordinal;
 }
+
+/** The folder whose repository is shown: the chosen one while the workspace still has it, else its own. */
+export const activeRoot = (workspace: Workspace, repos: Readonly<Record<string, string>>): string => {
+  const chosen = repos[workspace.id];
+  return chosen && workspace.folders?.includes(chosen) ? chosen : workspace.path;
+};
 
 export interface Draft {
   /** What was typed. */
@@ -138,6 +147,10 @@ interface AppState extends AppConfig {
   addFolder: (id: string, path: string) => void;
   /** Stops showing it. The folder itself, and the workspace's own one, are not touched. */
   removeFolder: (id: string, path: string) => void;
+  /** By workspace: the folder whose repository was chosen. Not saved. */
+  repos: Readonly<Record<string, string>>;
+  /** Chooses it, and closes the diffs of the one before, whose paths belong to that repository. */
+  selectRepo: (id: string, folder: string) => void;
   /** The projects ticked to act on together; `null` outside that mode. */
   selection: string[] | null;
   /** Ticks or unticks a project, starting the selection with it. */
@@ -155,6 +168,10 @@ interface AppState extends AppConfig {
   activeTabId: string | null;
   nextTabNumber: number;
   addTab: () => void;
+  /** Opens a terminal in the focused pane that runs the command. */
+  addCommandTab: (command: string) => void;
+  /** Hands over the command of the tab, so that it runs only once. */
+  takeStartInput: (id: string) => string | undefined;
   selectTab: (id: string) => void;
   closeTab: (id: string) => void;
   renameTab: (id: string, name: string) => void;
@@ -226,8 +243,8 @@ const newTab = (state: AppState, paneId: string): TerminalTab => ({
 
 const onStoppingMachine = (state: AppState): boolean => state.activeWorkspaceId !== null && state.stopping.has(state.activeWorkspaceId);
 
-const addedTab = (state: AppState, paneId: string) => {
-  const tab = newTab(state, paneId);
+const addedTab = (state: AppState, paneId: string, startInput?: string) => {
+  const tab = { ...newTab(state, paneId), startInput };
   return { tabs: [...state.tabs, tab], activeTabId: tab.id, shownFile: null, nextTabNumber: state.nextTabNumber + 1 };
 };
 
@@ -289,11 +306,20 @@ const withoutFile = (state: AppState, path: string) => {
   return { files, drafts, shownFile: neighbourOf(state.files, closing)?.path ?? null };
 };
 
-export const useAppStore = create<AppState>()((set) => {
+const withoutDiffs = (files: FileTab[], workspaceId: string): FileTab[] =>
+  files.filter((file) => file.workspaceId !== workspaceId || (!parseDiffKey(file.path) && !parseCommitKey(file.path)));
+
+export const useAppStore = create<AppState>()((set, get) => {
   /** For what changes the tabs or the focus: the panes are put in order after it. */
   const move = (change: (state: AppState) => Partial<AppState>): void => set((state) => arrange(state, change(state)));
 
   return {
+  addCommandTab: (command) => move((state) => (onStoppingMachine(state) ? {} : addedTab(state, panesOf(state).focused, command))),
+  takeStartInput: (id) => {
+    const input = get().tabs.find((tab) => tab.id === id)?.startInput;
+    if (input !== undefined) set((state) => ({ tabs: updateTab(state.tabs, id, { startInput: undefined }) }));
+    return input;
+  },
   workspaces: [],
   machines: [],
   addMachine: (name, destination, port) => set((state) => ({ machines: [...state.machines, { id: crypto.randomUUID(), name, destination, port }] })),
@@ -372,10 +398,16 @@ export const useAppStore = create<AppState>()((set) => {
       return !workspace || !added || known ? {} : { workspaces: updateWorkspace(state.workspaces, id, { folders: [...(workspace.folders ?? []), added] }) };
     }),
   removeFolder: (id, path) =>
-    set((state) => {
+    move((state) => {
       const workspace = state.workspaces.find((entry) => entry.id === id);
-      return workspace?.folders ? { workspaces: updateWorkspace(state.workspaces, id, { folders: workspace.folders.filter((folder) => folder !== path) }) } : {};
+      if (!workspace?.folders) return {};
+      const workspaces = updateWorkspace(state.workspaces, id, { folders: workspace.folders.filter((folder) => folder !== path) });
+      if (state.repos[id] !== path) return { workspaces };
+      const { [id]: _left, ...repos } = state.repos;
+      return { workspaces, repos, files: withoutDiffs(state.files, id) };
     }),
+  repos: {},
+  selectRepo: (id, folder) => move((state) => ({ repos: { ...state.repos, [id]: folder }, files: withoutDiffs(state.files, id) })),
   selection: null,
   toggleSelected: (id) => set((state) => ({ selection: toggled(state.selection ?? [], id) })),
   endSelection: () => set({ selection: null }),

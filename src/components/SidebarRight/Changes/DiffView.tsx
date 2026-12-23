@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { type ChangeFilter, changeIds, parseDiff } from "../../../lib/changes";
-import { commentText, sendToTerminal } from "../../../lib/comments";
+import { commentPath, commentText, sendToTerminal } from "../../../lib/comments";
 import { type ChangedFile, gitDiff, gitDiffHead } from "../../../lib/tauri";
+import { useAppStore } from "../../../store/useAppStore";
+import { useGitStore } from "../../../store/useGitStore";
 import { useLineSelection } from "../../../store/useLineSelection";
 import { DiffCode, type Picking } from "./DiffCode";
 
@@ -47,7 +49,15 @@ function useDiffs(root: string, file: ChangedFile, filter: ChangeFilter): { side
   return { sides, error };
 }
 
-export function DiffLines({ diff, path, picking }: { diff: string; path: string; picking?: Picking }) {
+/** Where the agent would find the file of the repository in `root`. */
+function toldPath(root: string, path: string): string {
+  const { workspaces, activeWorkspaceId } = useAppStore.getState();
+  const main = workspaces.find((entry) => entry.id === activeWorkspaceId)?.path ?? root;
+  const { cwd, status } = useGitStore.getState();
+  return commentPath(main, root, cwd === root ? (status?.prefix ?? "") : "", path);
+}
+
+export function DiffLines({ root, diff, path, picking }: { root: string; diff: string; path: string; picking?: Picking }) {
   const lines = useMemo(() => parseDiff(diff), [diff]);
   const shown = useMemo(() => lines.slice(0, MAX_LINES), [lines]);
   if (lines.some((line) => line.kind === "meta" && line.text.startsWith("Binary files"))) {
@@ -55,7 +65,7 @@ export function DiffLines({ diff, path, picking }: { diff: string; path: string;
   }
   return (
     <>
-      <DiffCode lines={shown} path={path} picking={picking} onComment={(line, text) => sendToTerminal(commentText(path, line, text))} />
+      <DiffCode lines={shown} path={path} picking={picking} onComment={(line, text) => sendToTerminal(commentText(toldPath(root, path), line, text))} />
       {lines.length > MAX_LINES && <p className="px-3 py-1 text-xs text-muted">Showing the first {MAX_LINES} lines</p>}
     </>
   );
@@ -73,7 +83,7 @@ function PickedDiff({ root, file, text }: { root: string; file: ChangedFile; tex
   // Until the choice is registered for this very diff, the lines are not offered.
   const picking: Picking | undefined =
     picked?.diff === text ? { skipped: picked.skipped, onToggle: (ids) => useLineSelection.getState().toggle(root, file.path, ids) } : undefined;
-  return <DiffLines diff={text} path={file.path} picking={picking} />;
+  return <DiffLines root={root} diff={text} path={file.path} picking={picking} />;
 }
 
 export function DiffView({ root, file, filter }: { root: string; file: ChangedFile; filter: ChangeFilter }) {
@@ -96,7 +106,7 @@ export function DiffView({ root, file, filter }: { root: string; file: ChangedFi
         {sides?.map((side) => (
           <div key={String(side.staged)}>
             {sides.length > 1 && <h3 className="px-3 py-1 text-xs text-muted">{side.staged ? "Staged" : "Unstaged"}</h3>}
-            {side.staged === null ? <PickedDiff root={root} file={file} text={side.text} /> : <DiffLines diff={side.text} path={file.path} />}
+            {side.staged === null ? <PickedDiff root={root} file={file} text={side.text} /> : <DiffLines root={root} diff={side.text} path={file.path} />}
           </div>
         ))}
       </div>

@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::pty::{Foreground, PtyManager};
 
-const AGENTS: [&str; 8] = [
+const AGENTS: [&str; 9] = [
     "claude",
     "codex",
     "gemini",
@@ -19,6 +19,7 @@ const AGENTS: [&str; 8] = [
     "droid",
     "aider",
     "amp",
+    "command-code",
 ];
 /// Programs whose first argument that is not an option is what actually runs.
 const INTERPRETERS: [&str; 6] = ["node", "bun", "python", "sh", "bash", "zsh"];
@@ -279,6 +280,9 @@ mod tests {
             ("python -m", None),
             ("node --inspect", None),
             ("/bin/sh -c vim claude", None),
+            // The name Command Code gives its own process.
+            ("command-code", Some("command-code")),
+            ("node /usr/local/bin/command-code --add-dir ../web", Some("command-code")),
             ("vim claude", None),
             ("-zsh", None),
             ("/bin/sh -l", None),

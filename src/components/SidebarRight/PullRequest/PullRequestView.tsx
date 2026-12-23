@@ -1,5 +1,5 @@
 import { ExternalLink, GitMerge, GitPullRequest, GitPullRequestArrow, GitPullRequestClosed, GitPullRequestDraft, type LucideIcon, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { type PullRequest, prOpenPage, type RequestState } from "../../../lib/tauri";
 import { type BranchRequest, requestKey, useBranchRequest } from "../../../store/useBranchRequest";
 import { useGitStore } from "../../../store/useGitStore";
@@ -28,7 +28,7 @@ function useRequest(root: string, branch: string | null): BranchRequest | undefi
   return useBranchRequest((state) => (branch === null ? undefined : state.reads[requestKey(root, branch)]));
 }
 
-export function PullRequestView({ root }: { root: string }) {
+export function PullRequestView({ root, picker }: { root: string; picker?: ReactNode }) {
   const { cwd, status: stored, error: gitError, refresh } = useGitStore();
   const status = cwd === root ? stored : undefined;
   const [creating, setCreating] = useState(false);
@@ -47,6 +47,7 @@ export function PullRequestView({ root }: { root: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center px-3 py-1 text-xs">
+        {picker}
         <button type="button" className="icon-button ml-auto" aria-label={`Refresh ${noun}`} title="Refresh" onClick={reload}>
           <RefreshCw size={14} aria-hidden />
         </button>

@@ -467,6 +467,14 @@ describe("FileTree", () => {
       expect(await screen.findByRole("button", { name: /mi año\.md.*modified/ })).toBeInTheDocument();
     });
 
+    it("marks a folder that is not the one in the Git store with its own status", async () => {
+      withStatus("/code/web");
+      const own = { branch: "main", upstream: null, ahead: 0, behind: 0, prefix: "", files: [changed("mi año.md", "modified")] };
+      render(<FileTree root="/code/api" folders={["/code/web"]} workspaceId="w1" statuses={{ "/code/api": own }} />);
+
+      expect(await screen.findByRole("button", { name: /mi año\.md.*modified/ })).toBeInTheDocument();
+    });
+
     it("marks nothing with the status of another folder", async () => {
       withStatus("/code/other");
       show();

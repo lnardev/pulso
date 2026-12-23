@@ -28,7 +28,8 @@ function useLeftChanges(root: string, branch: string) {
     } catch (failure) {
       setError(String(failure));
     }
-    await useGitStore.getState().refresh(root);
+    // Another folder may be shown by now, and its status must stay.
+    if (useGitStore.getState().cwd === root) await useGitStore.getState().refresh(root);
     await read();
   };
 
