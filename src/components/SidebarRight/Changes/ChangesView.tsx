@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { canDiscard, canStage, canUnstage, type ChangeFilter, selectionOf, sortChanges, totals, visibleChanges } from "../../../lib/changes";
 import { baseName } from "../../../lib/paths";
 import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
+import { draftOf, useCommitDraft } from "../../../store/useCommitDraft";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
 import { chosenLines, useLineSelection } from "../../../store/useLineSelection";
 import { BranchPicker } from "./BranchPicker";
@@ -94,8 +95,7 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
   const [filter, setFilter] = useState<ChangeFilter>("all");
   const [failure, setFailure] = useState<string | null>(null);
   const busy = useGitStore((state) => isBusy(state, root));
-  // What is unticked, so that a file that appears meanwhile starts ticked.
-  const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
+  const excluded = useCommitDraft((state) => draftOf(state, root).excluded);
   const everything = status.files.map((file) => file.path);
   const picks = useLineSelection((state) => state.picks);
   // A file with every line left out is as good as unticked; one with some left out is mixed.
@@ -107,12 +107,13 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
     const all = selectionOf(paths, left, mixed) === "all";
     // Ticking brings back the lines that were left out.
     if (!all) useLineSelection.getState().restore(root, paths);
-    setExcluded((current) => {
-      const next = new Set(current);
-      for (const path of paths) all ? next.add(path) : next.delete(path);
-      return next;
-    });
+    const next = new Set(excluded);
+    for (const path of paths) all ? next.add(path) : next.delete(path);
+    useCommitDraft.getState().edit(root, { excluded: next });
   };
+  useEffect(() => {
+    useCommitDraft.getState().prune(root, status.files.map((file) => file.path));
+  }, [root, status.files]);
   const changes = visibleChanges(status.files, filter);
   const files = changes.map((change) => change.file);
   const pathsOf = (applies: (file: ChangedFile) => boolean): string[] => files.filter(applies).map((file) => file.path);
@@ -184,7 +185,7 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
           }}
           onChange={() => tick(everything)}
         />
-        {everything.length} changed files
+        {everything.length} changed {everything.length === 1 ? "file" : "files"}
       </label>
       {failure && (
         <p role="alert" className="flex items-start gap-2 break-words px-3 py-1 text-sm text-red-400">

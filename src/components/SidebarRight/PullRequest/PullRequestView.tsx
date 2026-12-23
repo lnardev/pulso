@@ -4,7 +4,7 @@ import { type PrView, type PullRequest, prCurrent, prOpenPage, type RequestState
 import { useGitStore } from "../../../store/useGitStore";
 import { CreatePrDialog, WORDS } from "../../TerminalPane/CreatePrDialog";
 import { CHECK_LOOKS, Pill, PILL_COLORS } from "../../Hosting/Pill";
-import { CHECKS, NOUN } from "./words";
+import { CHECKS, MARK, NOUN } from "./words";
 
 interface PillLook {
   label: string;
@@ -107,7 +107,7 @@ function Body({ root, status, gitError, read, onCreate }: BodyProps) {
   }
   const { provider, request } = read.view ?? { provider: "github" as const, request: null };
   const words = WORDS[provider];
-  if (request) return <Request root={root} branch={status.branch} request={request} />;
+  if (request) return <Request root={root} branch={status.branch} mark={MARK[provider]} request={request} />;
   return (
     <div className="m-3 flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-3 py-6 text-sm">
       <GitPullRequestArrow size={24} className="text-muted" aria-hidden />
@@ -121,12 +121,17 @@ function Body({ root, status, gitError, read, onCreate }: BodyProps) {
   );
 }
 
-function Request({ root, branch, request }: { root: string; branch: string; request: PullRequest }) {
+function Request({ root, branch, mark, request }: { root: string; branch: string; mark: string; request: PullRequest }) {
   const { number, title, state, draft, base, checks } = request;
+  const [failed, setFailed] = useState<string | null>(null);
+  const openPage = (): void => {
+    setFailed(null);
+    prOpenPage(root).catch((failure: unknown) => setFailed(String(failure)));
+  };
   return (
     <article className="m-3 flex flex-col gap-3 rounded-lg border border-border p-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="mr-auto rounded-md border border-border px-1.5 py-0.5 text-xs">#{number}</span>
+        <span className="mr-auto rounded-md border border-border px-1.5 py-0.5 text-xs">{`${mark}${number}`}</span>
         {draft && state === "open" && <Pill label="Draft" Icon={GitPullRequestDraft} color={PILL_COLORS.plain} />}
         <Pill {...STATES[state]} />
       </div>
@@ -143,11 +148,16 @@ function Request({ root, branch, request }: { root: string; branch: string; requ
       <button
         type="button"
         className="flex items-center justify-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-hover"
-        onClick={() => void prOpenPage(root)}
+        onClick={openPage}
       >
         <ExternalLink size={12} aria-hidden />
         Open on the web
       </button>
+      {failed && (
+        <p role="alert" className="select-text break-words text-xs text-red-400">
+          {failed}
+        </p>
+      )}
     </article>
   );
 }

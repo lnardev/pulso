@@ -162,4 +162,17 @@ describe("HostingView", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("not logged in");
   });
+
+  it("numbers merge requests with ! and finds them by it, while issues keep #", async () => {
+    ipc.prList.mockResolvedValue({ provider: "gitlab", requests: [request], more: false });
+    ipc.issueList.mockResolvedValue({ provider: "gitlab", issues: [issue], more: false });
+    render(<HostingView root="/code/api" />);
+    expect(await findRow()).toHaveTextContent("!37");
+
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search" }), "!37");
+    expect(await findRow()).toHaveTextContent("Feat: readme");
+
+    await userEvent.click(screen.getByRole("tab", { name: "Issues" }));
+    expect(await findRow()).toHaveTextContent("#38");
+  });
 });

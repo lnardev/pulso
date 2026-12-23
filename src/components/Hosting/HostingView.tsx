@@ -2,7 +2,7 @@ import { CircleDot, Folder, GitPullRequest, type LucideIcon, RefreshCw } from "l
 import { type ReactNode, useEffect, useState } from "react";
 import { since } from "../../lib/changes";
 import { type Checks, issueList, issueOpenPage, type ListedIssue, type ListedRequest, type Provider, prList, prOpenPage, type Review } from "../../lib/tauri";
-import { NOUN } from "../SidebarRight/PullRequest/words";
+import { MARK, NOUN } from "../SidebarRight/PullRequest/words";
 import { CHECK_LOOKS, Pill, PILL_COLORS } from "./Pill";
 
 type Section = "requests" | "issues";
@@ -57,10 +57,13 @@ const issueItem = ({ number, title, author, updatedAt, assignees }: ListedIssue)
 /** Lower case and without accents, so that neither keeps a row from being found. */
 const folded = (text: string): string => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
+/** GitLab marks its merge requests apart from its issues. */
+const markOf = (section: Section, provider: Provider): string => (section === "issues" ? "#" : MARK[provider]);
+
 /** Looks only at what a row shows, so that no result is left unexplained. */
-function matches({ number, title, author, people }: Item, query: string): boolean {
+function matches({ number, title, author, people }: Item, mark: string, query: string): boolean {
   const wanted = folded(query.trim());
-  return [`#${number}`, title, author, ...people].some((text) => folded(text).includes(wanted));
+  return [`${mark}${number}`, title, author, ...people].some((text) => folded(text).includes(wanted));
 }
 
 interface Listing {
@@ -135,17 +138,19 @@ interface RowProps {
   item: Item;
   section: Section;
   repository: string;
+  mark: string;
   onOpen: (number: number) => void;
 }
 
-function Row({ item, section, repository, onOpen }: RowProps) {
+function Row({ item, section, repository, mark, onOpen }: RowProps) {
   const { Icon } = LAYOUTS[section];
   const names = item.people.join(", ");
   return (
     <tr className="cursor-pointer border-b border-border hover:bg-hover" onClick={() => onOpen(item.number)}>
       <td className={CELL}>
         <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-border px-1.5 py-0.5">
-          <Icon size={12} className="text-green-400" aria-hidden />#{item.number}
+          <Icon size={12} className="text-green-400" aria-hidden />
+          {`${mark}${item.number}`}
         </span>
       </td>
       <td className={CELL}>
@@ -257,7 +262,8 @@ function Listed({ section, repository, query, read, failed, onOpen }: ListedProp
   const listing = read?.listing;
   const nouns = section === "issues" ? "issues" : `${NOUN[listing?.provider ?? "github"]}s`;
   const error = failed ?? read?.error;
-  const found = listing?.items.filter((item) => matches(item, query)) ?? [];
+  const mark = markOf(section, listing?.provider ?? "github");
+  const found = listing?.items.filter((item) => matches(item, mark, query)) ?? [];
   return (
     <div className="@container min-h-0 flex-1 overflow-y-auto">
       {error && (
@@ -268,7 +274,7 @@ function Listed({ section, repository, query, read, failed, onOpen }: ListedProp
       {!read && <p className="px-3 py-2 text-xs text-muted">Loading…</p>}
       {listing && listing.items.length === 0 && <p className="px-3 py-4 text-center text-sm text-muted">No open {nouns}</p>}
       {listing && listing.items.length > 0 && found.length === 0 && <p className="px-3 py-4 text-center text-sm text-muted">No {nouns} match</p>}
-      {found.length > 0 && <Rows section={section} repository={repository} items={found} onOpen={onOpen} />}
+      {found.length > 0 && <Rows section={section} repository={repository} mark={mark} items={found} onOpen={onOpen} />}
       {listing?.more && <p className="px-3 py-2 text-xs text-muted">Only the first {listing.items.length} are shown</p>}
     </div>
   );

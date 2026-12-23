@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { commitMessage } from "../../../lib/changes";
 import { gitCommit, type PartialFile } from "../../../lib/tauri";
+import { draftOf, useCommitDraft } from "../../../store/useCommitDraft";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
 import { useLineSelection } from "../../../store/useLineSelection";
 
@@ -17,8 +18,8 @@ interface Props {
 
 /** The summary and description of a commit, and the button that makes it. A failed commit keeps both. */
 export function CommitBox({ root, branch, paths, partial }: Props) {
-  const [summary, setSummary] = useState("");
-  const [description, setDescription] = useState("");
+  const { summary, description } = useCommitDraft((state) => draftOf(state, root));
+  const edit = useCommitDraft((state) => state.edit);
   const [failure, setFailure] = useState<string | null>(null);
   const busy = useGitStore((state) => isBusy(state, root));
   const ready = !busy && paths.length > 0 && summary.trim() !== "";
@@ -27,16 +28,15 @@ export function CommitBox({ root, branch, paths, partial }: Props) {
     setFailure(null);
     const done = await useGitStore.getState().run(root, () => gitCommit(root, paths, commitMessage(summary, description), partial));
     if (done) {
-      setSummary("");
-      setDescription("");
+      useCommitDraft.getState().clear(root);
       useLineSelection.getState().clear(root);
     } else setFailure(useGitStore.getState().runs[root]?.error ?? "The commit failed");
   };
 
   return (
     <div role="group" aria-label="Commit" className="flex shrink-0 flex-col gap-2 border-t border-border p-3">
-      <input aria-label="Summary" placeholder="Summary (required)" className={FIELD} value={summary} onChange={(event) => setSummary(event.target.value)} />
-      <textarea aria-label="Description" placeholder="Description" rows={3} className={`${FIELD} resize-y`} value={description} onChange={(event) => setDescription(event.target.value)} />
+      <input aria-label="Summary" placeholder="Summary (required)" className={FIELD} value={summary} onChange={(event) => edit(root, { summary: event.target.value })} />
+      <textarea aria-label="Description" placeholder="Description" rows={3} className={`${FIELD} resize-y`} value={description} onChange={(event) => edit(root, { description: event.target.value })} />
       {failure && (
         <pre role="alert" className="max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-red-400">
           {failure}

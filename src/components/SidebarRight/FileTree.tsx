@@ -118,7 +118,7 @@ export function FileTree({ root, folders, workspaceId }: Props) {
   );
 
   return (
-    <FileSearch root={root} toolbar={header}>
+    <FileSearch root={root} folders={folders} toolbar={header}>
       <div className="min-h-0 flex-1 overflow-auto pb-2">
         {roots.map((folder) => (
           <section key={folder} aria-label={baseName(folder)}>

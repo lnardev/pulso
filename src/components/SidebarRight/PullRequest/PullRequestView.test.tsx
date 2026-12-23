@@ -64,6 +64,21 @@ describe("PullRequestView", () => {
     expect(ipc.prOpenPage).toHaveBeenCalledWith("/code/api");
   });
 
+  it("says why the page could not be opened", async () => {
+    ipc.prOpenPage.mockRejectedValueOnce("gh: not logged in");
+    render(<PullRequestView root="/code/api" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Open on the web" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("gh: not logged in");
+  });
+
+  it("numbers a merge request with the mark of GitLab", async () => {
+    ipc.prCurrent.mockResolvedValue({ provider: "gitlab", request });
+    render(<PullRequestView root="/code/api" />);
+
+    expect(await screen.findByText("!7")).toBeInTheDocument();
+  });
+
   it("offers to create one when the branch has none, and shows it once created", async () => {
     ipc.prCurrent.mockResolvedValueOnce({ provider: "github", request: null });
     render(<PullRequestView root="/code/api" />);

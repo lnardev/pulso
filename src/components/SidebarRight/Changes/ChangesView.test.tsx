@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangedFile, GitStatus } from "../../../lib/tauri";
+import { useCommitDraft } from "../../../store/useCommitDraft";
 import { useGitStore } from "../../../store/useGitStore";
 import { useLineSelection } from "../../../store/useLineSelection";
 import { ChangesView } from "./ChangesView";
@@ -44,6 +45,7 @@ describe("ChangesView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useGitStore.setState(useGitStore.getInitialState());
+    useCommitDraft.setState(useCommitDraft.getInitialState());
     useLineSelection.setState(useLineSelection.getInitialState());
     ipc.gitStatus.mockResolvedValue(status(files));
     ipc.gitStashed.mockResolvedValue(0);
@@ -339,6 +341,69 @@ describe("ChangesView", () => {
     render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
+  describe("the draft of a commit", () => {
+    const view = (root = "/code/api") => render(<ChangesView root={root} onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+    const summaryField = () => screen.findByRole("textbox", { name: "Summary" });
+    const box = (path: string) => screen.findByRole("checkbox", { name: `Include ${path}` });
+    const write = async () => {
+      await userEvent.type(await summaryField(), "Half done");
+      await userEvent.type(screen.getByRole("textbox", { name: "Description" }), "Why.");
+      await userEvent.click(await box("logo.png"));
+    };
+
+    it("is still there after leaving the view and coming back", async () => {
+      const first = view();
+      await write();
+      first.unmount();
+      view();
+
+      expect(await summaryField()).toHaveValue("Half done");
+      expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("Why.");
+      expect(await box("logo.png")).not.toBeChecked();
+    });
+
+    it("belongs to its own folder", async () => {
+      const first = view();
+      await write();
+      first.unmount();
+      const other = view("/code/web");
+
+      expect(await summaryField()).toHaveValue("");
+      expect(await box("logo.png")).toBeChecked();
+      other.unmount();
+      view();
+      expect(await summaryField()).toHaveValue("Half done");
+    });
+
+    it("forgets the box of a file that stopped having changes, so it comes back ticked", async () => {
+      view();
+      await userEvent.click(await box("logo.png"));
+      ipc.gitStatus.mockResolvedValue(status([files[0]]));
+      await userEvent.click(screen.getByRole("button", { name: "Refresh changes" }));
+      await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Include logo.png" })).not.toBeInTheDocument());
+      ipc.gitStatus.mockResolvedValue(status(files));
+      await userEvent.click(screen.getByRole("button", { name: "Refresh changes" }));
+
+      expect(await box("logo.png")).toBeChecked();
+    });
+
+    it("ticks every file again once committed", async () => {
+      view();
+      await write();
+      await userEvent.click(screen.getByRole("button", { name: /Commit 2 files/ }));
+
+      expect(await box("logo.png")).toBeChecked();
+      expect(await summaryField()).toHaveValue("");
+    });
+  });
+
+  it("counts a single file in the singular", async () => {
+    ipc.gitStatus.mockResolvedValue(status([files[0]]));
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} />);
+
+    expect(await screen.findByRole("checkbox", { name: "1 changed file" })).toBeInTheDocument();
+  });
+
   describe("committing", () => {
     const box = () => screen.getByRole("group", { name: "Commit" });
     const commitButton = (name: RegExp) => within(box()).getByRole("button", { name });
