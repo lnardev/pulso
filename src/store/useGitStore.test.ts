@@ -142,4 +142,19 @@ describe("useGitStore", () => {
 
     expect(action).not.toHaveBeenCalled();
   });
+
+  it("keeps an action's answer with its folder when another one is shown meanwhile", async () => {
+    gitStatus.mockResolvedValue(on("main"));
+    await state().refresh("/code/api");
+    let finish = (_output: string): void => {};
+    const running = state().run("/code/api", () => new Promise<string>((resolve) => (finish = resolve)));
+
+    await state().refresh("/code/web");
+    finish("pushed");
+    await running;
+
+    expect(state().runs["/code/api"]?.output).toBe("pushed");
+    expect(state().runs["/code/web"]).toBeUndefined();
+    expect(state().cwd).toBe("/code/web");
+  });
 });

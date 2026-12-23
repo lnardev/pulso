@@ -20,6 +20,13 @@ export function commentText(path: string, line: DiffLine, comment: string): stri
   return `${plain(path)}:${removed ? line.oldNo : line.newNo}${kind} ${quoted} ${plain(comment)}`;
 }
 
+/** How a comment names a file: from its repository's top when that is the workspace's own folder, where the agent starts, else by its whole path. `prefix` is where `root` is inside its repository. */
+export function commentPath(main: string, root: string, prefix: string, path: string): string {
+  if (root === main) return path;
+  const folder = `${root.replace(/\/+$/, "")}/`;
+  return `${folder.slice(0, folder.length - prefix.length)}${path}`;
+}
+
 /** Types the text into the terminal of the workspace, as the user would, without pressing Enter. Answers why it could not, or `null`. */
 export async function sendToTerminal(text: string): Promise<string | null> {
   const { tabs, activeTabId, activeWorkspaceId } = useAppStore.getState();

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../store/useAppStore";
 import type { DiffLine } from "./changes";
-import { commentText, sendToTerminal } from "./comments";
+import { commentPath, commentText, sendToTerminal } from "./comments";
 
 const ipc = vi.hoisted(() => ({ ptyWrite: vi.fn(async () => {}) }));
 vi.mock("./tauri", () => ipc);
@@ -92,5 +92,16 @@ describe("sendToTerminal", () => {
     ipc.ptyWrite.mockRejectedValueOnce("session closed");
 
     expect(await sendToTerminal("hello")).toContain("session closed");
+  });
+});
+
+describe("commentPath", () => {
+  it.each([
+    ["/code/api", "/code/api", "", "src/a.ts"],
+    ["/code/api", "/code/web", "", "/code/web/src/a.ts"],
+    ["/code/api", "/code/web/", "", "/code/web/src/a.ts"],
+    ["/code/api", "/code/mono/web", "web/", "/code/mono/src/a.ts"],
+  ])("from %s names a file of %s (inside its repository at '%s') as %s", (main, root, prefix, expected) => {
+    expect(commentPath(main, root, prefix, "src/a.ts")).toBe(expected);
   });
 });

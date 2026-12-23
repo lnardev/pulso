@@ -112,4 +112,17 @@ describe("useWorkspaceWatch", () => {
     changed("/code/front");
     expect(useAppStore.getState().diskVersion).toBe(1);
   });
+
+  it("reads git for the repository that was chosen", async () => {
+    useAppStore.setState({ workspaces: [{ ...workspace("api"), folders: ["/code/front"] }] });
+    renderHook(useWorkspaceWatch);
+    await waitFor(() => expect(ipc.watchWorkspace).toHaveBeenCalled());
+
+    act(() => useAppStore.getState().selectRepo("api", "/code/front"));
+    changed("/code/api");
+    expect(ipc.gitStatus).not.toHaveBeenCalled();
+    changed("/code/front");
+
+    await waitFor(() => expect(ipc.gitStatus).toHaveBeenCalledWith("/code/front"));
+  });
 });
