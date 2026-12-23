@@ -8,6 +8,7 @@ describe("launchCommand", () => {
     ["Claude", "claude --add-dir '/code/web' --add-dir '/code/docs'"],
     ["Codex", "codex --add-dir '/code/web' --add-dir '/code/docs'"],
     ["Gemini", "gemini --include-directories '/code/web' --include-directories '/code/docs'"],
+    ["Command Code", "commandcode --add-dir '/code/web' --add-dir '/code/docs'"],
   ])("gives %s every extra folder with its own flag", (name, command) => {
     expect(launchCommand(byName(name), ["/code/web", "/code/docs"])).toBe(command);
   });

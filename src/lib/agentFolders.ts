@@ -3,6 +3,7 @@ export const FOLDER_AGENTS = [
   { name: "Claude", program: "claude", flag: "--add-dir" },
   { name: "Codex", program: "codex", flag: "--add-dir" },
   { name: "Gemini", program: "gemini", flag: "--include-directories" },
+  { name: "Command Code", program: "commandcode", flag: "--add-dir" },
 ] as const;
 
 export type FolderAgent = (typeof FOLDER_AGENTS)[number];
