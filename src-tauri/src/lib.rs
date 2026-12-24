@@ -60,6 +60,8 @@ pub fn run() {
             remote::machine_sessions,
             config::config_load,
             config::config_save,
+            config::todo_load,
+            config::todo_save,
             ide::open_in_ide,
             ide::open_in_file_manager,
             files::fs_read_dir,

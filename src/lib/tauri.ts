@@ -1,3 +1,4 @@
+import type { Todo } from "./todo";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
@@ -81,6 +82,11 @@ export const keyboardLayout = (): Promise<string | null> => invoke("keyboard_lay
 export const configLoad = (): Promise<AppConfig> => invoke("config_load");
 
 export const configSave = (config: AppConfig): Promise<void> => invoke("config_save", { config });
+
+/** `null` before the first list; what it holds is checked by the caller. */
+export const todoLoad = (): Promise<unknown> => invoke("todo_load");
+
+export const todoSave = (list: Todo): Promise<void> => invoke("todo_save", { list });
 
 export const setZoom = async (factor: number): Promise<void> => getCurrentWebview().setZoom(factor);
 

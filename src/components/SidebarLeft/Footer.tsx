@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useAppStore } from "../../store/useAppStore";
 import { ArchivedList } from "./ArchivedList";
 import { SettingsDialog } from "./SettingsDialog";
+import { TodoButton } from "./TodoButton";
 
 export function Footer() {
   const running = useAppStore((state) => state.tabs.filter((tab) => !tab.exited).length);
@@ -20,6 +21,7 @@ export function Footer() {
         <button type="button" className="icon-button" aria-label="Archived workspaces" title="Archived workspaces" aria-expanded={shown === "archived"} onClick={() => toggle("archived")}>
           <Archive size={16} aria-hidden />
         </button>
+        <TodoButton />
       </div>
       <div className="flex items-center gap-2">
         <span>{running} running</span>
