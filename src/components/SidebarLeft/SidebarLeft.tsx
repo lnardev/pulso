@@ -3,7 +3,6 @@ import { PanelToggle } from "../PanelToggle";
 import { AddProjectDialog } from "./AddProject/AddProjectDialog";
 import { AgentList } from "./AgentList";
 import { Footer } from "./Footer";
-import { PullRequestList } from "./PullRequestList";
 import { UpdateCard } from "./UpdateCard";
 import { WorkspaceList } from "./WorkspaceList";
 
@@ -16,7 +15,6 @@ export function SidebarLeft() {
         <PanelToggle side="left" />
       </div>
       <WorkspaceList />
-      <PullRequestList />
       <AgentList />
       {/* Stays at the bottom with every section folded. */}
       <div className="mt-auto shrink-0">

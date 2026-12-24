@@ -19,16 +19,12 @@ interface BranchRequests {
   askedAt: Readonly<Record<string, number>>;
   /** By folder, the branch asked about last. */
   current: Readonly<Record<string, string>>;
-  /** By folder, the branch the sidebar last found it on, asked about or not. */
-  seen: Readonly<Record<string, string>>;
   /** Asks only when the folder has moved to another branch. */
   load: (root: string, branch: string) => void;
   /** Asks again; the last answer stays on show meanwhile. */
   reload: (root: string, branch: string) => Promise<void>;
   /** Asks again only when the last answer is old, however many ask for it. */
   refresh: (root: string, branch: string) => void;
-  /** Records the branch the folder is on. */
-  see: (root: string, branch: string) => void;
 }
 
 async function ask(root: string): Promise<BranchRequest> {
@@ -47,7 +43,6 @@ export const useBranchRequest = create<BranchRequests>()((set, get) => ({
   asked: {},
   askedAt: {},
   current: {},
-  seen: {},
   load: (root, branch) => {
     if (get().current[root] !== branch) void get().reload(root, branch);
   },
@@ -63,8 +58,5 @@ export const useBranchRequest = create<BranchRequests>()((set, get) => ({
   },
   refresh: (root, branch) => {
     if (Date.now() - (get().askedAt[requestKey(root, branch)] ?? 0) >= STALE_MS) void get().reload(root, branch);
-  },
-  see: (root, branch) => {
-    if (get().seen[root] !== branch) set({ seen: { ...get().seen, [root]: branch } });
   },
 }));

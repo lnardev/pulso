@@ -4,7 +4,7 @@ export const OPTION_KEYS = ["auto", "alt", "characters", "left", "right"] as con
 export type OptionKey = (typeof OPTION_KEYS)[number];
 
 /** The parts of the left sidebar that can be folded. */
-export const SECTIONS = ["pinned", "workspaces", "machines", "pulls", "agents"] as const;
+export const SECTIONS = ["pinned", "workspaces", "machines", "agents"] as const;
 
 export type Section = (typeof SECTIONS)[number];
 

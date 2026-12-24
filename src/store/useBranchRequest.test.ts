@@ -23,11 +23,4 @@ describe("useBranchRequest", () => {
     expect(read()).toEqual({ view: found, error: "no network" });
   });
 
-  it("still asks when loading a branch the sidebar only saw", async () => {
-    useBranchRequest.getState().see("/code/api", "main");
-
-    useBranchRequest.getState().load("/code/api", "main");
-
-    expect(ipc.prCurrent).toHaveBeenCalledWith("/code/api");
-  });
 });
