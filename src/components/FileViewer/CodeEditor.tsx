@@ -57,6 +57,8 @@ const theme = EditorView.theme({
   ".cm-panels-top": { borderBottom: "1px solid var(--color-border)" },
   ".cm-textfield": { border: "1px solid var(--color-border)", borderRadius: "4px", backgroundColor: "transparent", userSelect: "text", WebkitUserSelect: "text" },
   ".cm-button": { border: "1px solid var(--color-border)", borderRadius: "4px", background: "transparent" },
+  // A pressed button too: CodeMirror's own rule for it weighs more than the one above.
+  ".cm-button:active": { background: "var(--color-hover)" },
   ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--color-accent) 25%, transparent)" },
   ".cm-searchMatch-selected": { backgroundColor: "color-mix(in srgb, var(--color-accent) 55%, transparent)" },
 });
