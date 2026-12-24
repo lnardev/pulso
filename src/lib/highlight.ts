@@ -57,6 +57,20 @@ const THEMES: Record<SyntaxTheme, { dark: Variant; light: Variant }> = {
   solarized: { dark: solarizedDark, light: solarizedLight },
 };
 
+/** Whether this engine reads the regular expressions of the precompiled grammars. */
+function readsUnicodeSets(): boolean {
+  try {
+    new RegExp("", "v");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * TypeScript takes about half as long to colour the first time with its grammar
+ * precompiled, and comes out the same. Several other languages do not.
+ */
 const LANGUAGES = {
   c: () => import("shiki/langs/c.mjs"),
   cpp: () => import("shiki/langs/cpp.mjs"),
@@ -77,8 +91,8 @@ const LANGUAGES = {
   sql: () => import("shiki/langs/sql.mjs"),
   swift: () => import("shiki/langs/swift.mjs"),
   toml: () => import("shiki/langs/toml.mjs"),
-  tsx: () => import("shiki/langs/tsx.mjs"),
-  typescript: () => import("shiki/langs/typescript.mjs"),
+  tsx: () => (readsUnicodeSets() ? import("@shikijs/langs-precompiled/tsx") : import("shiki/langs/tsx.mjs")),
+  typescript: () => (readsUnicodeSets() ? import("@shikijs/langs-precompiled/typescript") : import("shiki/langs/typescript.mjs")),
   yaml: () => import("shiki/langs/yaml.mjs"),
 } satisfies Record<string, LanguageInput>;
 
