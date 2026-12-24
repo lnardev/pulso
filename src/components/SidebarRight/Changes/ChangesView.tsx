@@ -2,7 +2,7 @@ import { FileDiff, History, type LucideIcon, Minus, Plus, RefreshCw, Undo2, X } 
 import { type ReactNode, useEffect, useState } from "react";
 import { canDiscard, canStage, canUnstage, type ChangeFilter, selectionOf, sortChanges, totals, visibleChanges } from "../../../lib/changes";
 import { baseName } from "../../../lib/paths";
-import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
+import { confirmAbortMerge, confirmDiscard, gitAbortMerge, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
 import { useAppStore } from "../../../store/useAppStore";
 import { useBranchRequest } from "../../../store/useBranchRequest";
 import { draftOf, useCommitDraft } from "../../../store/useCommitDraft";
@@ -159,6 +159,9 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
     useAppStore.getState().openFile(whole);
     useAppStore.getState().setFileSource(whole, true);
   };
+  const abortMerge = async (): Promise<void> => {
+    if (await confirmAbortMerge()) await change(() => gitAbortMerge(root));
+  };
   const actions: FileActions = {
     disabled: busy,
     excluded: left,
@@ -215,6 +218,14 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
         />
         {everything.length} changed {everything.length === 1 ? "file" : "files"}
       </label>
+      {status.merging && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5 text-sm">
+          <span className="text-muted">Merge in progress</span>
+          <button type="button" className="rounded-md border border-border px-2 py-0.5 hover:bg-hover disabled:opacity-40" disabled={busy} onClick={() => void abortMerge()}>
+            Abort merge
+          </button>
+        </div>
+      )}
       {failure && (
         <p role="alert" className="flex items-start gap-2 break-words px-3 py-1 text-sm text-red-400">
           <span className="min-w-0 flex-1">{failure}</span>

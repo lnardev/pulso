@@ -61,6 +61,8 @@ pub struct GitStatus {
     /// The paths of the files are written from the root.
     pub prefix: String,
     pub files: Vec<ChangedFile>,
+    /// A merge was started and is not committed yet.
+    pub merging: bool,
 }
 
 pub(crate) fn git_command(dir: &Path) -> Command {
@@ -105,13 +107,16 @@ pub(crate) fn text(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// The repository's root and where `cwd` is inside it, as `app/`; `None` outside one.
-fn located(cwd: &Path) -> Result<Option<(PathBuf, String)>, String> {
-    match text(cwd, &["rev-parse", "--show-toplevel", "--show-prefix"]) {
+/// The root of the repository, where `cwd` is inside it, and its git folder.
+fn located(cwd: &Path) -> Result<Option<(PathBuf, String, PathBuf)>, String> {
+    match text(cwd, &["rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix"]) {
         Ok(said) => {
             // The prefix is the last line, and empty at the root.
             let lines = said.strip_suffix('\n').unwrap_or(&said);
-            let (root, prefix) = lines.rsplit_once('\n').ok_or("git did not say where the folder is")?;
-            Ok(Some((PathBuf::from(root), prefix.to_string())))
+            let unsaid = "git did not say where the folder is";
+            let (git_dir, rest) = lines.split_once('\n').ok_or(unsaid)?;
+            let (root, prefix) = rest.rsplit_once('\n').ok_or(unsaid)?;
+            Ok(Some((PathBuf::from(root), prefix.to_string(), PathBuf::from(git_dir))))
         }
         Err(error) if error.contains("not a git repository") => Ok(None),
         Err(error) => Err(error),
@@ -120,7 +125,7 @@ fn located(cwd: &Path) -> Result<Option<(PathBuf, String)>, String> {
 
 /// The repository's root, or `None` when `cwd` is not inside one.
 pub(crate) fn repository(cwd: &Path) -> Result<Option<PathBuf>, String> {
-    Ok(located(cwd)?.map(|(root, _)| root))
+    Ok(located(cwd)?.map(|(root, _, _)| root))
 }
 
 /// Line counts by new path, with the old path of renamed files.
@@ -282,7 +287,7 @@ fn untracked_stat(path: &Path) -> LineStat {
 
 /// `None` when `cwd` is not inside a repository.
 pub fn status(cwd: &Path) -> Result<Option<GitStatus>, String> {
-    let Some((root, prefix)) = located(cwd)? else {
+    let Some((root, prefix, git_dir)) = located(cwd)? else {
         return Ok(None);
     };
     let listing = text(
@@ -297,6 +302,7 @@ pub fn status(cwd: &Path) -> Result<Option<GitStatus>, String> {
     )?;
     let mut status = parse_status(&listing);
     status.prefix = prefix;
+    status.merging = git_dir.join("MERGE_HEAD").exists();
     let (staged, unstaged) = (numstat(&root, true)?, numstat(&root, false)?);
     for file in &mut status.files {
         let count = |counts: &Counts| {

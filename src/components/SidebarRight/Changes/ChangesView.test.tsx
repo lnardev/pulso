@@ -30,6 +30,8 @@ const ipc = vi.hoisted(() => ({
   gitLastFetched: vi.fn(async () => null),
   gitCommit: vi.fn(async () => "[feature/x abc] done"),
   confirmDiscard: vi.fn(async () => true),
+  confirmAbortMerge: vi.fn(async () => true),
+  gitAbortMerge: vi.fn(async () => ""),
 }));
 vi.mock("../../../lib/tauri", () => ipc);
 
@@ -70,6 +72,26 @@ describe("ChangesView", () => {
     expect(useAppStore.getState().shownFile).toBe("/code/api/README.md");
     expect(useAppStore.getState().files).toEqual([expect.objectContaining({ path: "/code/api/README.md", source: true })]);
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("offers to abort a merge under way, once confirmed", async () => {
+    ipc.gitStatus.mockResolvedValue({ ...status(files), merging: true });
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
+    const abort = await screen.findByRole("button", { name: "Abort merge" });
+
+    ipc.confirmAbortMerge.mockResolvedValueOnce(false);
+    await userEvent.click(abort);
+    expect(ipc.gitAbortMerge).not.toHaveBeenCalled();
+
+    await userEvent.click(abort);
+    expect(ipc.gitAbortMerge).toHaveBeenCalledWith("/code/api");
+  });
+
+  it("does not offer to abort without a merge", async () => {
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
+    await row(/main\.rs/);
+
+    expect(screen.queryByRole("button", { name: "Abort merge" })).not.toBeInTheDocument();
   });
 
   it("shows the branch, the totals and the changed files", async () => {

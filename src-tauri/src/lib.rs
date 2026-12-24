@@ -99,6 +99,7 @@ pub fn run() {
             git_actions::git_pull_and_push,
             git_actions::git_update_from_main,
             git_actions::git_merge_locally,
+            git_actions::git_abort_merge,
             hosting::pr_prefill,
             hosting::pr_create,
             hosting::pr_current,

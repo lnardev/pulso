@@ -216,6 +216,8 @@ export interface GitStatus {
   behind: number;
   /** Where the folder is inside its repository, as `app/`; the paths of the files are written from the root. */
   prefix: string;
+  /** A merge was started and is not committed yet; Rust always says. */
+  merging?: boolean;
   files: ChangedFile[];
 }
 
@@ -262,6 +264,11 @@ export const gitDiscard = (cwd: string, paths: string[]): Promise<string> => inv
 
 export const confirmDiscard = (what: string): Promise<boolean> =>
   confirm(`Discard the changes in ${what}? Edits to tracked files cannot be undone; new files go to the Trash.`, { title: "Discard changes", kind: "warning" });
+
+export const confirmAbortMerge = (): Promise<boolean> =>
+  confirm("Abort the merge? The branch goes back to how it was before it, and the conflicts you solved are lost.", { title: "Abort merge", kind: "warning" });
+
+export const gitAbortMerge = (cwd: string): Promise<string> => invoke("git_abort_merge", { cwd });
 
 export interface BranchList {
   current: string;
