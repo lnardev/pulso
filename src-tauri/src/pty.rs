@@ -6,9 +6,7 @@ use pulso_daemon::{
     is_valid_id, resolve_shell, Launch, Link, RemoteSession, RemoteSink, Sessions, Timing,
 };
 pub use pulso_daemon::{Foreground, PtySink};
-use serde::Serialize;
-use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::remote::{self, Place, Remotes};
 use crate::{agents, config, hooks};
@@ -196,55 +194,32 @@ impl Default for PtyManager {
     }
 }
 
-/// First byte of a binary message: what the terminal bytes after it are.
-const OUTPUT_FRAME: u8 = 0;
-const HISTORY_FRAME: u8 = 1;
-
-#[derive(Serialize)]
-#[serde(tag = "event", rename_all = "camelCase")]
-enum Notice {
-    Exit,
-    Link { link: Link },
+struct EventSink {
+    app: AppHandle,
+    id: String,
 }
 
-/// Sends a session to the view that opened it, over one channel to keep the order.
-struct ChannelSink(Channel<InvokeResponseBody>);
-
-impl ChannelSink {
-    // Sending only fails while the app is shutting down.
-    fn frame(&self, kind: u8, mut bytes: Vec<u8>) {
-        bytes.insert(0, kind);
-        let _ = self.0.send(InvokeResponseBody::Raw(bytes));
-    }
-
-    fn notice(&self, notice: Notice) {
-        if let Ok(json) = serde_json::to_string(&notice) {
-            let _ = self.0.send(InvokeResponseBody::Json(json));
-        }
-    }
-}
-
-impl PtySink for ChannelSink {
+impl PtySink for EventSink {
     fn output(&self, bytes: Vec<u8>) {
-        self.frame(OUTPUT_FRAME, bytes);
+        // Emitting only fails while the app is shutting down.
+        let _ = self.app.emit(&format!("pty-output:{}", self.id), bytes);
     }
 
     fn exit(&self) {
-        self.notice(Notice::Exit);
+        let _ = self.app.emit(&format!("pty-exit:{}", self.id), ());
     }
 }
 
-impl RemoteSink for ChannelSink {
+impl RemoteSink for EventSink {
     fn history(&self, bytes: Vec<u8>) {
-        self.frame(HISTORY_FRAME, bytes);
+        let _ = self.app.emit(&format!("pty-history:{}", self.id), bytes);
     }
 
     fn link(&self, link: Link) {
-        self.notice(Notice::Link { link });
+        let _ = self.app.emit(&format!("pty-link:{}", self.id), link);
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "each one is a field the interface sends")]
 #[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
@@ -254,25 +229,32 @@ pub fn pty_spawn(
     cols: u16,
     rows: u16,
     machine: Option<Place>,
-    on_event: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
     // On another machine the shell starts in the home directory there.
     if let Some(Place { target, resume }) = machine {
         let dial = remote::ssh(target)?;
-        return manager.spawn_remote(&session_id, dial, cols, rows, resume, ChannelSink(on_event));
+        let sink = EventSink {
+            app,
+            id: session_id.clone(),
+        };
+        return manager.spawn_remote(&session_id, dial, cols, rows, resume, sink);
     }
     // An unreadable configuration must not stop terminals from opening.
     let preferred = config::path(&app)
         .and_then(|path| config::load(&path))
         .ok()
         .and_then(|config| config.shell);
+    let sink = EventSink {
+        app,
+        id: session_id.clone(),
+    };
     manager.spawn(
         &session_id,
         Path::new(&cwd),
         cols,
         rows,
         preferred.as_deref(),
-        ChannelSink(on_event),
+        sink,
     )
 }
 
@@ -421,37 +403,6 @@ mod tests {
             .stderr(Stdio::null())
             .status();
         status.expect("kill -0").success()
-    }
-
-    #[test]
-    fn a_view_gets_bytes_as_they_are_and_notices_as_json_in_order() {
-        let (sender, sent) = std::sync::mpsc::channel();
-        let sink = ChannelSink(Channel::new(move |body| {
-            let _ = sender.send(body);
-            Ok(())
-        }));
-
-        sink.history(b"ls".to_vec());
-        sink.output(vec![226, 148]);
-        sink.link(Link::Reconnecting("lost".into()));
-        sink.exit();
-
-        let got: Vec<Vec<u8>> = sent
-            .try_iter()
-            .map(|body| match body {
-                InvokeResponseBody::Raw(bytes) => bytes,
-                InvokeResponseBody::Json(json) => json.into_bytes(),
-            })
-            .collect();
-        assert_eq!(
-            got,
-            [
-                b"\x01ls".to_vec(),
-                vec![0, 226, 148],
-                br#"{"event":"link","link":{"state":"reconnecting","reason":"lost"}}"#.to_vec(),
-                br#"{"event":"exit"}"#.to_vec(),
-            ]
-        );
     }
 
     #[test]

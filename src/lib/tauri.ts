@@ -1,6 +1,6 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 export { homeDir } from "@tauri-apps/api/path";
@@ -430,29 +430,8 @@ export const projectCreate = (parent: string, name: string): Promise<string> => 
 export const projectClone = (url: string, parent: string): Promise<string> => invoke("project_clone", { url, parent });
 
 /** On a `machine` the shell starts in the home directory there, and `cwd` is not used. */
-/** What a session sends back, in the order it happens. */
-export interface PtyHandlers {
-  output: (bytes: Uint8Array) => void;
-  /** Old output of a remote session, to show in place of what is there. */
-  history: (bytes: Uint8Array) => void;
-  exit: () => void;
-  link: (link: PtyLink) => void;
-}
-
-/** Terminal bytes arrive raw, after one byte that tells their kind. */
-type PtyMessage = ArrayBuffer | { event: "exit" } | { event: "link"; link: PtyLink };
-const HISTORY_FRAME = 1;
-
-export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number, machine: Place | null, handlers: PtyHandlers): Promise<void> => {
-  const onEvent = new Channel<PtyMessage>((message) => {
-    if (!("event" in message)) {
-      const frame = new Uint8Array(message);
-      (frame[0] === HISTORY_FRAME ? handlers.history : handlers.output)(frame.subarray(1));
-    } else if (message.event === "exit") handlers.exit();
-    else handlers.link(message.link);
-  });
-  return invoke("pty_spawn", { sessionId, cwd, cols, rows, machine, onEvent });
-};
+export const ptySpawn = (sessionId: string, cwd: string, cols: number, rows: number, machine: Place | null): Promise<void> =>
+  invoke("pty_spawn", { sessionId, cwd, cols, rows, machine });
 
 export const ptyWrite = (sessionId: string, data: string): Promise<void> => invoke("pty_write", { sessionId, data });
 
@@ -463,6 +442,16 @@ export const ptyResize = (sessionId: string, cols: number, rows: number): Promis
 export const ptyAck = (sessionId: string, bytes: number): Promise<void> => invoke("pty_ack", { sessionId, bytes });
 
 export const ptyKill = (sessionId: string): Promise<void> => invoke("pty_kill", { sessionId });
+
+export const onPtyOutput = (sessionId: string, handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> =>
+  listen<number[]>(`pty-output:${sessionId}`, (event) => handler(new Uint8Array(event.payload)));
+
+/** Old output of a remote session, to show in place of what is there. */
+export const onPtyHistory = (sessionId: string, handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> =>
+  listen<number[]>(`pty-history:${sessionId}`, (event) => handler(new Uint8Array(event.payload)));
+
+export const onPtyLink = (sessionId: string, handler: (link: PtyLink) => void): Promise<UnlistenFn> =>
+  listen<PtyLink>(`pty-link:${sessionId}`, (event) => handler(event.payload));
 
 /** Lets go of a remote session, which keeps running on its machine. */
 export const ptyDetach = (sessionId: string): Promise<void> => invoke("pty_detach", { sessionId });
@@ -477,3 +466,6 @@ export const confirmStop = (name: string): Promise<boolean> =>
 
 export const confirmDisconnect = (name: string): Promise<boolean> =>
   confirm(`Remove ${name}? Its terminals will be disconnected and keep running there.`, { title: "Remove machine", kind: "warning" });
+
+export const onPtyExit = (sessionId: string, handler: () => void): Promise<UnlistenFn> =>
+  listen(`pty-exit:${sessionId}`, () => handler());

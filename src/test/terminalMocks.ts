@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { GitStatus, PtyHandlers, PtyLink } from "../lib/tauri";
+import type { GitStatus } from "../lib/tauri";
 
 export const ipc = {
   homeDir: vi.fn(async () => "/home/user"),
@@ -11,12 +11,7 @@ export const ipc = {
   gitPullAndPush: vi.fn(async () => ""),
   gitPush: vi.fn(async () => ""),
   gitUpdateFromMain: vi.fn(async () => ""),
-  ptySpawn: vi.fn(async (_sessionId: string, _cwd: string, _cols: number, _rows: number, _machine: unknown, handlers: PtyHandlers) => {
-    ipc.outputHandlers.push(handlers.output);
-    ipc.historyHandlers.push(handlers.history);
-    ipc.exitHandlers.push(handlers.exit);
-    ipc.linkHandlers.push(handlers.link);
-  }),
+  ptySpawn: vi.fn(async () => {}),
   ptyWrite: vi.fn(async () => {}),
   ptyResize: vi.fn(async () => {}),
   ptyKill: vi.fn(async () => {}),
@@ -27,10 +22,27 @@ export const ipc = {
   confirmStop: vi.fn(async () => true),
   machineStop: vi.fn(async () => {}),
   machineCheck: vi.fn(async (): Promise<{ platform: string | null; daemon: string }> => ({ platform: null, daemon: "missing" })),
-  linkHandlers: [] as Array<(link: PtyLink) => void>,
+  linkHandlers: [] as Array<(link: { state: string; reason?: string }) => void>,
+  onPtyLink: vi.fn(async (_sessionId: string, handler: (link: { state: string; reason?: string }) => void) => {
+    ipc.linkHandlers.push(handler);
+    return ipc.unlisten;
+  }),
+  unlisten: vi.fn(),
   exitHandlers: [] as Array<() => void>,
   historyHandlers: [] as Array<(bytes: Uint8Array) => void>,
   outputHandlers: [] as Array<(bytes: Uint8Array) => void>,
+  onPtyOutput: vi.fn(async (_sessionId: string, handler: (bytes: Uint8Array) => void) => {
+    ipc.outputHandlers.push(handler);
+    return ipc.unlisten;
+  }),
+  onPtyHistory: vi.fn(async (_sessionId: string, handler: (bytes: Uint8Array) => void) => {
+    ipc.historyHandlers.push(handler);
+    return ipc.unlisten;
+  }),
+  onPtyExit: vi.fn(async (_sessionId: string, handler: () => void) => {
+    ipc.exitHandlers.push(handler);
+    return ipc.unlisten;
+  }),
 };
 
 export class FakeTerminal {

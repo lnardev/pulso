@@ -49,7 +49,7 @@ describe("terminals on another machine", () => {
 
     await newRemoteTerminal();
 
-    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "", 80, 24, target, expect.anything());
+    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "", 80, 24, target);
     expect(within(group()).getByRole("button", { name: /Terminal 1/ })).toBeInTheDocument();
     expect(ipc.homeDir).not.toHaveBeenCalled();
   });
@@ -60,7 +60,7 @@ describe("terminals on another machine", () => {
     await userEvent.click(screen.getByRole("button", { name: "New terminal" }));
     await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
 
-    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/home/user", 80, 24, null, expect.anything());
+    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/home/user", 80, 24, null);
   });
 
   it("end there when their tab is closed", async () => {
@@ -256,8 +256,8 @@ describe("the sessions left on a machine", () => {
 
     await act(() => restoreSessions(nas));
 
-    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalledWith("s2", "", 80, 24, taken, expect.anything()));
-    expect(ipc.ptySpawn).toHaveBeenCalledWith("s1", "", 80, 24, taken, expect.anything());
+    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalledWith("s2", "", 80, 24, taken));
+    expect(ipc.ptySpawn).toHaveBeenCalledWith("s1", "", 80, 24, taken);
     expect(state().activeTabId).toBe(local);
     expect(within(group()).getAllByRole("listitem")).toHaveLength(2);
   });
@@ -269,7 +269,7 @@ describe("the sessions left on a machine", () => {
 
     await act(() => restoreSessions(nas));
 
-    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalledWith("s1", "", 0, 0, taken, expect.anything()));
+    await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalledWith("s1", "", 0, 0, taken));
     expect(ipc.ptyResize).not.toHaveBeenCalled();
   });
 

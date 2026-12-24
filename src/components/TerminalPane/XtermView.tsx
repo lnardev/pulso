@@ -4,7 +4,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { homeDir, type Machine, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite, type PtyLink } from "../../lib/tauri";
+import { homeDir, type Machine, onPtyExit, onPtyHistory, onPtyLink, onPtyOutput, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite, type PtyLink } from "../../lib/tauri";
 import { optionKeyHandler } from "../../lib/optionKey";
 import { terminalOptions } from "../../lib/themes";
 import { useTheme } from "../../lib/useAppearance";
@@ -25,8 +25,6 @@ function loadWebgl(terminal: Terminal): WebglAddon | null {
   }
 }
 
-/** Processed output is reported in one call per this many bytes, well under the backend's low mark. */
-const ACK_AFTER = 32 * 1024;
 /** Clears the screen and its scrollback, in turn with what is being written. */
 const RESET_TERMINAL = "\x1bc";
 
@@ -58,6 +56,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
   let disposed = false;
   let spawned = false;
   let fitted = false;
+  const unlisteners: Array<() => void> = [];
 
   const resize = (): void => {
     const next = fitAddon.proposeDimensions();
@@ -74,45 +73,28 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
     if (!replaying) ptyWrite(sessionId, data).catch(ignoreClosedSession);
   });
 
-  let unacked = 0;
   const replay = (bytes: Uint8Array): void => {
-    if (disposed) return;
-    // A new attachment starts counting from nothing.
-    unacked = 0;
     terminal.write(RESET_TERMINAL, () => (replaying = true));
     terminal.write(bytes, () => (replaying = false));
   };
 
-  const processed = (length: number): void => {
-    unacked += length;
-    if (unacked < ACK_AFTER) return;
-    ptyAck(sessionId, unacked).catch(ignoreClosedSession);
-    unacked = 0;
-  };
-  const write = (bytes: Uint8Array): void => {
-    if (!disposed) terminal.write(bytes, () => processed(bytes.length));
-  };
+  const write = (bytes: Uint8Array): void =>
+    terminal.write(bytes, () => void ptyAck(sessionId, bytes.length).catch(ignoreClosedSession));
 
   const connect = async (): Promise<void> => {
-    // Always yields, so that a view closed at once starts nothing.
-    const cwd = await (machine ? "" : (folder ?? homeDir()));
+    unlisteners.push(await onPtyOutput(sessionId, write));
+    unlisteners.push(await onPtyHistory(sessionId, replay));
+    unlisteners.push(await onPtyExit(sessionId, () => useAppStore.getState().markExited(tabId)));
+    unlisteners.push(await onPtyLink(sessionId, (link) => useAppStore.getState().setLink(tabId, link)));
+    const cwd = machine ? "" : (folder ?? (await homeDir()));
     if (disposed) return;
     resize();
     // One taken up off screen keeps its size there until it is shown.
     const unsized = resumed && !fitted;
     const { cols, rows } = unsized ? { cols: 0, rows: 0 } : terminal;
     const target = machine && { destination: machine.destination, port: machine.port, resume: resumed };
-    // The tab of a disposed view may already be showing another session.
-    await ptySpawn(sessionId, cwd, cols, rows, target, {
-      output: write,
-      history: replay,
-      exit: () => {
-        if (!disposed) useAppStore.getState().markExited(tabId);
-      },
-      link: (link) => {
-        if (!disposed) useAppStore.getState().setLink(tabId, link);
-      },
-    }).catch((error: unknown) => {
+    await ptySpawn(sessionId, cwd, cols, rows, target).catch((error: unknown) => {
+      // The tab of a disposed view may already be showing another session.
       if (!disposed) useAppStore.getState().markExited(tabId);
       throw error;
     });
@@ -122,9 +104,13 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
     if (command !== undefined) await ptyWrite(sessionId, `${command}\r`).catch(ignoreClosedSession);
     if ((!unsized || fitted) && (terminal.cols !== cols || terminal.rows !== rows)) await ptyResize(sessionId, terminal.cols, terminal.rows);
   };
-  connect().catch((error: unknown) => {
-    if (!disposed) onError(String(error));
-  });
+  connect()
+    .catch((error: unknown) => {
+      if (!disposed) onError(String(error));
+    })
+    .finally(() => {
+      if (disposed) unlisteners.splice(0).forEach((unlisten) => unlisten());
+    });
 
   let frame = 0;
   const observer = new ResizeObserver(() => {
@@ -153,6 +139,7 @@ function startSession(container: HTMLElement, tabId: string, folder: string | nu
       disposed = true;
       cancelAnimationFrame(frame);
       observer.disconnect();
+      unlisteners.splice(0).forEach((unlisten) => unlisten());
       if (spawned) release(sessionId).catch(ignoreClosedSession);
       terminal.dispose();
     },
