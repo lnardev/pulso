@@ -34,3 +34,10 @@ export function relativePath(root: string, path: string): string {
   const inside = path.startsWith(base) && separator().test(path[base.length] ?? "");
   return inside ? path.slice(base.length + 1) : path;
 }
+
+/** `path` with the home directory written as `~`; an empty `home` leaves it as it is. */
+export function homePath(home: string, path: string): string {
+  const inside = home ? relativePath(home, path) : path;
+  if (inside === path) return path;
+  return inside ? `~/${slashed(inside)}` : "~";
+}

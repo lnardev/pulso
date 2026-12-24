@@ -553,6 +553,52 @@ fn leave_changes(root: &Path) -> Result<bool, String> {
     Ok(text(root, &["rev-parse", "-q", "--verify", "refs/stash"]).ok() != before)
 }
 
+/// Whether `name` is a local branch that no worktree has checked out.
+fn is_free_branch(root: &Path, name: &str) -> Result<bool, String> {
+    let listing = text(root, &["for-each-ref", "--format=%(refname)%00%(worktreepath)", name])?;
+    // The pattern also matches branches below it, as `name/more`.
+    Ok(listing.lines().any(|line| line.split_once('\0') == Some((name, ""))))
+}
+
+/// Whether deleting `name` would leave its commits only under a detached head.
+fn only_head_keeps(root: &Path, name: &str) -> Result<bool, String> {
+    if text(root, &["symbolic-ref", "--quiet", "HEAD"]).is_ok() {
+        return Ok(false);
+    }
+    let holding = text(
+        root,
+        &["for-each-ref", "--format=%(refname)", "--contains", name, "refs/heads", "refs/remotes", "refs/tags"],
+    )?;
+    Ok(holding.lines().all(|other| other == name))
+}
+
+/// Deletes a local branch. `false` when git cannot tell that its commits are
+/// kept elsewhere, which only `force` gives up.
+pub fn delete_branch(cwd: &Path, branch: &str, force: bool) -> Result<bool, String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    check_branch_name(&root, branch)?;
+    if stash_of(&root, branch)?.is_some() {
+        return Err(format!("'{branch}' has changes left on it. Switch to it and restore them first."));
+    }
+    let name = format!("refs/heads/{branch}");
+    let free = is_free_branch(&root, &name)?;
+    if !force && free && only_head_keeps(&root, &name)? {
+        return Ok(false);
+    }
+    let flag = if force { "-D" } else { "-d" };
+    match text(&root, &["branch", "-q", flag, branch]) {
+        Ok(_) => Ok(true),
+        // A branch in use or missing is refused for that, which forcing does not change.
+        Err(_) if !force && free => Ok(false),
+        Err(refusal) => Err(refusal),
+    }
+}
+
+/// The branch checked out in `cwd`, or the short commit when none is.
+pub fn branch_of(cwd: &Path) -> Result<String, String> {
+    current_branch(&repository(cwd)?.ok_or("not a git repository")?)
+}
+
 /// Switches to `branch`, or creates it from the current commit. Git is never
 /// forced and ignored files are never written over, so local content is either
 /// carried over or the switch is refused. With `leave`, the uncommitted changes
@@ -602,6 +648,16 @@ pub fn git_branches(cwd: String) -> Result<BranchList, String> {
 #[tauri::command(async)]
 pub fn git_checkout_branch(cwd: String, branch: String, create: bool, leave: bool) -> Result<(), String> {
     checkout(Path::new(&cwd), &branch, create, leave)
+}
+
+#[tauri::command(async)]
+pub fn git_branch(cwd: String) -> Result<String, String> {
+    branch_of(Path::new(&cwd))
+}
+
+#[tauri::command(async)]
+pub fn git_delete_branch(cwd: String, branch: String, force: bool) -> Result<bool, String> {
+    delete_branch(Path::new(&cwd), &branch, force)
 }
 
 #[tauri::command(async)]
@@ -1063,6 +1119,114 @@ pub(crate) mod tests {
         let error = restore_stash(&dir).expect_err("nothing here");
 
         assert!(error.contains("nothing"), "{error}");
+    }
+
+    fn local_branches(dir: &Path) -> Vec<String> {
+        branches(dir).expect("branches").local
+    }
+
+    #[test]
+    fn a_merged_branch_is_deleted() {
+        let dir = committed("delete-merged");
+        run(&dir, &["branch", "done"]);
+
+        assert_eq!(delete_branch(&dir, "done", false), Ok(true));
+
+        assert_eq!(local_branches(&dir), ["main"]);
+    }
+
+    #[test]
+    fn a_branch_with_commits_of_its_own_goes_only_when_forced() {
+        let dir = committed("delete-unmerged");
+        run(&dir, &["switch", "-q", "-c", "work"]);
+        write(&dir, "b", "b\n");
+        commit_all(&dir);
+        run(&dir, &["switch", "-q", "main"]);
+
+        assert_eq!(delete_branch(&dir, "work", false), Ok(false));
+        assert_eq!(local_branches(&dir), ["main", "work"]);
+
+        assert_eq!(delete_branch(&dir, "work", true), Ok(true));
+        assert_eq!(local_branches(&dir), ["main"]);
+    }
+
+    /// A branch `work` with a commit of its own, seen from `main`.
+    fn with_work(name: &str) -> PathBuf {
+        let dir = committed(name);
+        run(&dir, &["switch", "-q", "-c", "work"]);
+        write(&dir, "b", "b\n");
+        commit_all(&dir);
+        run(&dir, &["switch", "-q", "main"]);
+        dir
+    }
+
+    #[test]
+    fn a_branch_ahead_of_its_upstream_is_asked_about_even_if_merged_here() {
+        let dir = with_work("delete-ahead");
+        run(&dir, &["update-ref", "refs/remotes/origin/work", "main"]);
+        run(&dir, &["config", "remote.origin.url", "."]);
+        run(&dir, &["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+        run(&dir, &["branch", "-q", "--set-upstream-to=origin/work", "work"]);
+        run(&dir, &["merge", "-q", "work"]);
+
+        assert_eq!(delete_branch(&dir, "work", false), Ok(false));
+        assert_eq!(delete_branch(&dir, "work", true), Ok(true));
+    }
+
+    #[test]
+    fn a_branch_in_use_in_another_worktree_is_refused_at_once() {
+        let dir = with_work("delete-worktree");
+        let other = empty_dir("delete-worktree-other");
+        run(&dir, &["worktree", "add", "-q", other.to_str().expect("utf-8"), "work"]);
+
+        assert!(delete_branch(&dir, "work", false).is_err());
+        assert_eq!(local_branches(&dir), ["main", "work"]);
+    }
+
+    #[test]
+    fn on_a_detached_head_commits_no_other_ref_holds_are_asked_about() {
+        let dir = with_work("delete-detached");
+        run(&dir, &["switch", "-q", "--detach", "work"]);
+
+        assert_eq!(delete_branch(&dir, "work", false), Ok(false));
+
+        run(&dir, &["tag", "kept", "work"]);
+        assert_eq!(delete_branch(&dir, "work", false), Ok(true));
+    }
+
+    #[test]
+    fn a_branch_with_changes_left_on_it_is_kept() {
+        let dir = committed("delete-stash");
+        run(&dir, &["switch", "-q", "-c", "work"]);
+        write(&dir, "a", "changed\n");
+        checkout(&dir, "main", false, true).expect("leave");
+
+        for force in [false, true] {
+            let refusal = delete_branch(&dir, "work", force).expect_err("kept");
+            assert!(refusal.contains("changes left on it"), "{refusal}");
+        }
+        assert_eq!(local_branches(&dir), ["main", "work"]);
+    }
+
+    #[test]
+    fn the_branch_of_a_folder_is_read_on_its_own() {
+        let dir = committed("one-branch");
+        assert_eq!(branch_of(&dir), Ok("main".to_string()));
+        assert!(branch_of(&empty_dir("no-repository")).is_err());
+    }
+
+    #[test]
+    fn the_branch_in_use_and_what_is_no_branch_are_never_deleted() {
+        let dir = committed("delete-refused");
+        run(&dir, &["branch", "other"]);
+
+        for name in ["main", "missing", "--all", "-D", "other main"] {
+            for force in [false, true] {
+                assert!(delete_branch(&dir, name, force).is_err(), "{name:?} {force}");
+            }
+        }
+
+        assert_eq!(local_branches(&dir), ["main", "other"]);
     }
 
     #[test]

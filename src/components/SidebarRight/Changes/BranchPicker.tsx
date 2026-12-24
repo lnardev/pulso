@@ -1,4 +1,4 @@
-import { Check, ChevronDown, GitBranch, GitBranchPlus, Search } from "lucide-react";
+import { Check, ChevronDown, GitBranch, GitBranchPlus, Search, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { since } from "../../../lib/changes";
 import type { BranchList } from "../../../lib/tauri";
@@ -6,6 +6,7 @@ import { useBranches } from "../../../lib/useBranches";
 import { useDismiss } from "../../../lib/useDismiss";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
 import { BUTTON, Modal } from "../../TerminalPane/Modal";
+import { DeleteBranch } from "./DeleteBranch";
 
 interface Props {
   root: string;
@@ -122,8 +123,11 @@ function NewBranch({ from, onCreate, onCancel }: { from: string; onCreate: (name
 export function BranchPicker({ root, current, changes, compact = false }: Props) {
   const { open, running, error, close, choose, pending, confirm, cancel, toggle } = usePicker({ root, current, changes });
   const wrapper = useRef<HTMLDivElement>(null);
-  // The question is outside the picker, so a click on it must not close the picker.
-  useDismiss(wrapper, open && pending === null, close);
+  // The branch being asked about, and how many are gone, which reads the list again.
+  const [doomed, setDoomed] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState(0);
+  // A question is outside the picker, so a click on it must not close the picker.
+  useDismiss(wrapper, open && pending === null && doomed === null, close);
   const [naming, setNaming] = useState(false);
 
   const create = (name: string): void => {
@@ -160,7 +164,19 @@ export function BranchPicker({ root, current, changes, compact = false }: Props)
       </button>
       {/* Below the header only, cut off where the view ends. */}
       {open && <div aria-hidden data-backdrop onClick={close} className="absolute inset-x-0 top-full z-[9] h-screen bg-black/50" />}
-      {open && <BranchMenu root={root} current={current} changes={changes} running={running} switchError={error} onChoose={choose} />}
+      {open && <BranchMenu key={deleted} root={root} current={current} changes={changes} running={running} switchError={error} onChoose={choose} onDelete={setDoomed} />}
+      {doomed !== null && (
+        <DeleteBranch
+          root={root}
+          branch={doomed}
+          current={current}
+          onClose={() => setDoomed(null)}
+          onDeleted={() => {
+            setDoomed(null);
+            setDeleted(deleted + 1);
+          }}
+        />
+      )}
       {naming && <NewBranch from={current} onCreate={create} onCancel={() => setNaming(false)} />}
       {pending !== null && <BringChanges branch={pending} from={current} changes={changes} onConfirm={(leave) => void confirm(leave)} onCancel={cancel} />}
     </div>
@@ -194,9 +210,10 @@ interface MenuProps extends Props {
   running: boolean;
   switchError: string | null;
   onChoose: Choose;
+  onDelete: (branch: string) => void;
 }
 
-function BranchMenu({ root, current, running, switchError, onChoose }: MenuProps) {
+function BranchMenu({ root, current, running, switchError, onChoose, onDelete }: MenuProps) {
   const [query, setQuery] = useState("");
   const { branches, error: listError } = useBranches(root);
   const error = switchError ?? listError;
@@ -214,7 +231,15 @@ function BranchMenu({ root, current, running, switchError, onChoose }: MenuProps
         </p>
       )}
       {!branches && !error && <p className="px-3 py-2 text-sm text-muted">Loading branches…</p>}
-      <BranchOptions groups={groups} updated={branches?.updated ?? {}} current={current} disabled={running} onChoose={onChoose} />
+      <BranchOptions
+        groups={groups}
+        updated={branches?.updated ?? {}}
+        current={current}
+        disabled={running}
+        deletable={(branches?.local ?? []).filter((name) => name !== current && name !== branches?.default)}
+        onChoose={onChoose}
+        onDelete={onDelete}
+      />
       {isNew && (
         <div className="p-1">
           <button type="button" disabled={running} className={ROW} onClick={() => onChoose(query, true)}>
@@ -252,10 +277,13 @@ interface OptionsProps {
   updated: Record<string, number>;
   current: string;
   disabled: boolean;
+  /** The local branches that may be deleted. */
+  deletable: string[];
   onChoose: Choose;
+  onDelete: (branch: string) => void;
 }
 
-function BranchOptions({ groups, updated, current, disabled, onChoose }: OptionsProps) {
+function BranchOptions({ groups, updated, current, disabled, deletable, onChoose, onDelete }: OptionsProps) {
   return (
     <div role="listbox" aria-label="Branches" className="max-h-72 overflow-auto p-1">
       {groups.map((group) => (
@@ -264,7 +292,21 @@ function BranchOptions({ groups, updated, current, disabled, onChoose }: Options
             {group.name}
           </p>
           {group.branches.map((name) => (
-            <BranchOption key={name} name={name} updated={updated[name]} selected={name === current} disabled={disabled} onChoose={onChoose} />
+            <div key={name} className="group/branch flex items-center">
+              <BranchOption name={name} updated={updated[name]} selected={name === current} disabled={disabled} onChoose={onChoose} />
+              {deletable.includes(name) && (
+                <button
+                  type="button"
+                  className="icon-button shrink-0 opacity-0 group-hover/branch:opacity-100 focus-visible:opacity-100 disabled:opacity-0"
+                  aria-label={`Delete branch ${name}`}
+                  title="Delete branch"
+                  disabled={disabled}
+                  onClick={() => onDelete(name)}
+                >
+                  <Trash2 size={14} aria-hidden />
+                </button>
+              )}
+            </div>
           ))}
         </div>
       ))}

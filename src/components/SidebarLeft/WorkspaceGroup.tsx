@@ -1,13 +1,13 @@
-import { Archive, ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { Archive, Plus } from "lucide-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
-import { age } from "../../lib/age";
 import { confirmAndArchive } from "../../lib/confirmAndArchive";
 import { LABELS } from "../../lib/labels";
 import { useContextMenu } from "../../lib/useContextMenu";
-import { tabLabel, type TerminalTab, useAppStore } from "../../store/useAppStore";
+import { useAppStore } from "../../store/useAppStore";
 import { NameField } from "../NameField";
 import { MachineDetails } from "./MachineDetails";
 import { MachineMenu, takeUp } from "./MachineMenu";
+import { Whereabouts } from "./Whereabouts";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 import { baseName } from "../../lib/paths";
 
@@ -20,41 +20,12 @@ function colorOf(path: string | undefined): string {
   return COLORS[sum % COLORS.length];
 }
 
-function SessionRow({ tab, now }: { tab: TerminalTab; now: number }) {
-  const active = useAppStore((state) => state.activeTabId === tab.id);
-  const selectTab = useAppStore((state) => state.selectTab);
-  const label = tabLabel(tab);
-
-  return (
-    <li className="relative pl-5">
-      {/* The branch leaves the trunk under the project's initial, at the middle of the row. */}
-      <span data-branch aria-hidden className="pointer-events-none absolute left-3 top-[18px] h-px w-3.5 bg-border" />
-      <button
-        type="button"
-        aria-current={active}
-        title={label}
-        className={`flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left text-sm ${active ? "bg-hover text-fg" : "text-muted hover:bg-hover"}`}
-        onClick={() => selectTab(tab.id)}
-      >
-        <span role="img" aria-label={tab.exited ? "Process exited" : "Running"} className="sr-only" />
-        <span className={`min-w-0 flex-1 truncate ${tab.exited ? "opacity-60" : ""}`}>{label}</span>
-        <span className="shrink-0 text-xs text-muted">{age(tab.openedAt, now)}</span>
-      </button>
-    </li>
-  );
-}
-
 interface ProjectProps {
   id: string | null;
   name: string;
   path?: string;
   /** A machine rather than a folder of this computer. */
   remote?: boolean;
-}
-
-interface RowProps extends ProjectProps {
-  open: boolean;
-  onFold: () => void;
 }
 
 /** A dot would read as the unread mark, so a label is a short bar. */
@@ -149,12 +120,16 @@ function RowAction({ id, name, remote }: { id: string; name: string; remote?: bo
   );
 }
 
-function ProjectRow({ id, name, path, remote, open, onFold }: RowProps) {
+/** A project or machine: its name and, for a folder of this computer, where it stands. */
+export function WorkspaceGroup({ id, name, path, remote }: ProjectProps) {
   const { workspace, machine, row, named, menu, renaming, close, rename } = useProjectMenu(id);
+  const active = useAppStore((state) => state.activeWorkspaceId === id);
   const selecting = useAppStore((state) => state.selection !== null);
   const [details, setDetails] = useState(false);
   const stopping = useAppStore((state) => id !== null && state.stopping.has(id));
-  const Chevron = open ? ChevronDown : ChevronRight;
+  const choose = (): void => {
+    if (!selecting) useAppStore.getState().selectWorkspace(id);
+  };
   const title = (): ReactNode => {
     if (selecting && id !== null && !remote) return <PickName id={id} name={name} />;
     if (renaming) return <NameField initial={name} label="Workspace name" onDone={named} />;
@@ -162,13 +137,13 @@ function ProjectRow({ id, name, path, remote, open, onFold }: RowProps) {
   };
 
   return (
-    <>
-      <div className="group flex items-center rounded-lg hover:bg-hover" {...(selecting ? {} : row)}>
-        {title()}
-        {id !== null && !selecting && <RowAction id={id} name={name} remote={remote} />}
-        <button type="button" className="icon-button" aria-label={`Terminals of ${name}`} aria-expanded={open} onClick={onFold}>
-          <Chevron size={14} aria-hidden />
-        </button>
+    <div role="group" aria-label={name} className="mb-1">
+      <div className={`group rounded-lg hover:bg-hover ${active ? "bg-hover" : ""}`} {...(selecting ? {} : row)}>
+        <div className="flex items-center">
+          {title()}
+          {id !== null && !selecting && <RowAction id={id} name={name} remote={remote} />}
+        </div>
+        {path !== undefined && <Whereabouts path={path} onChoose={choose} />}
       </div>
       {stopping && (
         <p role="status" className="px-7 pb-1 text-xs text-muted">
@@ -179,28 +154,6 @@ function ProjectRow({ id, name, path, remote, open, onFold }: RowProps) {
       {menu && workspace && <WorkspaceMenu workspace={workspace} at={menu} onRename={() => rename(menu.key)} onClose={close} />}
       {menu && machine && <MachineMenu machine={machine} at={menu} onDetails={() => setDetails(true)} onClose={close} />}
       {details && machine && <MachineDetails machine={machine} onClose={() => setDetails(false)} />}
-    </>
-  );
-}
-
-/** A project and, unless folded, its terminals. `id` is `null` for Home. */
-export function WorkspaceGroup({ id, name, path, remote, now }: ProjectProps & { now: number }) {
-  const tabs = useAppStore((state) => state.tabs);
-  const [open, setOpen] = useState(true);
-  const mine = tabs.filter((tab) => tab.workspaceId === id);
-
-  return (
-    <div role="group" aria-label={name} className="mb-1">
-      <ProjectRow id={id} name={name} path={path} remote={remote} open={open} onFold={() => setOpen(!open)} />
-      {open && (
-        <ul className="relative">
-          {/* Down from the initial, and ending at the branch of the last terminal (half a row, 18px, above its end). */}
-          {mine.length > 0 && <span data-trunk aria-hidden className="pointer-events-none absolute bottom-[18px] left-3 top-0 w-px bg-border" />}
-          {mine.map((tab) => (
-            <SessionRow key={tab.id} tab={tab} now={now} />
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

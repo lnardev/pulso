@@ -1,23 +1,28 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
+import { useGitStore } from "../../store/useGitStore";
 import { WorkspaceList } from "./WorkspaceList";
 
-const { confirmArchive } = vi.hoisted(() => ({
+const ipc = vi.hoisted(() => ({
   confirmArchive: vi.fn<(name: string) => Promise<boolean>>(),
+  gitBranch: vi.fn<(cwd: string) => Promise<string>>(),
+  homeDir: vi.fn<() => Promise<string>>(),
 }));
-vi.mock("../../lib/tauri", () => ({ confirmArchive }));
+vi.mock("../../lib/tauri", () => ipc);
+const { confirmArchive } = ipc;
 
 const group = (name: string) => screen.getByRole("group", { name });
 const add = () => userEvent.click(screen.getByRole("button", { name: "Add workspace" }));
 
 describe("WorkspaceList", () => {
-  afterEach(() => void vi.useRealTimers());
-
   beforeEach(() => {
     vi.clearAllMocks();
+    ipc.gitBranch.mockResolvedValue("feature/x");
+    ipc.homeDir.mockResolvedValue("/home/user");
     useAppStore.setState(useAppStore.getInitialState());
+    useGitStore.setState(useGitStore.getInitialState());
   });
 
   it("is headed Workspaces", () => {
@@ -35,45 +40,45 @@ describe("WorkspaceList", () => {
     expect(api.className).not.toBe(web.className);
   });
 
-  it("folds the terminals of a project away and back", async () => {
-    useAppStore.getState().addWorkspace("/code/api");
+  it("shows the branch and folder of each project, and none of its terminals", async () => {
+    useAppStore.getState().addWorkspace("/home/user/code/api");
     useAppStore.getState().addTab();
     render(<WorkspaceList />);
-    const fold = within(group("api")).getByRole("button", { name: "Terminals of api" });
-    expect(fold).toHaveAttribute("aria-expanded", "true");
 
-    await userEvent.click(fold);
-    expect(within(group("api")).queryByRole("button", { name: /Running/ })).not.toBeInTheDocument();
-
-    await userEvent.click(fold);
-    expect(within(group("api")).getByRole("button", { name: /Running/ })).toBeInTheDocument();
+    expect(await within(group("api")).findByText("feature/x")).toBeInTheDocument();
+    expect(await within(group("api")).findByText("~/code/api")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Terminal/ })).not.toBeInTheDocument();
   });
 
-  it("joins the terminals of a project with a line down from it and a branch to each", async () => {
+  it("leaves the branch out of a folder that is no repository", async () => {
+    ipc.gitBranch.mockRejectedValue("not a git repository");
     useAppStore.getState().addWorkspace("/code/api");
-    useAppStore.getState().addTab();
-    useAppStore.getState().addTab();
-    useAppStore.getState().addWorkspace("/code/web");
     render(<WorkspaceList />);
+    await act(async () => {});
 
-    const api = group("api");
-    expect(api.querySelectorAll("[data-trunk]")).toHaveLength(1);
-    expect(api.querySelectorAll("[data-branch]")).toHaveLength(2);
-    expect(group("web").querySelectorAll("[data-trunk]")).toHaveLength(0);
-
-    await userEvent.click(within(api).getByRole("button", { name: "Terminals of api" }));
-    expect(api.querySelectorAll("[data-trunk], [data-branch]")).toHaveLength(0);
+    expect(within(group("api")).getByText("/code/api")).toBeInTheDocument();
+    expect(within(group("api")).queryByText("feature/x")).not.toBeInTheDocument();
   });
 
-  it("says how long each terminal has been open, as time passes", () => {
-    vi.useFakeTimers();
-    useAppStore.getState().addTab();
+  it("reads the branch again when the window is back in front", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
     render(<WorkspaceList />);
-    expect(screen.getByRole("button", { name: /Terminal 1/ })).toHaveTextContent("now");
+    await screen.findByText("feature/x");
+    ipc.gitBranch.mockResolvedValue("main");
 
-    act(() => void vi.advanceTimersByTime(5 * 60_000));
+    act(() => void window.dispatchEvent(new Event("focus")));
 
-    expect(screen.getByRole("button", { name: /Terminal 1/ })).toHaveTextContent("5m");
+    expect(await screen.findByText("main")).toBeInTheDocument();
+  });
+
+  it("follows the branch of the repository in front as it changes", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    render(<WorkspaceList />);
+    await screen.findByText("feature/x");
+
+    act(() => useGitStore.setState({ cwd: "/code/api", status: { branch: "fix/y", upstream: null, ahead: 0, behind: 0, prefix: "", files: [] } }));
+
+    expect(screen.getByText("fix/y")).toBeInTheDocument();
   });
 
   it("asks to add a project", async () => {
@@ -82,19 +87,35 @@ describe("WorkspaceList", () => {
     expect(useAppStore.getState().addingProject).toBe(true);
   });
 
-  it("groups sessions under their workspace and activates the one clicked", async () => {
-    const { addTab, addWorkspace, markExited } = useAppStore.getState();
-    addTab();
-    addWorkspace("/code/api");
-    addTab();
-    markExited(useAppStore.getState().tabs[1].id);
+  it("does not put a status read earlier over the branch just read", async () => {
+    useGitStore.setState({ cwd: "/code/api", status: { branch: "old", upstream: null, ahead: 0, behind: 0, prefix: "", files: [] } });
+    useAppStore.getState().addWorkspace("/code/api");
     render(<WorkspaceList />);
 
-    expect(within(group("api")).getByRole("img", { name: "Process exited" })).toBeInTheDocument();
-    await userEvent.click(within(group("Home")).getByRole("button", { name: /Terminal 1/ }));
+    expect(await screen.findByText("feature/x")).toBeInTheDocument();
+    expect(screen.queryByText("old")).not.toBeInTheDocument();
+  });
 
-    expect(useAppStore.getState().activeWorkspaceId).toBeNull();
-    expect(useAppStore.getState().activeTabId).toBe(useAppStore.getState().tabs[0].id);
+  it("chooses a project from its folder line too", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addWorkspace("/code/web");
+    render(<WorkspaceList />);
+
+    await userEvent.click(within(group("api")).getByText("/code/api"));
+
+    expect(useAppStore.getState().activeWorkspaceId).toBe(useAppStore.getState().workspaces[0].id);
+  });
+
+  it("reads the branches again when another project is chosen", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addWorkspace("/code/web");
+    render(<WorkspaceList />);
+    await act(async () => {});
+    ipc.gitBranch.mockClear();
+
+    await userEvent.click(within(group("api")).getByRole("button", { name: "api" }));
+
+    expect(ipc.gitBranch.mock.calls.map(([path]) => path).sort()).toEqual(["/code/api", "/code/web"]);
   });
 
   it("shows the notices of failed actions", () => {
@@ -111,6 +132,8 @@ describe("archiving a workspace", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAppStore.setState(useAppStore.getInitialState());
+    ipc.gitBranch.mockResolvedValue("feature/x");
+    ipc.homeDir.mockResolvedValue("/home/user");
     useAppStore.getState().addWorkspace("/code/api");
     useAppStore.getState().addTab();
   });

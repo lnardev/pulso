@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useGitStore } from "../../../store/useGitStore";
 import { BranchPicker } from "./BranchPicker";
 
-const ipc = vi.hoisted(() => ({ gitBranches: vi.fn(), gitCheckoutBranch: vi.fn(), gitStatus: vi.fn(async () => null) }));
+const ipc = vi.hoisted(() => ({ gitBranches: vi.fn(), gitCheckoutBranch: vi.fn(), gitDeleteBranch: vi.fn(), gitStatus: vi.fn(async () => null) }));
 vi.mock("../../../lib/tauri", () => ipc);
 
 const names = () => screen.queryAllByRole("option").map((option) => option.querySelector("[data-branch]")?.textContent);
@@ -288,5 +288,95 @@ describe("BranchPicker", () => {
 
       expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
     });
+  });
+});
+
+describe("BranchPicker deleting a branch", () => {
+  const remove = (name: string) => screen.queryByRole("button", { name: `Delete branch ${name}` });
+  const dialog = () => screen.queryByRole("dialog");
+  const press = (name: string) => userEvent.click(screen.getByRole("button", { name }));
+  const ask = async () => {
+    await open();
+    await press("Delete branch feature/x");
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useGitStore.setState(useGitStore.getInitialState());
+    ipc.gitBranches.mockResolvedValue(list());
+    ipc.gitDeleteBranch.mockResolvedValue(true);
+  });
+
+  it("is offered for a local branch other than the current and the main one", async () => {
+    ipc.gitBranches.mockResolvedValue(list({ local: ["feature/x", "main", "trunk"], default: "trunk" }));
+    await open();
+
+    expect(remove("feature/x")).toBeInTheDocument();
+    expect(remove("main")).not.toBeInTheDocument();
+    expect(remove("trunk")).not.toBeInTheDocument();
+    expect(remove("origin/topic")).not.toBeInTheDocument();
+  });
+
+  it("asks first, and cancelling deletes nothing", async () => {
+    await ask();
+    expect(dialog()).toHaveTextContent("feature/x");
+
+    await press("Cancel");
+
+    expect(dialog()).not.toBeInTheDocument();
+    expect(ipc.gitDeleteBranch).not.toHaveBeenCalled();
+  });
+
+  it("deletes it once confirmed and reads the list again", async () => {
+    await ask();
+    ipc.gitBranches.mockResolvedValue(list({ local: ["main"] }));
+
+    await press("Delete");
+
+    expect(ipc.gitDeleteBranch.mock.calls).toEqual([["/code/api", "feature/x", false]]);
+    expect(dialog()).not.toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "main" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "feature/x" })).not.toBeInTheDocument();
+  });
+
+  it("asks again before losing commits that are not merged", async () => {
+    ipc.gitDeleteBranch.mockResolvedValueOnce(false);
+    await ask();
+
+    await press("Delete");
+    expect(dialog()).toHaveTextContent("not merged");
+
+    await press("Delete anyway");
+    expect(ipc.gitDeleteBranch.mock.calls.at(-1)).toEqual(["/code/api", "feature/x", true]);
+    expect(dialog()).not.toBeInTheDocument();
+  });
+
+  it("does not force it with the second click of a double click", async () => {
+    ipc.gitDeleteBranch.mockResolvedValueOnce(false);
+    await ask();
+
+    await userEvent.dblClick(screen.getByRole("button", { name: "Delete" }));
+
+    expect(ipc.gitDeleteBranch.mock.calls).toEqual([["/code/api", "feature/x", false]]);
+    expect(dialog()).toHaveTextContent("not merged");
+  });
+
+  it("leaves the keyboard on Cancel for the second question", async () => {
+    ipc.gitDeleteBranch.mockResolvedValueOnce(false);
+    await ask();
+
+    await press("Delete");
+
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
+  it("says why git would not delete it", async () => {
+    ipc.gitDeleteBranch.mockRejectedValue("used by worktree");
+    await ask();
+
+    await press("Delete");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("used by worktree");
+    expect(dialog()).toBeInTheDocument();
   });
 });

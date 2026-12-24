@@ -3,6 +3,7 @@ import { EditorState, Prec, type Range, StateEffect, StateField } from "@codemir
 import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import type { Token } from "../../lib/highlight";
+import { useColorWait } from "../../lib/useColorWait";
 import { useColoring } from "../../lib/useColoring";
 import type { Position } from "./CodeView";
 import { paintFile } from "./paintFile";
@@ -76,6 +77,9 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
   const [snapshot, setSnapshot] = useState(initial);
   const timer = useRef<number | undefined>(undefined);
   const coloring = useColoring(paintFile, snapshot, path);
+  // Set once the colours are on the editor, a moment after they arrive.
+  const [painted, setPainted] = useState(false);
+  const held = useColorWait(painted);
   const recolor = (text: string): void => {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setSnapshot(text), RECOLOR_AFTER_MS);
@@ -88,7 +92,9 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
     const editor = view.current;
     if (!editor || !coloring) return;
     // Text typed since then is coloured by the next round.
-    if (editor.state.sliceDoc() === snapshot) editor.dispatch({ effects: setColors.of(coloring.lines) });
+    if (editor.state.sliceDoc() !== snapshot) return;
+    editor.dispatch({ effects: setColors.of(coloring.lines) });
+    setPainted(true);
   }, [coloring, snapshot]);
 
   useEffect(() => {
@@ -155,5 +161,5 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
     // `initial` is only the starting text.
   }, []);
 
-  return <div ref={host} className="min-h-0 flex-1 overflow-hidden bg-bg font-mono code-text text-fg" />;
+  return <div ref={host} className={`min-h-0 flex-1 overflow-hidden bg-bg font-mono code-text text-fg ${held ? "opacity-0" : ""}`} />;
 }
