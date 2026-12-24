@@ -1,6 +1,7 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useBranchRequest } from "../../store/useBranchRequest";
 import { useAppStore } from "../../store/useAppStore";
 import { useGitStore } from "../../store/useGitStore";
 import { WorkspaceList } from "./WorkspaceList";
@@ -9,6 +10,7 @@ const ipc = vi.hoisted(() => ({
   confirmArchive: vi.fn<(name: string) => Promise<boolean>>(),
   gitBranch: vi.fn<(cwd: string) => Promise<string>>(),
   homeDir: vi.fn<() => Promise<string>>(),
+  prCurrent: vi.fn(),
 }));
 vi.mock("../../lib/tauri", () => ipc);
 const { confirmArchive } = ipc;
@@ -23,6 +25,49 @@ describe("WorkspaceList", () => {
     ipc.homeDir.mockResolvedValue("/home/user");
     useAppStore.setState(useAppStore.getInitialState());
     useGitStore.setState(useGitStore.getInitialState());
+    useBranchRequest.setState(useBranchRequest.getInitialState());
+    ipc.prCurrent.mockResolvedValue({ provider: "github", request: null });
+  });
+
+  const request = (state: "open" | "merged" | "closed", draft = false) => ({ provider: "github", request: { number: 61, title: "t", state, draft, url: "u", base: "main", checks: null } });
+
+  it.each([
+    ["open", false, "Pull request #61, open"],
+    ["open", true, "Pull request #61, draft"],
+    ["merged", false, "Pull request #61, merged"],
+    ["closed", false, "Pull request #61, closed"],
+  ] as const)("marks a project whose request is %s (draft: %s)", async (state, draft, label) => {
+    ipc.prCurrent.mockResolvedValue(request(state, draft));
+    useAppStore.getState().addWorkspace("/code/api");
+    render(<WorkspaceList />);
+
+    expect(await within(group("api")).findByRole("img", { name: label })).toBeInTheDocument();
+  });
+
+  it("does not ask for the request of the main branch", async () => {
+    ipc.gitBranch.mockResolvedValue("main");
+    useAppStore.getState().addWorkspace("/code/api");
+    render(<WorkspaceList />);
+    await within(group("api")).findByText("main");
+
+    expect(ipc.prCurrent).not.toHaveBeenCalled();
+  });
+
+  it("asks for the request again on coming back to the window, but not within five minutes", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    ipc.prCurrent.mockResolvedValue(request("open"));
+    useAppStore.getState().addWorkspace("/code/api");
+    render(<WorkspaceList />);
+    await within(group("api")).findByRole("img", { name: "Pull request #61, open" });
+
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(ipc.prCurrent).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(1_000_000 + 5 * 60_000);
+    ipc.prCurrent.mockResolvedValue(request("merged"));
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(await within(group("api")).findByRole("img", { name: "Pull request #61, merged" })).toBeInTheDocument();
+    now.mockRestore();
   });
 
   it("is headed Workspaces", () => {

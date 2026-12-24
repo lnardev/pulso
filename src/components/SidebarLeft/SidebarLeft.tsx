@@ -16,8 +16,11 @@ export function SidebarLeft() {
       </div>
       <WorkspaceList />
       <AgentList />
-      <UpdateCard />
-      <Footer />
+      {/* Stays at the bottom with every section folded. */}
+      <div className="mt-auto shrink-0">
+        <UpdateCard />
+        <Footer />
+      </div>
       {adding && <AddProjectDialog onClose={() => useAppStore.getState().setAddingProject(false)} />}
     </section>
   );

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { homePath } from "../../lib/paths";
 import { homeDir } from "../../lib/tauri";
 import { useBranch } from "../../lib/useBranch";
+import { RequestMark } from "./RequestMark";
 
 /** The home directory, empty until it is known. */
 function useHome(): string {
@@ -25,6 +26,7 @@ export function Whereabouts({ path, onChoose }: { path: string; onChoose: () => 
         <p className="flex items-center gap-1.5" title={branch}>
           <GitBranch size={10} aria-hidden className="shrink-0" />
           <span className="truncate">{branch}</span>
+          <RequestMark path={path} branch={branch} />
         </p>
       )}
       <p className="flex items-center gap-1.5">

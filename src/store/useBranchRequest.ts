@@ -15,12 +15,16 @@ interface BranchRequests {
   reads: Readonly<Record<string, BranchRequest>>;
   /** How many times each one has been asked for, so that only the latest answer is kept. */
   asked: Readonly<Record<string, number>>;
+  /** When each one was asked for last, in milliseconds. */
+  askedAt: Readonly<Record<string, number>>;
   /** By folder, the branch asked about last. */
   current: Readonly<Record<string, string>>;
   /** Asks only when the folder has moved to another branch. */
   load: (root: string, branch: string) => void;
   /** Asks again; the last answer stays on show meanwhile. */
   reload: (root: string, branch: string) => Promise<void>;
+  /** Asks again only when the last answer is old, however many ask for it. */
+  refresh: (root: string, branch: string) => void;
 }
 
 async function ask(root: string): Promise<BranchRequest> {
@@ -31,9 +35,13 @@ async function ask(root: string): Promise<BranchRequest> {
   }
 }
 
+/** The least time before the service is asked again on coming back to the window. */
+const STALE_MS = 5 * 60_000;
+
 export const useBranchRequest = create<BranchRequests>()((set, get) => ({
   reads: {},
   asked: {},
+  askedAt: {},
   current: {},
   load: (root, branch) => {
     if (get().current[root] !== branch) void get().reload(root, branch);
@@ -41,8 +49,14 @@ export const useBranchRequest = create<BranchRequests>()((set, get) => ({
   reload: async (root, branch) => {
     const key = requestKey(root, branch);
     const turn = (get().asked[key] ?? 0) + 1;
-    set({ asked: { ...get().asked, [key]: turn }, current: { ...get().current, [root]: branch } });
+    set({ asked: { ...get().asked, [key]: turn }, askedAt: { ...get().askedAt, [key]: Date.now() }, current: { ...get().current, [root]: branch } });
     const read = await ask(root);
-    if (get().asked[key] === turn) set({ reads: { ...get().reads, [key]: read } });
+    if (get().asked[key] !== turn) return;
+    // A failure says nothing about the request, so what was known of it stays.
+    const view = read.view ?? get().reads[key]?.view ?? null;
+    set({ reads: { ...get().reads, [key]: { view, error: read.error } } });
+  },
+  refresh: (root, branch) => {
+    if (Date.now() - (get().askedAt[requestKey(root, branch)] ?? 0) >= STALE_MS) void get().reload(root, branch);
   },
 }));
