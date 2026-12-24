@@ -1,21 +1,27 @@
 import { Plus } from "lucide-react";
 import type { Workspace } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
+import { SectionHeading, useFolded } from "./SectionHeading";
 import { SelectionBar } from "./SelectionBar";
 import { WorkspaceGroup } from "./WorkspaceGroup";
 
 /** The title of the list, its add button and what went wrong last. */
-function Heading() {
+function Heading({ count }: { count: number }) {
   const notice = useAppStore((state) => state.notice);
+  const [folded, toggle] = useFolded("workspaces");
+  const add = (): void => {
+    // What is added must not stay out of sight.
+    if (folded) toggle();
+    useAppStore.getState().setAddingProject(true);
+  };
 
   return (
     <>
-      <div className="flex items-center justify-between py-1 pl-1">
-        <h2 className="text-xs text-muted">Workspaces</h2>
-        <button type="button" className="icon-button" aria-label="Add workspace" title="Add workspace" onClick={() => useAppStore.getState().setAddingProject(true)}>
+      <SectionHeading section="workspaces" title="Workspaces" count={count}>
+        <button type="button" className="icon-button" aria-label="Add workspace" title="Add workspace" onClick={add}>
           <Plus size={14} aria-hidden />
         </button>
-      </div>
+      </SectionHeading>
       {notice && (
         <p role="alert" className="select-text px-1 pb-2 text-xs text-red-400">
           {notice}
@@ -30,31 +36,30 @@ export function WorkspaceList() {
   const tabs = useAppStore((state) => state.tabs);
   const selection = useAppStore((state) => state.selection);
   const machines = useAppStore((state) => state.machines);
+  const [pinnedFolded] = useFolded("pinned");
+  const [othersFolded] = useFolded("workspaces");
+  const [machinesFolded] = useFolded("machines");
   const visible = workspaces.filter((workspace) => !workspace.archived);
   const showHome = visible.length === 0 || tabs.some((tab) => tab.workspaceId === null);
   const pinned = visible.filter((workspace) => workspace.pinned);
+  const others = visible.filter((workspace) => !workspace.pinned);
   const group = ({ id, name, path }: Workspace) => <WorkspaceGroup key={id} id={id} name={name} path={path} />;
   // One list, so a project that is pinned moves without being mounted again.
   const rows = [
-    pinned.length > 0 && (
-      <h2 key="pinned" className="py-1 pl-1 text-xs text-muted">
-        Pinned
-      </h2>
-    ),
-    ...pinned.map(group),
-    <Heading key="heading" />,
-    ...visible.filter((workspace) => !workspace.pinned).map(group),
+    pinned.length > 0 && <SectionHeading key="pinned" section="pinned" title="Pinned" count={pinned.length} />,
+    ...(pinnedFolded ? [] : pinned.map(group)),
+    <Heading key="heading" count={others.length} />,
+    ...(othersFolded ? [] : others.map(group)),
   ];
+  const allFolded = othersFolded && (pinned.length === 0 || pinnedFolded) && (machines.length === 0 || machinesFolded);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-2">
+    <div className={`overflow-y-auto px-2 ${allFolded ? "shrink-0" : "min-h-0 flex-1"}`}>
       {selection && <SelectionBar picked={visible.filter((workspace) => selection.includes(workspace.id))} />}
       {rows}
-      {showHome && <WorkspaceGroup id={null} name="Home" />}
-      {machines.length > 0 && <h2 className="py-1 pl-1 text-xs text-muted">Machines</h2>}
-      {machines.map(({ id, name }) => (
-        <WorkspaceGroup key={id} id={id} name={name} remote />
-      ))}
+      {showHome && !othersFolded && <WorkspaceGroup id={null} name="Home" />}
+      {machines.length > 0 && <SectionHeading section="machines" title="Machines" count={machines.length} />}
+      {!machinesFolded && machines.map(({ id, name }) => <WorkspaceGroup key={id} id={id} name={name} remote />)}
     </div>
   );
 }

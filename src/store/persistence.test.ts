@@ -70,11 +70,11 @@ describe("config sync", () => {
   it("reads the saved preferences and writes their changes", async () => {
     configLoad.mockResolvedValue({ ...saved, preferences: { optionKey: "alt" } });
     const stop = await startConfigSync();
-    expect(useAppStore.getState().preferences).toEqual({ optionKey: "alt", playSounds: true, filesInPulso: true });
+    expect(useAppStore.getState().preferences).toEqual({ optionKey: "alt", playSounds: true, filesInPulso: true, foldedSections: [] });
 
     useAppStore.getState().setPreferences({ playSounds: false });
 
-    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ preferences: { optionKey: "alt", playSounds: false, filesInPulso: true } }));
+    expect(configSave).toHaveBeenCalledWith(expect.objectContaining({ preferences: { optionKey: "alt", playSounds: false, filesInPulso: true, foldedSections: [] } }));
     stop();
   });
 

@@ -23,7 +23,7 @@ describe("AgentList", () => {
 
     expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
     expect(screen.getByText("Agents show up here once they are running in a terminal.")).toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
   });
 
   it("names each agent by workspace with its state, and goes to its terminal", async () => {
@@ -77,7 +77,7 @@ describe("AgentList", () => {
 
     act(() => state().closeTab(tab));
 
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
     expect(screen.getByText(/Agents show up here/)).toBeInTheDocument();
   });
 });

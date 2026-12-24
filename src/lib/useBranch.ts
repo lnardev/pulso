@@ -3,6 +3,17 @@ import { useAppStore } from "../store/useAppStore";
 import { useGitStore } from "../store/useGitStore";
 import { gitBranch } from "./tauri";
 
+/** The reads under way, so that all who ask about a folder at once share one. */
+const reading = new Map<string, Promise<string>>();
+
+function readBranch(path: string): Promise<string> {
+  const under = reading.get(path);
+  if (under) return under;
+  const read = gitBranch(path).finally(() => reading.delete(path));
+  reading.set(path, read);
+  return read;
+}
+
 /** The branch checked out in `path`, `null` outside a repository. Read without polling. */
 export function useBranch(path: string): string | null {
   // Choosing another project is when its branch, and that of the one left, may be out of date.
@@ -24,7 +35,7 @@ export function useBranch(path: string): string | null {
     const keep = (branch: string | null): void => {
       if (current) setRead(branch);
     };
-    const look = (): void => void gitBranch(path).then(keep, () => keep(null));
+    const look = (): void => void readBranch(path).then(keep, () => keep(null));
     look();
     window.addEventListener("focus", look);
     return () => {
