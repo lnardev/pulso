@@ -74,6 +74,16 @@ describe("ChangesView", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it("opens a file in conflict from the top of the repository when the project is a folder inside it", async () => {
+    useAppStore.setState({ workspaces: [{ id: "w", name: "app", path: "/code/repo/app", archived: false }], activeWorkspaceId: "w" });
+    ipc.gitStatus.mockResolvedValue({ ...status([{ path: "app/x.ts", oldPath: null, kind: "conflicted", staged: null, unstaged: { added: null, removed: null } }]), prefix: "app/" });
+    render(<ChangesView root="/code/repo/app" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
+
+    await userEvent.click(await row(/x\.ts/));
+
+    expect(useAppStore.getState().shownFile).toBe("/code/repo/app/x.ts");
+  });
+
   it("offers to abort a merge under way, once confirmed", async () => {
     ipc.gitStatus.mockResolvedValue({ ...status(files), merging: true });
     render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);

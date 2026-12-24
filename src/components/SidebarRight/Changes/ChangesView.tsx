@@ -155,7 +155,9 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
   /** A file in conflict is solved in the editor; any other shows its diff. */
   const select = (path: string): void => {
     if (status.files.find((file) => file.path === path)?.kind !== "conflicted") return onOpen(path, filter);
-    const whole = `${root}/${path}`;
+    // Git writes paths from the top of the repository, which may be above this folder.
+    const folder = `${root}/`;
+    const whole = `${folder.slice(0, folder.length - status.prefix.length)}${path}`;
     useAppStore.getState().openFile(whole);
     useAppStore.getState().setFileSource(whole, true);
   };
