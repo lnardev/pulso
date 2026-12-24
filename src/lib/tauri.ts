@@ -266,7 +266,7 @@ export const confirmDiscard = (what: string): Promise<boolean> =>
   confirm(`Discard the changes in ${what}? Edits to tracked files cannot be undone; new files go to the Trash.`, { title: "Discard changes", kind: "warning" });
 
 export const confirmAbortMerge = (): Promise<boolean> =>
-  confirm("Abort the merge? The branch goes back to how it was before it, and the conflicts you solved are lost.", { title: "Abort merge", kind: "warning" });
+  confirm("Abort the merge? The branch goes back to how it was before it, and what you did during it is lost: solved conflicts and staged changes, new files included.", { title: "Abort merge", kind: "warning" });
 
 export const gitAbortMerge = (cwd: string): Promise<string> => invoke("git_abort_merge", { cwd });
 

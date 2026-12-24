@@ -106,8 +106,7 @@ pub(crate) fn text(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// The repository's root and where `cwd` is inside it, as `app/`; `None` outside one.
-/// The root of the repository, where `cwd` is inside it, and its git folder.
+/// The repository's root, where `cwd` is inside it, as `app/`, and its git folder; `None` outside one.
 fn located(cwd: &Path) -> Result<Option<(PathBuf, String, PathBuf)>, String> {
     match text(cwd, &["rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix"]) {
         Ok(said) => {
