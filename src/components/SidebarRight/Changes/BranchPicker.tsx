@@ -141,7 +141,7 @@ export function BranchPicker({ root, current, changes, compact = false }: Props)
         type="button"
         aria-label={`Branch ${current}`}
         aria-expanded={open}
-        className="flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-0.5 font-mono hover:bg-hover"
+        className="flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-0.5 font-mono text-xs hover:bg-hover"
         onClick={toggle}
       >
         <GitBranch size={12} aria-hidden className="shrink-0" />
