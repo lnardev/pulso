@@ -14,7 +14,12 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize}
 const FALLBACK_SHELL: &str = "/bin/sh";
 #[cfg(windows)]
 const FALLBACK_SHELL: &str = "cmd.exe";
-const CHILD_POLL: Duration = Duration::from_millis(50);
+/// The end of the output tells when a shell ends. Looking is the fallback, for a
+/// job that keeps the terminal open. Windows may never close the output.
+const CHILD_POLL: Duration = Duration::from_millis(if cfg!(windows) { 250 } else { 1000 });
+/// The output closes a moment before the shell can be reaped.
+const REAP_POLL: Duration = Duration::from_millis(5);
+const REAP_LOOKS: u32 = 100;
 const OUTPUT_DRAIN: Duration = Duration::from_millis(500);
 const READ_SIZE: usize = 8 * 1024;
 const QUEUED_READS: usize = 64;
@@ -112,18 +117,34 @@ impl Flow {
     }
 }
 
+/// What wakes the thread that waits for a shell.
+enum Wake {
+    /// The session was dropped: end the shell.
+    Close,
+    OutputEnded,
+}
+
+struct ChildPoll(Duration);
+
+impl Default for ChildPoll {
+    fn default() -> Self {
+        Self(CHILD_POLL)
+    }
+}
+
 struct Session {
     generation: u64,
     master: Box<dyn MasterPty + Send>,
     input: Sender<Vec<u8>>,
-    /// Dropping it tells the supervisor thread to kill the shell.
-    _alive: Sender<()>,
+    supervisor: Sender<Wake>,
     flow: Arc<Flow>,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         self.flow.close();
+        // Fails once the shell has ended, when there is nothing to kill.
+        let _ = self.supervisor.send(Wake::Close);
     }
 }
 
@@ -155,6 +176,7 @@ pub struct Launch<'a> {
 pub struct Sessions {
     open: Registry,
     next_generation: AtomicU64,
+    child_poll: ChildPoll,
 }
 
 impl Sessions {
@@ -207,24 +229,29 @@ impl Sessions {
         if let Some(notice) = launch.notice {
             sink.output(notice.into_bytes());
         }
-        let drained = stream_output(reader, Arc::clone(&sink), Arc::clone(&flow));
+        let (supervisor, wakes) = channel();
+        let drained = stream_output(
+            reader,
+            Arc::clone(&sink),
+            Arc::clone(&flow),
+            supervisor.clone(),
+        );
 
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
-        let (alive, alive_signal) = channel();
         sessions.insert(
             id.to_string(),
             Session {
                 generation,
                 master: pty.master,
                 input,
-                _alive: alive,
+                supervisor,
                 flow: Arc::clone(&flow),
             },
         );
 
         let registry = Arc::clone(&self.open);
         let id = id.to_string();
-        supervise(child, alive_signal, drained, flow, move || {
+        supervise(child, wakes, self.child_poll.0, drained, flow, move || {
             let mut sessions = lock(&registry);
             if sessions
                 .get(&id)
@@ -401,6 +428,7 @@ fn stream_output(
     mut reader: Box<dyn Read + Send>,
     sink: Arc<dyn PtySink>,
     flow: Arc<Flow>,
+    supervisor: Sender<Wake>,
 ) -> Receiver<()> {
     let (chunks, pending) = sync_channel::<Vec<u8>>(QUEUED_READS);
     thread::spawn(move || {
@@ -410,6 +438,8 @@ fn stream_output(
                 break;
             }
         }
+        // Nobody is waiting once the shell has been reaped.
+        let _ = supervisor.send(Wake::OutputEnded);
     });
 
     let (drained, drain_signal) = channel::<()>();
@@ -422,13 +452,21 @@ fn stream_output(
 
 fn supervise(
     mut child: Box<dyn Child + Send + Sync>,
-    alive: Receiver<()>,
+    wakes: Receiver<Wake>,
+    child_poll: Duration,
     drained: Receiver<()>,
     flow: Arc<Flow>,
     on_exit: impl FnOnce() + Send + 'static,
 ) {
     thread::spawn(move || {
-        while let Err(RecvTimeoutError::Timeout) = alive.recv_timeout(CHILD_POLL) {
+        let mut hurried = 0;
+        loop {
+            let pause = if hurried > 0 { REAP_POLL } else { child_poll };
+            match wakes.recv_timeout(pause) {
+                Ok(Wake::Close) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(Wake::OutputEnded) => hurried = REAP_LOOKS,
+                Err(RecvTimeoutError::Timeout) => hurried = hurried.saturating_sub(1),
+            }
             if !matches!(child.try_wait(), Ok(None)) {
                 break;
             }
@@ -566,6 +604,94 @@ mod tests {
                 Err(error) => panic!("output thread still alive: {error}"),
             }
         }
+    }
+
+    /// The end has to be noticed by what the terminal says, not by looking.
+    fn rarely_looking() -> Sessions {
+        Sessions {
+            child_poll: ChildPoll(Duration::from_secs(60)),
+            ..Sessions::default()
+        }
+    }
+
+    #[test]
+    fn a_shell_that_ends_is_announced_without_waiting_to_look() {
+        let sessions = rarely_looking();
+        let events = start(&sessions, "a");
+
+        sessions.write("a", "exit\n").expect("write");
+
+        wait_for_exit(&events);
+        assert_eq!(sessions.write("a", "x"), Err("unknown session".into()));
+    }
+
+    #[test]
+    fn a_shell_that_only_closes_its_terminal_stays_until_killed() {
+        let sessions = Sessions::default();
+        let events = start(&sessions, "a");
+
+        sessions
+            .write(
+                "a",
+                "exec sh -c 'exec >/dev/null 2>&1 </dev/null; exec sleep 30'\n",
+            )
+            .expect("write");
+
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        while let Ok(event) =
+            events.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            assert!(
+                matches!(event, Event::Output(_)),
+                "the shell was taken for ended"
+            );
+        }
+        sessions.kill("a").expect("still there");
+        wait_for_exit(&events);
+    }
+
+    #[test]
+    fn a_shell_that_leaves_a_job_behind_is_still_announced() {
+        let sessions = Sessions::default();
+        let events = start(&sessions, "a");
+
+        sessions
+            .write("a", "trap '' HUP; sleep 8 & exit\n")
+            .expect("write");
+
+        wait_for_exit(&events);
+    }
+
+    /// Some systems never close the output while a job holds the terminal.
+    #[test]
+    fn an_end_the_output_does_not_tell_is_found_by_looking() {
+        let child = std::process::Command::new("true").spawn().expect("spawn");
+        let (_supervisor, wakes) = channel();
+        let (_, drained) = channel::<()>();
+        let (ended, end) = channel();
+
+        supervise(
+            Box::new(child),
+            wakes,
+            Duration::from_millis(10),
+            drained,
+            Arc::default(),
+            move || {
+                let _ = ended.send(());
+            },
+        );
+
+        assert_eq!(end.recv_timeout(TIMEOUT), Ok(()));
+    }
+
+    #[test]
+    fn a_kill_does_not_wait_to_look() {
+        let sessions = rarely_looking();
+        let events = start(&sessions, "a");
+
+        sessions.kill("a").expect("kill");
+
+        wait_for_exit(&events);
     }
 
     #[test]
