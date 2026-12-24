@@ -51,15 +51,58 @@ describe("XtermView resizing", () => {
 describe("XtermView flow control", () => {
   beforeEach(resetTerminalMocks);
 
-  it("acknowledges output only once the terminal has processed it", async () => {
-    render(<XtermView tabId="t1" cwd={null} active />);
+  const open = async () => {
+    const view = render(<XtermView tabId="t1" cwd={null} active />);
     await waitFor(() => expect(ipc.ptySpawn).toHaveBeenCalled());
+    return { view, terminal: FakeTerminal.instances[0], sessionId: ipc.ptySpawn.mock.calls[0][0] };
+  };
+  const receive = (length: number) => act(() => ipc.outputHandlers[0](new Uint8Array(length)));
+  const process = (terminal: FakeTerminal) => act(() => terminal.pendingWrites.splice(0).forEach((done) => done()));
 
-    act(() => ipc.outputHandlers[0](new Uint8Array([108, 115, 10])));
+  it("acknowledges processed output in one go once 32 KB have gathered", async () => {
+    const { terminal, sessionId } = await open();
+
+    for (let batch = 0; batch < 100; batch += 1) receive(100);
+    process(terminal);
     expect(ipc.ptyAck).not.toHaveBeenCalled();
 
-    act(() => FakeTerminal.instances[0].pendingWrites[0]());
-    expect(ipc.ptyAck).toHaveBeenCalledWith(ipc.onPtyOutput.mock.calls[0][0], 3);
+    receive(30_000);
+    expect(ipc.ptyAck).not.toHaveBeenCalled();
+    process(terminal);
+
+    expect(ipc.ptyAck.mock.calls).toEqual([[sessionId, 40_000]]);
+  });
+
+  it("starts counting again after a reconnection replays the history", async () => {
+    const { terminal, sessionId } = await open();
+    receive(20_000);
+    process(terminal);
+
+    act(() => ipc.historyHandlers[0](new Uint8Array(5)));
+    receive(20_000);
+    process(terminal);
+    expect(ipc.ptyAck).not.toHaveBeenCalled();
+
+    receive(20_000);
+    process(terminal);
+    expect(ipc.ptyAck.mock.calls).toEqual([[sessionId, 40_000]]);
+  });
+
+  it("writes nothing to the terminal of a closed view", async () => {
+    const { view, terminal } = await open();
+    view.unmount();
+
+    receive(3);
+    act(() => ipc.historyHandlers[0](new Uint8Array(3)));
+
+    expect(terminal.written).toEqual([]);
+  });
+
+  it("starts no shell for a view closed at once", async () => {
+    render(<XtermView tabId="t1" cwd="/code" active />).unmount();
+    await act(async () => {});
+
+    expect(ipc.ptySpawn).not.toHaveBeenCalled();
   });
 });
 

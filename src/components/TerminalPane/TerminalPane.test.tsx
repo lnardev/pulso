@@ -23,20 +23,21 @@ describe("TerminalPane", () => {
   it("starts a shell in the home directory", async () => {
     render(<TerminalPane />);
     await spawned();
-    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/home/user", 80, 24, null);
-    const [sessionId] = ipc.onPtyOutput.mock.calls[0];
+    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/home/user", 80, 24, null, expect.anything());
+    const [sessionId] = ipc.ptySpawn.mock.calls[0];
     expect(useAppStore.getState().tabs[0].sessionId).toBe(sessionId);
   });
 
-  it("kills the session and unsubscribes when the last tab closes, then offers a new one", async () => {
+  it("kills the session and stops listening when the last tab closes, then offers a new one", async () => {
     const user = userEvent.setup();
     render(<TerminalPane />);
     await spawned();
 
     await user.click(screen.getByRole("button", { name: "Close Terminal 1" }));
 
-    expect(ipc.ptyKill).toHaveBeenCalledWith(ipc.onPtyOutput.mock.calls[0].at(0));
-    expect(ipc.unlisten).toHaveBeenCalledTimes(4);
+    expect(ipc.ptyKill).toHaveBeenCalledWith(ipc.ptySpawn.mock.calls[0][0]);
+    act(() => ipc.outputHandlers[0](new Uint8Array([36])));
+    expect(FakeTerminal.instances[0].written).toEqual([]);
     expect(useAppStore.getState().activeTabId).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "New terminal" }));
@@ -78,7 +79,7 @@ describe("TerminalPane with workspaces", () => {
   it("starts the shell in the workspace folder and names it in the header", async () => {
     render(<TerminalPane />);
     await spawned();
-    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/code/api", 80, 24, null);
+    expect(ipc.ptySpawn).toHaveBeenCalledWith(expect.any(String), "/code/api", 80, 24, null, expect.anything());
     expect(screen.getByRole("banner")).toHaveTextContent("Terminal 1");
     expect(screen.getByRole("button", { name: "Open in VS Code" })).toBeInTheDocument();
   });

@@ -1,15 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitCheckoutBranch, gitDiff, gitRestoreStash, gitStashed, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyHistory, onPtyOutput, projectClone, projectCreate, projectFolders, machineSessions, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
+import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitCheckoutBranch, gitDiff, gitRestoreStash, gitStashed, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, projectClone, projectCreate, projectFolders, machineSessions, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite, type PtyHandlers } from "./tauri";
 
 const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke,
+  Channel: class {
+    constructor(readonly onmessage: (message: unknown) => void) {}
+  },
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 
 describe("PTY IPC contract", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it.each([
-    [() => ptySpawn("s1", "/work", 80, 24, null), "pty_spawn", { sessionId: "s1", cwd: "/work", cols: 80, rows: 24, machine: null }],
     [() => ptyDetach("s1"), "pty_detach", { sessionId: "s1" }],
     [() => machineSessions("leo@nas", null), "machine_sessions", { destination: "leo@nas", port: null }],
     [() => ptyWrite("s1", "ls\n"), "pty_write", { sessionId: "s1", data: "ls\n" }],
@@ -34,26 +38,45 @@ describe("PTY IPC contract", () => {
     expect(invoke).toHaveBeenCalledWith(command, args);
   });
 
-  it("delivers output events as bytes", async () => {
-    const received: Uint8Array[] = [];
-    await onPtyOutput("s1", (bytes) => received.push(bytes));
+  /** Spawns a session and gives back what the backend would send to, and what arrived. */
+  async function spawned() {
+    const received: unknown[] = [];
+    const handlers: PtyHandlers = {
+      output: (bytes) => received.push(["output", [...bytes]]),
+      history: (bytes) => received.push(["history", [...bytes]]),
+      exit: () => received.push(["exit"]),
+      link: (link) => received.push(["link", link]),
+    };
+    await ptySpawn("s1", "/work", 80, 24, null, handlers);
+    const [, args] = invoke.mock.calls[0];
+    const send = (message: unknown) => args.onEvent.onmessage(message);
+    const frame = (...bytes: number[]) => send(new Uint8Array(bytes).buffer);
+    return { received, send, frame };
+  }
 
-    const [event, handler] = listen.mock.calls[0];
-    handler({ payload: [226, 148, 128] });
-
-    expect(event).toBe("pty-output:s1");
-    expect(received).toEqual([new Uint8Array([226, 148, 128])]);
+  it("opens a session with a channel for what it sends back", async () => {
+    await spawned();
+    expect(invoke).toHaveBeenCalledWith("pty_spawn", { sessionId: "s1", cwd: "/work", cols: 80, rows: 24, machine: null, onEvent: expect.anything() });
   });
 
-  it("delivers the history of a remote session as bytes", async () => {
-    const received: Uint8Array[] = [];
-    await onPtyHistory("s1", (bytes) => received.push(bytes));
+  it("delivers history, output, the link and the exit in the order sent", async () => {
+    const { received, send, frame } = await spawned();
 
-    const [event, handler] = listen.mock.calls[0];
-    handler({ payload: [108, 115] });
+    frame(1, 108, 115);
+    frame(0, 36);
+    send({ event: "link", link: { state: "connected" } });
+    send({ event: "exit" });
 
-    expect(event).toBe("pty-history:s1");
-    expect(received).toEqual([new Uint8Array([108, 115])]);
+    expect(received).toEqual([["history", [108, 115]], ["output", [36]], ["link", { state: "connected" }], ["exit"]]);
+  });
+
+  it("leaves a character split between two frames as it came", async () => {
+    const { received, frame } = await spawned();
+
+    frame(0, 226, 148);
+    frame(0, 128);
+
+    expect(received).toEqual([["output", [226, 148]], ["output", [128]]]);
   });
 
   it.each([
@@ -74,11 +97,6 @@ describe("PTY IPC contract", () => {
 
     expect(event).toBe("agents-changed");
     expect(received).toEqual([[{ sessionId: "s1", agent: "claude", state: "idle" }]]);
-  });
-
-  it("subscribes to the exit event of one session", async () => {
-    await onPtyExit("s1", () => {});
-    expect(listen.mock.calls[0][0]).toBe("pty-exit:s1");
   });
 });
 
