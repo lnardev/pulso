@@ -1,5 +1,6 @@
-import { Plus, X } from "lucide-react";
+import { Columns2, Plus, X } from "lucide-react";
 import { useContextMenu } from "../../lib/useContextMenu";
+import { SPLIT_KEYS } from "../../lib/usePaneShortcuts";
 import { FIRST_PANE } from "../../store/arrange";
 import { useAppStore } from "../../store/useAppStore";
 import { NameField } from "../NameField";
@@ -50,6 +51,11 @@ export function TabBar({ pane = FIRST_PANE, split = false }: { pane?: string; sp
     store.focusPane(pane);
     store.addTab();
   };
+  const splitRight = (): void => {
+    const store = useAppStore.getState();
+    store.focusPane(pane);
+    store.splitPane("right");
+  };
   const { menu, renaming, open, close, rename, endRename } = useContextMenu();
   const chosen = tabs.findIndex((tab) => tab.key === menu?.key);
 
@@ -74,6 +80,9 @@ export function TabBar({ pane = FIRST_PANE, split = false }: { pane?: string; sp
         ))}
         <button type="button" className="icon-button" aria-label="New terminal" title="New terminal" onClick={addTab}>
           <Plus size={16} aria-hidden />
+        </button>
+        <button type="button" className="icon-button" aria-label="Split terminal" title={`Split terminal (${SPLIT_KEYS.right})`} onClick={splitRight}>
+          <Columns2 size={14} aria-hidden />
         </button>
       </div>
       <PaneActions pane={pane} split={split} />
