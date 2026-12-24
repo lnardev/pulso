@@ -278,6 +278,9 @@ export interface BranchList {
 
 export const gitBranches = (cwd: string): Promise<BranchList> => invoke("git_branches", { cwd });
 
+/** Only the branch checked out, which costs far less than listing them all. */
+export const gitBranch = (cwd: string): Promise<string> => invoke("git_branch", { cwd });
+
 /** Switches to a branch, or creates it from the current commit. Local changes are never discarded: they go along, or with `leave` they stay on the branch they were made on. */
 export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean, leave = false): Promise<void> =>
   invoke("git_checkout_branch", { cwd, branch, create, leave });

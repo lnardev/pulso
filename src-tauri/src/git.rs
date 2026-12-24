@@ -553,6 +553,11 @@ fn leave_changes(root: &Path) -> Result<bool, String> {
     Ok(text(root, &["rev-parse", "-q", "--verify", "refs/stash"]).ok() != before)
 }
 
+/// The branch checked out in `cwd`, or the short commit when none is.
+pub fn branch_of(cwd: &Path) -> Result<String, String> {
+    current_branch(&repository(cwd)?.ok_or("not a git repository")?)
+}
+
 /// Switches to `branch`, or creates it from the current commit. Git is never
 /// forced and ignored files are never written over, so local content is either
 /// carried over or the switch is refused. With `leave`, the uncommitted changes
@@ -602,6 +607,11 @@ pub fn git_branches(cwd: String) -> Result<BranchList, String> {
 #[tauri::command(async)]
 pub fn git_checkout_branch(cwd: String, branch: String, create: bool, leave: bool) -> Result<(), String> {
     checkout(Path::new(&cwd), &branch, create, leave)
+}
+
+#[tauri::command(async)]
+pub fn git_branch(cwd: String) -> Result<String, String> {
+    branch_of(Path::new(&cwd))
 }
 
 #[tauri::command(async)]
@@ -1063,6 +1073,13 @@ pub(crate) mod tests {
         let error = restore_stash(&dir).expect_err("nothing here");
 
         assert!(error.contains("nothing"), "{error}");
+    }
+
+    #[test]
+    fn the_branch_of_a_folder_is_read_on_its_own() {
+        let dir = committed("one-branch");
+        assert_eq!(branch_of(&dir), Ok("main".to_string()));
+        assert!(branch_of(&empty_dir("no-repository")).is_err());
     }
 
     #[test]

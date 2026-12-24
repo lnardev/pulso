@@ -80,6 +80,7 @@ pub fn run() {
             git::git_diff,
             git::git_diff_head,
             git::git_branches,
+            git::git_branch,
             git::git_checkout_branch,
             git::git_stashed,
             git::git_restore_stash,

@@ -3,6 +3,7 @@ import type { GitStatus } from "../lib/tauri";
 
 export const ipc = {
   homeDir: vi.fn(async () => "/home/user"),
+  gitBranch: vi.fn(async () => "main"),
   fsReadFile: vi.fn(async () => ({ text: "x", size: 1 })),
   gitStatus: vi.fn<() => Promise<GitStatus | null>>(async () => null),
   gitDiff: vi.fn(async () => "@@ -1 +1 @@\n+fresh\n"),

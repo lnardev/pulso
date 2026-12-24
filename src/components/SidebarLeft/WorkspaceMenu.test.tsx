@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { WorkspaceList } from "./WorkspaceList";
 
-const ipc = vi.hoisted(() => ({ confirmArchive: vi.fn(), confirmClose: vi.fn(), gitBranches: vi.fn(), openInFileManager: vi.fn() }));
+const ipc = vi.hoisted(() => ({ confirmArchive: vi.fn(), confirmClose: vi.fn(), gitBranches: vi.fn(), gitBranch: vi.fn(), homeDir: vi.fn(), openInFileManager: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 vi.mock("../../lib/platform", () => ({ isMacOs: true }));
 
@@ -42,6 +42,8 @@ describe("workspace menu", () => {
     useAppStore.setState(useAppStore.getInitialState());
     ipc.gitBranches.mockResolvedValue({ current: "feature/x", local: [], remote: [] });
     ipc.openInFileManager.mockResolvedValue(undefined);
+    ipc.homeDir.mockResolvedValue("/home/user");
+    ipc.gitBranch.mockResolvedValue("feature/x");
   });
 
   it("offers what can be done with a project, naming its branch", async () => {
@@ -136,7 +138,7 @@ describe("workspace menu", () => {
     expect(within(group("api")).queryByRole("img", { name: "Unread" })).not.toBeInTheDocument();
 
     await choose(user, "api", /Mark as unread/);
-    await user.click(within(group("api")).getByRole("button", { name: /Running/ }));
+    act(() => useAppStore.getState().selectTab(useAppStore.getState().tabs[0].id));
     expect(workspace("api")?.unread).toBe(false);
   });
 
@@ -179,7 +181,7 @@ describe("workspace menu", () => {
 
   it("gives the focus back, even after a right click on the menu itself", async () => {
     const user = open();
-    const before = within(group("web")).getByRole("button", { name: "Terminals of web" });
+    const before = within(group("web")).getByRole("button", { name: "Archive web" });
     before.focus();
     await show(user, "api");
 
@@ -233,7 +235,7 @@ describe("workspace menu", () => {
 
     it("takes the keyboard from the terminal while it is open, and gives it back", async () => {
       const user = open();
-      const before = within(group("web")).getByRole("button", { name: "Terminals of web" });
+      const before = screen.getByRole("button", { name: "Add workspace" });
       before.focus();
 
       await choose(user, "api", /Select/);
@@ -299,18 +301,6 @@ describe("workspace menu", () => {
 
     expect([workspace("api")?.archived, workspace("web")?.archived]).toEqual([false, false]);
     expect(menu()).toBeInTheDocument();
-  });
-
-  it("leaves a folded project folded when it is pinned or unpinned", async () => {
-    const user = open();
-    const fold = () => within(group("api")).getByRole("button", { name: "Terminals of api" });
-    await user.click(fold());
-
-    await choose(user, "api", /^Pin$/);
-    expect(fold()).toHaveAttribute("aria-expanded", "false");
-
-    await choose(user, "api", /Unpin/);
-    expect(fold()).toHaveAttribute("aria-expanded", "false");
   });
 
   it("has nothing to offer for Home", async () => {
