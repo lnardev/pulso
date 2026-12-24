@@ -1,5 +1,5 @@
 import { EditorView } from "@codemirror/view";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CodeEditor } from "./CodeEditor";
 
@@ -118,5 +118,37 @@ describe("CodeEditor", () => {
     const { container } = mount();
 
     expect(container.querySelector(".cm-activeLine")).toBeNull();
+  });
+
+  const conflicted = ["a", "<<<<<<< HEAD", "ours", "=======", "theirs", ">>>>>>> other", "b"];
+
+  it.each([
+    ["Accept current", ["a", "ours", "b"]],
+    ["Accept incoming", ["a", "theirs", "b"]],
+    ["Accept both", ["a", "ours", "theirs", "b"]],
+  ])("solves a conflict with %s, keeping the line ending of the file", (name, expected) => {
+    const { onChange, container } = mount(conflicted.join("\r\n"));
+
+    fireEvent.click(within(container).getByRole("button", { name }));
+
+    expect(onChange).toHaveBeenLastCalledWith(expected.join("\r\n"));
+    expect(within(container).queryByRole("button", { name })).not.toBeInTheDocument();
+  });
+
+  it("leaves nothing of a conflict at the end of the file whose chosen side is empty", () => {
+    const { onChange, container } = mount("a\n<<<<<<< HEAD\n=======\ntheirs\n>>>>>>> other\n");
+
+    fireEvent.click(within(container).getByRole("button", { name: "Accept current" }));
+
+    expect(onChange).toHaveBeenLastCalledWith("a\n");
+  });
+
+  it("tells the two sides of a conflict apart, and offers nothing in a file without one", () => {
+    const { container } = mount(conflicted.join("\n"));
+    const side = (name: string): (string | null)[] => [...container.querySelectorAll(`.cm-conflict-${name}`)].map((line) => line.textContent);
+    expect(side("current")).toEqual(["<<<<<<< HEAD", "ours"]);
+    expect(side("incoming")).toEqual(["theirs", ">>>>>>> other"]);
+
+    expect(within(mount().container).queryByRole("button")).not.toBeInTheDocument();
   });
 });

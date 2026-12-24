@@ -7,6 +7,7 @@ import type { Token } from "../../lib/highlight";
 import { useColorWait } from "../../lib/useColorWait";
 import { useColoring } from "../../lib/useColoring";
 import type { Position } from "./CodeView";
+import { conflictMarks } from "./conflictMarks";
 import { paintFile } from "./paintFile";
 
 /** How long after the last key the text is coloured again. */
@@ -128,6 +129,7 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
           lineNumbers(),
           EditorView.lineWrapping,
           colors,
+          conflictMarks,
           history(),
           search({ top: true }),
           drawSelection(),

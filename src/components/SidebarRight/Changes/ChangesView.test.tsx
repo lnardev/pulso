@@ -30,6 +30,8 @@ const ipc = vi.hoisted(() => ({
   gitLastFetched: vi.fn(async () => null),
   gitCommit: vi.fn(async () => "[feature/x abc] done"),
   confirmDiscard: vi.fn(async () => true),
+  confirmAbortMerge: vi.fn(async () => true),
+  gitAbortMerge: vi.fn(async () => ""),
 }));
 vi.mock("../../../lib/tauri", () => ipc);
 
@@ -58,6 +60,48 @@ describe("ChangesView", () => {
     ipc.gitStashed.mockResolvedValue(0);
     ipc.gitRestoreStash.mockResolvedValue(undefined);
     ipc.prCurrent.mockResolvedValue({ provider: "github", request: null });
+  });
+
+  it("opens a file in conflict in the editor, as source, to solve it there", async () => {
+    useAppStore.setState({ workspaces: [{ id: "w", name: "api", path: "/code/api", archived: false }], activeWorkspaceId: "w" });
+    ipc.gitStatus.mockResolvedValue(status([{ path: "README.md", oldPath: null, kind: "conflicted", staged: null, unstaged: { added: null, removed: null } }]));
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
+
+    await userEvent.click(await row(/README\.md/));
+
+    expect(useAppStore.getState().shownFile).toBe("/code/api/README.md");
+    expect(useAppStore.getState().files).toEqual([expect.objectContaining({ path: "/code/api/README.md", source: true })]);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("opens a file in conflict from the top of the repository when the project is a folder inside it", async () => {
+    useAppStore.setState({ workspaces: [{ id: "w", name: "app", path: "/code/repo/app", archived: false }], activeWorkspaceId: "w" });
+    ipc.gitStatus.mockResolvedValue({ ...status([{ path: "app/x.ts", oldPath: null, kind: "conflicted", staged: null, unstaged: { added: null, removed: null } }]), prefix: "app/" });
+    render(<ChangesView root="/code/repo/app" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
+
+    await userEvent.click(await row(/x\.ts/));
+
+    expect(useAppStore.getState().shownFile).toBe("/code/repo/app/x.ts");
+  });
+
+  it("offers to abort a merge under way, once confirmed", async () => {
+    ipc.gitStatus.mockResolvedValue({ ...status(files), merging: true });
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
+    const abort = await screen.findByRole("button", { name: "Abort merge" });
+
+    ipc.confirmAbortMerge.mockResolvedValueOnce(false);
+    await userEvent.click(abort);
+    expect(ipc.gitAbortMerge).not.toHaveBeenCalled();
+
+    await userEvent.click(abort);
+    expect(ipc.gitAbortMerge).toHaveBeenCalledWith("/code/api");
+  });
+
+  it("does not offer to abort without a merge", async () => {
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
+    await row(/main\.rs/);
+
+    expect(screen.queryByRole("button", { name: "Abort merge" })).not.toBeInTheDocument();
   });
 
   it("shows the branch, the totals and the changed files", async () => {

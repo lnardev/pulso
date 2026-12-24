@@ -494,6 +494,11 @@ impl Repo {
         self.local(&["merge", "--no-edit", source], None)
     }
 
+    /// Goes back to how the branch was before the merge under way.
+    pub fn abort_merge(&self) -> Result<String, String> {
+        self.local(&["merge", "--abort"], None)
+    }
+
     /// The branch `origin` calls its default, else `main` or `master`.
     pub(crate) fn base_branch(&self) -> Result<String, String> {
         remote_default(&self.root).ok_or_else(|| "cannot tell which branch of 'origin' is the main one".to_string())
@@ -635,6 +640,15 @@ pub async fn git_merge_locally(
     source_branch: String,
 ) -> Result<String, String> {
     act(running, manager, cwd, move |repo| repo.merge_locally(&source_branch)).await
+}
+
+#[tauri::command]
+pub async fn git_abort_merge(
+    running: State<'_, Running>,
+    manager: State<'_, PtyManager>,
+    cwd: String,
+) -> Result<String, String> {
+    act(running, manager, cwd, Repo::abort_merge).await
 }
 
 #[tauri::command]
@@ -916,6 +930,26 @@ mod tests {
         write(&dir, "a", "both\n");
         repo(&dir).commit_picking(&paths(&["a"]), &[], "merge").expect("commit");
         assert_eq!(git(&dir, &["rev-list", "--merges", "--count", "HEAD"]), "1");
+    }
+
+    #[test]
+    fn a_merge_under_way_is_told_and_can_be_aborted() {
+        let dir = committed("act-abort");
+        run(&dir, &["switch", "-q", "-c", "other"]);
+        write(&dir, "a", "theirs\n");
+        commit_all(&dir);
+        run(&dir, &["switch", "-q", "main"]);
+        write(&dir, "a", "ours\n");
+        commit_all(&dir);
+        assert!(!status(&dir).expect("status").expect("repository").merging);
+        assert!(text(&dir, &["merge", "other"]).is_err());
+        assert!(status(&dir).expect("status").expect("repository").merging);
+
+        repo(&dir).abort_merge().expect("abort");
+
+        let after = status(&dir).expect("status").expect("repository");
+        assert!(!after.merging && after.files.is_empty());
+        assert_eq!(std::fs::read_to_string(dir.join("a")).expect("read"), "ours\n");
     }
 
     #[test]
