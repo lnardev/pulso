@@ -60,6 +60,18 @@ describe("ChangesView", () => {
     ipc.prCurrent.mockResolvedValue({ provider: "github", request: null });
   });
 
+  it("opens a file in conflict in the editor, as source, to solve it there", async () => {
+    useAppStore.setState({ workspaces: [{ id: "w", name: "api", path: "/code/api", archived: false }], activeWorkspaceId: "w" });
+    ipc.gitStatus.mockResolvedValue(status([{ path: "README.md", oldPath: null, kind: "conflicted", staged: null, unstaged: { added: null, removed: null } }]));
+    render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
+
+    await userEvent.click(await row(/README\.md/));
+
+    expect(useAppStore.getState().shownFile).toBe("/code/api/README.md");
+    expect(useAppStore.getState().files).toEqual([expect.objectContaining({ path: "/code/api/README.md", source: true })]);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it("shows the branch, the totals and the changed files", async () => {
     render(<ChangesView root="/code/api" onOpen={onOpen} onOpenCommit={onOpenCommit} onOpenRequest={onOpenRequest} />);
 

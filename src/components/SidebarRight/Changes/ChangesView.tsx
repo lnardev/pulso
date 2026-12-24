@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { canDiscard, canStage, canUnstage, type ChangeFilter, selectionOf, sortChanges, totals, visibleChanges } from "../../../lib/changes";
 import { baseName } from "../../../lib/paths";
 import { confirmDiscard, gitDiscard, gitStage, gitUnstage, type ChangedFile, type GitStatus } from "../../../lib/tauri";
+import { useAppStore } from "../../../store/useAppStore";
 import { useBranchRequest } from "../../../store/useBranchRequest";
 import { draftOf, useCommitDraft } from "../../../store/useCommitDraft";
 import { isBusy, useGitStore } from "../../../store/useGitStore";
@@ -151,6 +152,13 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
   const discard = async (paths: string[], what: string): Promise<void> => {
     if (await confirmDiscard(what)) await change(() => gitDiscard(root, paths));
   };
+  /** A file in conflict is solved in the editor; any other shows its diff. */
+  const select = (path: string): void => {
+    if (status.files.find((file) => file.path === path)?.kind !== "conflicted") return onOpen(path, filter);
+    const whole = `${root}/${path}`;
+    useAppStore.getState().openFile(whole);
+    useAppStore.getState().setFileSource(whole, true);
+  };
   const actions: FileActions = {
     disabled: busy,
     excluded: left,
@@ -217,7 +225,7 @@ function Changes({ root, status, onOpen }: { root: string; status: GitStatus; on
       )}
       {changes.length === 0 && <p className="px-3 py-2 text-sm text-muted">No changes</p>}
       <div className="min-h-0 flex-1 overflow-auto pb-2">
-        <ChangeList changes={sortChanges(changes)} onSelect={(path) => onOpen(path, filter)} actions={actions} />
+        <ChangeList changes={sortChanges(changes)} onSelect={select} actions={actions} />
       </div>
       <CommitBox root={root} branch={status.branch} paths={included} partial={partial} />
     </>
