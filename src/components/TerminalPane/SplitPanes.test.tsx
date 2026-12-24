@@ -46,6 +46,21 @@ describe("TerminalPane split", () => {
     expect(within(panes()[1]).getByRole("tab")).toHaveTextContent("Terminal 2");
   });
 
+  it("splits to the right from the button beside the new terminal one, the pane it is on", async () => {
+    const user = userEvent.setup();
+    render(<TerminalPane />);
+    await spawned(1);
+
+    await user.click(screen.getByRole("button", { name: "Split terminal" }));
+    await spawned(2);
+    await user.click(within(panes()[0]).getByRole("button", { name: "Split terminal" }));
+    await spawned(3);
+
+    expect(ipc.ptyKill).not.toHaveBeenCalled();
+    // The third one came out of the first pane, so it sits between the other two.
+    expect(panes().map((pane) => within(pane).getByRole("tab").textContent)).toEqual(["Terminal 1", "Terminal 3", "Terminal 2"]);
+  });
+
   it("opens the pane menu leftwards, so it does not cover the panel beside it", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(220);
     render(<TerminalPane />);

@@ -52,6 +52,24 @@ describe("AgentList", () => {
     expect(screen.getByRole("button", { name: /Home · claude.*blocked/ })).toBeInTheDocument();
   });
 
+  it("lists first the agents waiting for an answer, and keeps the others in their order", () => {
+    for (const session of ["s1", "s2", "s3", "s4"]) openSession(session);
+    state().setAgents([
+      { sessionId: "s1", agent: "claude", state: "idle" },
+      { sessionId: "s2", agent: "codex", state: "blocked" },
+      { sessionId: "s3", agent: "gemini", state: "working" },
+      { sessionId: "s4", agent: "aider", state: "blocked" },
+    ]);
+    render(<AgentList />);
+
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Home · codexblocked",
+      "Home · aiderblocked",
+      "Home · claudeidle",
+      "Home · geminiworking",
+    ]);
+  });
+
   it("drops the agent of a closed terminal", () => {
     const tab = openSession("s1");
     state().setAgents([{ sessionId: "s1", agent: "claude", state: "idle" }]);

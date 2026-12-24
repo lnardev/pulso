@@ -17,6 +17,8 @@ export function AgentList() {
     const tab = tabs.find((candidate) => candidate.sessionId === agent.sessionId);
     return tab ? [{ ...agent, tab }] : [];
   });
+  // Whoever waits for an answer comes first; the sort leaves the rest as they were.
+  listed.sort((one, other) => Number(other.state === "blocked") - Number(one.state === "blocked"));
   const workspaceName = (tab: TerminalTab): string => workspaces.find((entry) => entry.id === tab.workspaceId)?.name ?? "Home";
 
   return (

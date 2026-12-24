@@ -1,4 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { search, searchKeymap } from "@codemirror/search";
 import { EditorState, Prec, type Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
@@ -51,6 +52,13 @@ const theme = EditorView.theme({
   ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
     backgroundColor: "color-mix(in srgb, var(--color-accent) 35%, transparent)",
   },
+  // The search bar, in the colours of the window rather than CodeMirror's light ones.
+  ".cm-panels": { color: "inherit", backgroundColor: "var(--color-bg)" },
+  ".cm-panels-top": { borderBottom: "1px solid var(--color-border)" },
+  ".cm-textfield": { border: "1px solid var(--color-border)", borderRadius: "4px", backgroundColor: "transparent", userSelect: "text", WebkitUserSelect: "text" },
+  ".cm-button": { border: "1px solid var(--color-border)", borderRadius: "4px", background: "transparent" },
+  ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--color-accent) 25%, transparent)" },
+  ".cm-searchMatch-selected": { backgroundColor: "color-mix(in srgb, var(--color-accent) 55%, transparent)" },
 });
 
 interface Props {
@@ -119,6 +127,7 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
           EditorView.lineWrapping,
           colors,
           history(),
+          search({ top: true }),
           drawSelection(),
           EditorState.lineSeparator.of(lineEnding(initial)),
           EditorState.tabSize.of(4),
@@ -133,6 +142,7 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
               },
             },
             indentWithTab,
+            ...searchKeymap,
             ...historyKeymap,
             ...defaultKeymap,
           ]),
