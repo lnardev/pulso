@@ -285,6 +285,10 @@ export const gitBranch = (cwd: string): Promise<string> => invoke("git_branch", 
 export const gitCheckoutBranch = (cwd: string, branch: string, create: boolean, leave = false): Promise<void> =>
   invoke("git_checkout_branch", { cwd, branch, create, leave });
 
+/** Deletes a local branch; `false` when it has unmerged commits, which only `force` gives up. */
+export const gitDeleteBranch = (cwd: string, branch: string, force: boolean): Promise<boolean> =>
+  invoke("git_delete_branch", { cwd, branch, force });
+
 /** How many files were left on the current branch by a switch, `0` if none. */
 export const gitStashed = (cwd: string): Promise<number> => invoke("git_stashed", { cwd });
 

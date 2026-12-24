@@ -82,6 +82,7 @@ pub fn run() {
             git::git_branches,
             git::git_branch,
             git::git_checkout_branch,
+            git::git_delete_branch,
             git::git_stashed,
             git::git_restore_stash,
             history::git_log,

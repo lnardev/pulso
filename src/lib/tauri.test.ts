@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitBranch, gitCheckoutBranch, gitDiff, gitRestoreStash, gitStashed, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyHistory, onPtyOutput, projectClone, projectCreate, projectFolders, machineSessions, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
+import { configLoad, configSave, fsReadDir, fsSearchFiles, gitBranches, gitBranch, gitCheckoutBranch, gitDeleteBranch, gitDiff, gitRestoreStash, gitStashed, gitStatus, hooksInstall, hooksInstalled, hooksUninstall, onAgentsChanged, openInIde, onPtyExit, onPtyHistory, onPtyOutput, projectClone, projectCreate, projectFolders, machineSessions, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite } from "./tauri";
 
 const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -29,6 +29,7 @@ describe("PTY IPC contract", () => {
     [() => gitCheckoutBranch("/code/api", "feature/x", false, true), "git_checkout_branch", { cwd: "/code/api", branch: "feature/x", create: false, leave: true }],
     [() => gitBranch("/code/api"), "git_branch", { cwd: "/code/api" }],
     [() => gitStashed("/code/api"), "git_stashed", { cwd: "/code/api" }],
+    [() => gitDeleteBranch("/code/api", "feature/x", true), "git_delete_branch", { cwd: "/code/api", branch: "feature/x", force: true }],
     [() => gitRestoreStash("/code/api"), "git_restore_stash", { cwd: "/code/api" }],
   ])("invokes the backend command %#", async (call, command, args) => {
     await call();
