@@ -61,6 +61,10 @@ pub fn load(path: &Path) -> Result<AppConfig, String> {
 /// Writes beside the target and renames, so a crash never leaves half a file.
 pub fn save(path: &Path, config: &AppConfig) -> Result<(), String> {
     let text = serde_json::to_string_pretty(config).map_err(|error| error.to_string())?;
+    write_whole(path, &text)
+}
+
+fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     let fail = |error: std::io::Error| format!("cannot write {}: {error}", path.display());
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(fail)?;
@@ -68,6 +72,22 @@ pub fn save(path: &Path, config: &AppConfig) -> Result<(), String> {
     let pending = path.with_extension("json.tmp");
     fs::write(&pending, text).map_err(fail)?;
     fs::rename(&pending, path).map_err(fail)
+}
+
+/// The to do list, kept as written like `appearance`; `None` before the first one.
+/// It has a file of its own, so that a version that knows nothing of it keeps it.
+pub fn load_todo(path: &Path) -> Result<Option<serde_json::Value>, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+    };
+    serde_json::from_str(&text).map(Some).map_err(|error| format!("invalid {}: {error}", path.display()))
+}
+
+pub fn save_todo(path: &Path, list: &serde_json::Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(list).map_err(|error| error.to_string())?;
+    write_whole(path, &text)
 }
 
 pub fn path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -85,6 +105,16 @@ pub fn config_load(app: AppHandle) -> Result<AppConfig, String> {
 #[tauri::command]
 pub fn config_save(app: AppHandle, config: AppConfig) -> Result<(), String> {
     save(&path(&app)?, &config)
+}
+
+#[tauri::command]
+pub fn todo_load(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
+    load_todo(&path(&app)?.with_file_name("todo.json"))
+}
+
+#[tauri::command]
+pub fn todo_save(app: AppHandle, list: serde_json::Value) -> Result<(), String> {
+    save_todo(&path(&app)?.with_file_name("todo.json"), &list)
 }
 
 #[cfg(test)]
@@ -193,5 +223,22 @@ mod tests {
             .map(|entry| entry.expect("entry").file_name())
             .collect();
         assert_eq!(names, ["config.json"]);
+    }
+
+    #[test]
+    fn the_todo_list_is_saved_apart_and_loaded_back() {
+        let path = temp_dir("todo").join("todo.json");
+        assert_eq!(load_todo(&path), Ok(None));
+        let list = serde_json::json!({ "now": null, "tasks": [] });
+        save_todo(&path, &list).expect("save");
+        assert_eq!(load_todo(&path), Ok(Some(list)));
+    }
+
+    #[test]
+    fn a_damaged_todo_list_is_reported_and_left_as_it_is() {
+        let path = temp_dir("todo-damaged").join("todo.json");
+        fs::write(&path, "{").expect("write");
+        assert!(load_todo(&path).expect_err("damaged").contains("todo.json"));
+        assert_eq!(fs::read_to_string(&path).expect("read"), "{");
     }
 }
