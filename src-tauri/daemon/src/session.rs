@@ -230,7 +230,12 @@ impl Sessions {
             sink.output(notice.into_bytes());
         }
         let (supervisor, wakes) = channel();
-        let drained = stream_output(reader, Arc::clone(&sink), Arc::clone(&flow), supervisor.clone());
+        let drained = stream_output(
+            reader,
+            Arc::clone(&sink),
+            Arc::clone(&flow),
+            supervisor.clone(),
+        );
 
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         sessions.insert(
@@ -603,7 +608,10 @@ mod tests {
 
     /// The end has to be noticed by what the terminal says, not by looking.
     fn rarely_looking() -> Sessions {
-        Sessions { child_poll: ChildPoll(Duration::from_secs(60)), ..Sessions::default() }
+        Sessions {
+            child_poll: ChildPoll(Duration::from_secs(60)),
+            ..Sessions::default()
+        }
     }
 
     #[test]
@@ -622,11 +630,21 @@ mod tests {
         let sessions = Sessions::default();
         let events = start(&sessions, "a");
 
-        sessions.write("a", "exec sh -c 'exec >/dev/null 2>&1 </dev/null; exec sleep 30'\n").expect("write");
+        sessions
+            .write(
+                "a",
+                "exec sh -c 'exec >/dev/null 2>&1 </dev/null; exec sleep 30'\n",
+            )
+            .expect("write");
 
         let deadline = Instant::now() + Duration::from_millis(1500);
-        while let Ok(event) = events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            assert!(matches!(event, Event::Output(_)), "the shell was taken for ended");
+        while let Ok(event) =
+            events.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            assert!(
+                matches!(event, Event::Output(_)),
+                "the shell was taken for ended"
+            );
         }
         sessions.kill("a").expect("still there");
         wait_for_exit(&events);
@@ -637,9 +655,33 @@ mod tests {
         let sessions = Sessions::default();
         let events = start(&sessions, "a");
 
-        sessions.write("a", "trap '' HUP; sleep 8 & exit\n").expect("write");
+        sessions
+            .write("a", "trap '' HUP; sleep 8 & exit\n")
+            .expect("write");
 
         wait_for_exit(&events);
+    }
+
+    /// Some systems never close the output while a job holds the terminal.
+    #[test]
+    fn an_end_the_output_does_not_tell_is_found_by_looking() {
+        let child = std::process::Command::new("true").spawn().expect("spawn");
+        let (_supervisor, wakes) = channel();
+        let (_, drained) = channel::<()>();
+        let (ended, end) = channel();
+
+        supervise(
+            Box::new(child),
+            wakes,
+            Duration::from_millis(10),
+            drained,
+            Arc::default(),
+            move || {
+                let _ = ended.send(());
+            },
+        );
+
+        assert_eq!(end.recv_timeout(TIMEOUT), Ok(()));
     }
 
     #[test]

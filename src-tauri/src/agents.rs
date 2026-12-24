@@ -175,9 +175,7 @@ fn collect(
         .into_iter()
         .filter_map(|session| {
             let file = report_file(&session.session_id);
-            let in_front = commands.get(&session.pid);
-            let Some(agent) = in_front.and_then(|lines| lines.iter().find_map(|l| identify(l)))
-            else {
+            let Some(agent) = agent_in(commands, session.pid) else {
                 if let Some(file) = file.filter(|file| is_unchanged(file, before)) {
                     // It may have gone with its session meanwhile.
                     let _ = fs::remove_file(file);
@@ -200,17 +198,25 @@ fn collect(
 }
 
 fn is_unchanged(file: &Path, before: &HashMap<PathBuf, SystemTime>) -> bool {
-    let written = fs::metadata(file).and_then(|metadata| metadata.modified()).ok();
+    let written = fs::metadata(file)
+        .and_then(|metadata| metadata.modified())
+        .ok();
     written.is_some() && written.as_ref() == before.get(file)
 }
 
-fn agent_in<'a>(commands: &HashMap<i32, Vec<String>>, group: i32) -> Option<&'a str> {
+fn agent_in(commands: &HashMap<i32, Vec<String>>, group: i32) -> Option<&'static str> {
     commands.get(&group)?.iter().find_map(|line| identify(line))
 }
 
 /// Whether to list the processes again.
-fn is_due(front_changed: bool, new_report: bool, since_change: Duration, since_list: Duration) -> bool {
-    front_changed || new_report || since_change <= SETTLING || since_list >= STEADY_POLL
+fn is_due(
+    front_changed: bool,
+    new_report: bool,
+    since_change: Duration,
+    since_list: Duration,
+) -> bool {
+    // Half a tick of slack, since each one takes a little over a `POLL`.
+    front_changed || new_report || since_change <= SETTLING + POLL / 2 || since_list >= STEADY_POLL
 }
 
 /// The process list last read, and what was there when it was.
@@ -221,6 +227,42 @@ struct Listed {
     /// When the programs in front last changed.
     changed: Instant,
     read: Instant,
+    /// The last attempt to list failed.
+    retry: bool,
+}
+
+impl Listed {
+    fn is_outdated(
+        &self,
+        manager: &PtyManager,
+        sessions: &[Foreground],
+        reports: &HashMap<PathBuf, SystemTime>,
+        now: Instant,
+    ) -> bool {
+        let new_report = sessions
+            .iter()
+            .filter(|session| agent_in(&self.commands, session.pid).is_none())
+            .filter_map(|session| manager.agent_file(&session.session_id))
+            .any(|file| {
+                reports
+                    .get(&file)
+                    .is_some_and(|written| self.reports.get(&file) != Some(written))
+            });
+        let front_changed = groups_of(sessions) != self.groups;
+        self.retry
+            || is_due(
+                front_changed,
+                new_report,
+                now.duration_since(self.changed),
+                now.duration_since(self.read),
+            )
+    }
+}
+
+fn groups_of(sessions: &[Foreground]) -> Vec<i32> {
+    let mut groups: Vec<i32> = sessions.iter().map(|session| session.pid).collect();
+    groups.sort_unstable();
+    groups
 }
 
 /// Finds the agents in front of the open terminals, listing the processes only when needed.
@@ -228,40 +270,59 @@ struct Listed {
 struct Scanner(Option<Listed>);
 
 impl Scanner {
+    fn list(
+        &mut self,
+        ps: &str,
+        groups: Vec<i32>,
+        reports: HashMap<PathBuf, SystemTime>,
+        now: Instant,
+    ) -> Option<()> {
+        let Some(commands) = command_lines(ps, &groups) else {
+            if let Some(last) = &mut self.0 {
+                last.retry = true;
+            }
+            return None;
+        };
+        let changed = match &self.0 {
+            Some(last) if last.groups == groups => last.changed,
+            _ => now,
+        };
+        self.0 = Some(Listed {
+            commands,
+            groups,
+            reports,
+            changed,
+            read: now,
+            retry: false,
+        });
+        Some(())
+    }
+
     /// `None` when the processes had to be listed and could not be.
     fn scan(&mut self, manager: &PtyManager, ps: &str, now: Instant) -> Option<Vec<Agent>> {
         // Read before the processes: an agent may start while they are being listed.
         let open = manager.foreground();
-        let reports = reports_as_they_are(open.iter().filter_map(|session| manager.agent_file(&session.session_id)));
+        let reports = reports_as_they_are(
+            open.iter()
+                .filter_map(|session| manager.agent_file(&session.session_id)),
+        );
         let sessions = manager.foreground();
-        let mut groups: Vec<i32> = sessions.iter().map(|session| session.pid).collect();
-        groups.sort_unstable();
-
-        let due = self.0.as_ref().is_none_or(|last| {
-            let new_report = sessions
-                .iter()
-                .filter(|session| agent_in(&last.commands, session.pid).is_none())
-                .filter_map(|session| manager.agent_file(&session.session_id))
-                .any(|file| reports.get(&file).is_some_and(|written| last.reports.get(&file) != Some(written)));
-            is_due(
-                groups != last.groups,
-                new_report,
-                now.duration_since(last.changed),
-                now.duration_since(last.read),
-            )
-        });
+        let due = self
+            .0
+            .as_ref()
+            .is_none_or(|last| last.is_outdated(manager, &sessions, &reports, now));
         if due {
-            let commands = command_lines(ps, &groups)?;
-            let changed = match &self.0 {
-                Some(last) if last.groups == groups => last.changed,
-                _ => now,
-            };
-            self.0 = Some(Listed { commands, groups, reports: reports.clone(), changed, read: now });
+            self.list(ps, groups_of(&sessions), reports.clone(), now)?;
         }
         let last = self.0.as_ref()?;
         // Only a list just read may say that an agent is gone, and so forget its report.
         let before = if due { reports } else { HashMap::new() };
-        Some(collect(sessions, &last.commands, |id| manager.agent_file(id), &before))
+        Some(collect(
+            sessions,
+            &last.commands,
+            |id| manager.agent_file(id),
+            &before,
+        ))
     }
 }
 
@@ -343,11 +404,17 @@ mod tests {
             (false, true, secs(60), secs(1), true),
             (false, false, secs(1), secs(1), true),
             (false, false, secs(3), secs(1), true),
+            // A tick sleeps a second and then scans, so the third one comes a little late.
+            (false, false, Duration::from_millis(3_100), secs(1), true),
             (false, false, secs(4), secs(1), false),
             (false, false, secs(60), secs(9), false),
             (false, false, secs(60), secs(10), true),
         ] {
-            assert_eq!(is_due(moved, reported, changed, read), due, "{moved} {reported} {changed:?} {read:?}");
+            assert_eq!(
+                is_due(moved, reported, changed, read),
+                due,
+                "{moved} {reported} {changed:?} {read:?}"
+            );
         }
     }
 
@@ -355,7 +422,14 @@ mod tests {
     fn counting_ps(dir: &Path) -> (String, impl Fn() -> usize) {
         let log = dir.join("runs");
         let script = dir.join("counting-ps");
-        fs::write(&script, format!("#!/bin/sh\necho run >> '{}'\nexec ps \"$@\"\n", log.display())).expect("script");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho run >> '{}'\nexec ps \"$@\"\n",
+                log.display()
+            ),
+        )
+        .expect("script");
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod");
         let runs = move || fs::read_to_string(&log).map_or(0, |text| text.lines().count());
         (script.display().to_string(), runs)
@@ -370,7 +444,9 @@ mod tests {
     fn in_terminal(dir: PathBuf, script: &Path) -> (PathBuf, PtyManager) {
         let manager = PtyManager::with_shell(script.to_str().expect("utf-8"));
         manager.report_agents_to(dir.join("reports"));
-        manager.spawn("a", &dir, 80, 24, None, Silent).expect("spawn");
+        manager
+            .spawn("a", &dir, 80, 24, None, Silent)
+            .expect("spawn");
         (dir, manager)
     }
 
@@ -382,7 +458,9 @@ mod tests {
         let start = Instant::now();
 
         for (after, expected) in [(0, 1), (4, 1), (9, 1), (10, 2), (11, 2)] {
-            scanner.scan(&manager, &ps, start + Duration::from_secs(after)).expect("scan");
+            scanner
+                .scan(&manager, &ps, start + Duration::from_secs(after))
+                .expect("scan");
             assert_eq!(runs(), expected, "after {after} s");
         }
         let _ = fs::remove_dir_all(&dir);
@@ -395,7 +473,9 @@ mod tests {
         let mut scanner = Scanner::default();
         let start = Instant::now();
         let mut state_at = |after| {
-            let found = scanner.scan(&manager, &ps, start + Duration::from_secs(after)).expect("scan");
+            let found = scanner
+                .scan(&manager, &ps, start + Duration::from_secs(after))
+                .expect("scan");
             found.first().map(|agent| agent.state)
         };
         assert_eq!(state_at(0), Some(AgentState::Idle));
@@ -420,7 +500,29 @@ mod tests {
         scanner.scan(&manager, &ps, start).expect("scan");
 
         fs::write(manager.agent_file("a").expect("file"), "working").expect("report");
-        scanner.scan(&manager, &ps, start + Duration::from_secs(5)).expect("scan");
+        scanner
+            .scan(&manager, &ps, start + Duration::from_secs(5))
+            .expect("scan");
+
+        assert_eq!(runs(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_listing_that_fails_later_is_tried_again_on_the_next_tick() {
+        let (dir, manager) = steady("retried", "exec sleep 30");
+        let (ps, runs) = counting_ps(&dir);
+        let mut scanner = Scanner::default();
+        let start = Instant::now();
+        scanner.scan(&manager, &ps, start).expect("scan");
+
+        assert_eq!(
+            scanner.scan(&manager, "pulso-no-such-ps", start + Duration::from_secs(3)),
+            None
+        );
+        scanner
+            .scan(&manager, &ps, start + Duration::from_secs(5))
+            .expect("scan");
 
         assert_eq!(runs(), 2);
         let _ = fs::remove_dir_all(&dir);
@@ -434,7 +536,9 @@ mod tests {
         let start = Instant::now();
 
         assert_eq!(scanner.scan(&manager, "pulso-no-such-ps", start), None);
-        scanner.scan(&manager, &ps, start + Duration::from_secs(5)).expect("scan");
+        scanner
+            .scan(&manager, &ps, start + Duration::from_secs(5))
+            .expect("scan");
 
         assert_eq!(runs(), 1);
         let _ = fs::remove_dir_all(&dir);
@@ -606,13 +710,22 @@ mod tests {
         fs::create_dir_all(&dir).expect("folder");
         let [old, new] = ["old", "new"].map(|name| dir.join(name));
         let report = |id: &str| Some(dir.join(id));
-        let session = |id: &str| Foreground { session_id: id.into(), pid: 1, quiet: None };
+        let session = |id: &str| Foreground {
+            session_id: id.into(),
+            pid: 1,
+            quiet: None,
+        };
         fs::write(&old, "idle").expect("report");
         let before = reports_as_they_are([old.clone(), new.clone()]);
         // Written by an agent that started after the processes were listed.
         fs::write(&new, "blocked").expect("report");
 
-        let found = collect(vec![session("old"), session("new")], &HashMap::new(), report, &before);
+        let found = collect(
+            vec![session("old"), session("new")],
+            &HashMap::new(),
+            report,
+            &before,
+        );
 
         assert_eq!(found, []);
         assert_eq!([old.exists(), new.exists()], [false, true]);
