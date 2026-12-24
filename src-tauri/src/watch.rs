@@ -12,6 +12,9 @@ use tauri::{AppHandle, Emitter, State};
 /// Changes this close together are told as one.
 const WINDOW: Duration = Duration::from_millis(250);
 
+/// The least time between two tellings, since each one is read again with git.
+const GAP: Duration = Duration::from_secs(1);
+
 /// Whether a change under `root` can alter what the app shows. Builds, installed
 /// packages and git's object store change in bulk without doing so.
 fn matters(root: &Path, path: &Path) -> bool {
@@ -38,11 +41,13 @@ fn is_change(root: &Path, event: &Event) -> bool {
     !event.kind.is_access() && event.paths.iter().any(|path| matters(root, path))
 }
 
-/// Calls `emit` once for all the changes of a window, until the watcher that
-/// sends them is dropped.
+/// Calls `emit` once for all the changes of a window, at most once every `GAP`,
+/// until the watcher that sends them is dropped.
 fn group(changes: &Receiver<()>, emit: impl Fn()) {
+    let mut told: Option<Instant> = None;
     while changes.recv().is_ok() {
-        let end = Instant::now() + WINDOW;
+        let gathered = Instant::now() + WINDOW;
+        let end = told.map_or(gathered, |last| gathered.max(last + GAP));
         while let Some(left) = end.checked_duration_since(Instant::now()) {
             match changes.recv_timeout(left) {
                 Ok(()) => {}
@@ -51,6 +56,7 @@ fn group(changes: &Receiver<()>, emit: impl Fn()) {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
+        told = Some(Instant::now());
         emit();
     }
 }
@@ -163,19 +169,20 @@ mod tests {
     }
 
     #[test]
-    fn changes_that_never_stop_are_told_once_per_window() {
+    fn changes_that_never_stop_are_told_at_most_once_a_second() {
         let (changes, received) = mpsc::channel();
         let (told, events) = mpsc::channel();
         thread::spawn(move || group(&received, || { let _ = told.send(Instant::now()); }));
 
         let started = Instant::now();
-        while started.elapsed() < Duration::from_millis(900) {
+        while started.elapsed() < Duration::from_millis(2500) {
             changes.send(()).expect("grouping");
+            thread::sleep(Duration::from_millis(5));
         }
-        let times: Vec<Instant> = std::iter::from_fn(|| events.recv_timeout(QUIET).ok()).collect();
+        let times: Vec<Instant> = std::iter::from_fn(|| events.recv_timeout(GAP + QUIET).ok()).collect();
 
-        assert!((3..=5).contains(&times.len()), "{}", times.len());
-        assert!(times.windows(2).all(|pair| pair[1] - pair[0] >= WINDOW));
+        assert!((3..=4).contains(&times.len()), "{}", times.len());
+        assert!(times.windows(2).all(|pair| pair[1] - pair[0] >= GAP));
     }
 
     #[test]
