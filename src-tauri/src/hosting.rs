@@ -18,7 +18,7 @@ use crate::pty::PtyManager;
 /// What the panel shows of a pull request, as `gh` names it.
 const GITHUB_FIELDS: &str = "number,title,state,isDraft,url,baseRefName,statusCheckRollup";
 /// What the list shows of each open one.
-const GITHUB_LIST_FIELDS: &str = "number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision,author,updatedAt,reviewRequests,latestReviews";
+const GITHUB_LIST_FIELDS: &str = "number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision,author,updatedAt,reviewRequests,reviews";
 const GITHUB_ISSUE_FIELDS: &str = "number,title,author,assignees,updatedAt";
 /// How many open requests or issues a list shows.
 const LISTED: usize = 30;
@@ -226,7 +226,8 @@ pub struct Reviewer {
 /// What a request has been told by its reviewers.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Reviews {
-    pub decision: Option<Review>,
+    /// The request as a whole: decided, waiting, or nothing to say.
+    pub outcome: Option<Review>,
     pub reviewers: Vec<Reviewer>,
 }
 
@@ -303,8 +304,9 @@ fn github_reviewers(request: &serde_json::Value) -> Vec<String> {
         let login = name_in(asked, "login");
         if login.is_empty() { name_in(asked, "name") } else { login }
     });
-    for name in names(request.get("latestReviews"), |review| name_in(&review["author"], "login")) {
-        if !found.contains(&name) {
+    let author = name_in(&request["author"], "login");
+    for name in names(request.get("reviews"), |review| name_in(&review["author"], "login")) {
+        if name != author && !found.contains(&name) {
             found.push(name);
         }
     }
@@ -332,12 +334,25 @@ fn stand(reviewers: &mut Vec<Reviewer>, name: String, verdict: Verdict) {
     }
 }
 
+/// What the service decided, or else what the verdicts add up to: it decides only
+/// where review is required. `on_it` says whether anybody was asked or gave a verdict.
+fn outcome(decision: Option<Review>, reviewers: &[Reviewer], on_it: bool) -> Option<Review> {
+    let said = |verdict| reviewers.iter().any(|reviewer| reviewer.verdict == verdict);
+    match decision {
+        Some(Review::Required) if on_it => Some(Review::Pending),
+        Some(decided) => Some(decided),
+        None if said(Verdict::ChangesRequested) => Some(Review::ChangesRequested),
+        None if said(Verdict::Approved) => Some(Review::Approved),
+        None => on_it.then_some(Review::Pending),
+    }
+}
+
 /// The reviews come oldest first; whoever is asked again is pending once more.
-fn github_reviews(request: &serde_json::Value, said: &str) -> Reviews {
+fn github_reviews(request: &serde_json::Value) -> Reviews {
     let list = |key: &str| request.get(key).and_then(serde_json::Value::as_array).into_iter().flatten();
     let author = name_in(&request["author"], "login");
     let mut reviewers = Vec::new();
-    for review in list(said) {
+    for review in list("reviews") {
         let verdict = match review["state"].as_str() {
             Some("APPROVED") => Verdict::Approved,
             Some("CHANGES_REQUESTED") => Verdict::ChangesRequested,
@@ -357,20 +372,9 @@ fn github_reviews(request: &serde_json::Value, said: &str) -> Reviews {
         let name = if login.is_empty() { name_in(asked, "name") } else { login };
         stand(&mut reviewers, name, Verdict::Pending);
     }
-    Reviews { decision: github_decision(request), reviewers }
-}
-
-/// The service's decision, or else what the verdicts add up to: it decides only
-/// where review is required.
-fn github_listed_review(request: &serde_json::Value) -> Option<Review> {
-    // The list carries each one's latest review only.
-    let Reviews { decision, reviewers } = github_reviews(request, "latestReviews");
-    let said = |verdict| reviewers.iter().any(|reviewer| reviewer.verdict == verdict);
-    decision.or_else(|| match () {
-        () if said(Verdict::ChangesRequested) => Some(Review::ChangesRequested),
-        () if said(Verdict::Approved) => Some(Review::Approved),
-        () => (!reviewers.is_empty()).then_some(Review::Pending),
-    })
+    // Whoever only commented, a bot included, is not on the request.
+    let on_it = reviewers.iter().any(|reviewer| reviewer.verdict != Verdict::Commented);
+    Reviews { outcome: outcome(github_decision(request), &reviewers, on_it), reviewers }
 }
 
 /// Failing if one check failed, pending if one has not ended, passing otherwise.
@@ -413,7 +417,7 @@ impl Provider {
                 draft: flag("isDraft"),
                 checks: value.get("statusCheckRollup").and_then(github_checks),
                 conflicts: text("mergeable") == Some("CONFLICTING"),
-                review: github_listed_review(value),
+                review: github_reviews(value).outcome,
                 author: name_in(&value["author"], "login"),
                 updated_at: name_in(value, "updatedAt"),
                 reviewers: github_reviewers(value),
@@ -518,7 +522,7 @@ fn gitlab_reviews(asked: &serde_json::Value, approvals: &serde_json::Value) -> R
     for approval in &approved_by {
         stand(&mut reviewers, name_in(&approval["user"], "username"), Verdict::Approved);
     }
-    let decision = if reviewers.iter().any(|reviewer| reviewer.verdict == Verdict::ChangesRequested) {
+    let decided = if reviewers.iter().any(|reviewer| reviewer.verdict == Verdict::ChangesRequested) {
         Some(Review::ChangesRequested)
     } else if approvals["approved"].as_bool() == Some(true) && !approved_by.is_empty() {
         // Without a rule to meet, GitLab calls approved what nobody has looked at.
@@ -526,7 +530,9 @@ fn gitlab_reviews(asked: &serde_json::Value, approvals: &serde_json::Value) -> R
     } else {
         approvals["approvals_left"].as_u64().filter(|left| *left > 0).map(|_| Review::Required)
     };
-    Reviews { decision, reviewers }
+    // Everybody listed here was assigned or approved.
+    let on_it = !reviewers.is_empty();
+    Reviews { outcome: outcome(decided, &reviewers, on_it), reviewers }
 }
 
 /// The JSON that `provider`'s tool answers `args` with. It starts at the first of
@@ -554,7 +560,7 @@ fn reviews(running: &Running, search_path: &OsStr, cwd: &Path, number: u64) -> R
     match provider {
         Provider::Github => {
             let fields = "author,reviewDecision,reviewRequests,reviews";
-            Ok(github_reviews(&ask(&["pr", "view", &number.to_string(), "--json", fields])?, "reviews"))
+            Ok(github_reviews(&ask(&["pr", "view", &number.to_string(), "--json", fields])?))
         }
         Provider::Gitlab => {
             let request = format!("projects/:id/merge_requests/{number}");
@@ -1169,7 +1175,7 @@ mod tests {
 
         assert_eq!(
             saved(&bin, "args"),
-            "pr\0list\0--state\0open\0--limit\x0031\0--json\0number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision,author,updatedAt,reviewRequests,latestReviews\0"
+            "pr\0list\0--state\0open\0--limit\x0031\0--json\0number,title,headRefName,isDraft,statusCheckRollup,mergeable,reviewDecision,author,updatedAt,reviewRequests,reviews\0"
         );
         let row = |number: u64, checks, conflicts, review| ListedRequest {
             number,
@@ -1289,7 +1295,7 @@ mod tests {
         let repo = committed("gh-list-people");
         let item = github_item(
             5,
-            r#","author":{"login":"ana"},"updatedAt":"2026-12-22T04:41:49Z","reviewRequests":[{"login":"bo"},{"name":"core","slug":"acme/core"}],"latestReviews":[{"author":{"login":"cy"}},{"author":{"login":"bo"}}]"#,
+            r#","author":{"login":"ana"},"updatedAt":"2026-12-22T04:41:49Z","reviewRequests":[{"login":"bo"},{"name":"core","slug":"acme/core"}],"reviews":[{"author":{"login":"ana"}},{"author":{"login":"cy"}},{"author":{"login":"cy"}},{"author":{"login":"bo"}}]"#,
         );
         let bin = fake_gh("gh-list-people-bin", &format!("printf '%s' '[{item}]'"));
 
@@ -1408,7 +1414,7 @@ mod tests {
         let found = reviewed_from(&bin, &repo).expect("read");
 
         assert_eq!(saved(&bin, "args"), "pr\0view\x007\0--json\0author,reviewDecision,reviewRequests,reviews\0");
-        assert_eq!(found.decision, Some(Review::ChangesRequested));
+        assert_eq!(found.outcome, Some(Review::ChangesRequested));
         assert_eq!(
             found.reviewers,
             [
@@ -1430,7 +1436,7 @@ mod tests {
 
         let found = reviewed_from(&bin, &repo).expect("read");
 
-        assert_eq!(found, Reviews { decision: None, reviewers: vec![reviewer("ana", Verdict::Approved)] });
+        assert_eq!(found, Reviews { outcome: Some(Review::Approved), reviewers: vec![reviewer("ana", Verdict::Approved)] });
     }
 
     /// A GitLab repository and a `glab` that answers each of the two questions.
@@ -1469,7 +1475,7 @@ mod tests {
             saved(&bin, "calls"),
             "api projects/:id/merge_requests/7/reviewers\napi projects/:id/merge_requests/7/approvals\n"
         );
-        assert_eq!(found.decision, Some(Review::ChangesRequested));
+        assert_eq!(found.outcome, Some(Review::ChangesRequested));
         assert_eq!(
             found.reviewers,
             [
@@ -1488,7 +1494,7 @@ mod tests {
     fn a_merge_request_is_approved_only_when_somebody_approved_it() {
         let decided = |name: &str, approvals: &str| {
             let (repo, bin) = glab_reviews(name, &json("[]"), &json(approvals));
-            reviewed_from(&bin, &repo).map(|found| found.decision)
+            reviewed_from(&bin, &repo).map(|found| found.outcome)
         };
 
         assert_eq!(decided("glab-approved", r#"{"approved":true,"approved_by":[{"user":{"username":"ana"}}]}"#), Ok(Some(Review::Approved)));
@@ -1509,14 +1515,41 @@ mod tests {
             let item = github_item(5, &format!(r#","author":{{"login":"me"}},"reviewDecision":""{rest}"#));
             Provider::Github.parse_listed(&serde_json::from_str(&item).expect("json")).map(|request| request.review)
         };
-        let latest = |reviews: &[String]| format!(r#","latestReviews":[{}]"#, reviews.join(","));
+        let said = |reviews: &[String]| format!(r#","reviews":[{}]"#, reviews.join(","));
 
         assert_eq!(listed(""), Ok(None));
-        assert_eq!(listed(&latest(&[review_by("me", "COMMENTED")])), Ok(None));
+        assert_eq!(listed(&said(&[review_by("me", "COMMENTED")])), Ok(None));
         assert_eq!(listed(r#","reviewRequests":[{"login":"ana"}]"#), Ok(Some(Review::Pending)));
-        assert_eq!(listed(&latest(&[review_by("di", "COMMENTED")])), Ok(Some(Review::Pending)));
-        assert_eq!(listed(&latest(&[review_by("ana", "APPROVED"), review_by("di", "COMMENTED")])), Ok(Some(Review::Approved)));
-        let split = latest(&[review_by("ana", "APPROVED"), review_by("eve", "CHANGES_REQUESTED")]);
+        // A comment, a bot's included, puts nobody on the request.
+        assert_eq!(listed(&said(&[review_by("di", "COMMENTED")])), Ok(None));
+        assert_eq!(listed(&said(&[review_by("ana", "DISMISSED")])), Ok(Some(Review::Pending)));
+        assert_eq!(listed(&said(&[review_by("ana", "APPROVED"), review_by("ana", "COMMENTED")])), Ok(Some(Review::Approved)));
+        let split = said(&[review_by("ana", "APPROVED"), review_by("eve", "CHANGES_REQUESTED")]);
         assert_eq!(listed(&split), Ok(Some(Review::ChangesRequested)));
+    }
+
+    #[test]
+    fn a_required_review_is_pending_once_somebody_is_on_it() {
+        let listed = |rest: &str| {
+            let item = github_item(5, &format!(r#","reviewDecision":"REVIEW_REQUIRED"{rest}"#));
+            Provider::Github.parse_listed(&serde_json::from_str(&item).expect("json")).map(|request| request.review)
+        };
+
+        assert_eq!(listed(""), Ok(Some(Review::Required)));
+        assert_eq!(listed(&format!(r#","reviews":[{}]"#, review_by("di", "COMMENTED"))), Ok(Some(Review::Required)));
+        assert_eq!(listed(r#","reviewRequests":[{"login":"ana"}]"#), Ok(Some(Review::Pending)));
+        assert_eq!(listed(&format!(r#","reviews":[{}]"#, review_by("ana", "APPROVED"))), Ok(Some(Review::Pending)));
+    }
+
+    #[test]
+    fn whoever_is_assigned_to_a_merge_request_makes_it_pending() {
+        let summed = |name: &str, approvals: &str| {
+            let reviewers = r#"[{"user":{"username":"di"},"state":"reviewed"}]"#;
+            let (repo, bin) = glab_reviews(name, &json(reviewers), &json(approvals));
+            reviewed_from(&bin, &repo).map(|found| found.outcome)
+        };
+
+        assert_eq!(summed("glab-commented", r#"{"approved":true,"approved_by":[]}"#), Ok(Some(Review::Pending)));
+        assert_eq!(summed("glab-short", r#"{"approved":false,"approvals_left":1,"approved_by":[]}"#), Ok(Some(Review::Pending)));
     }
 }
