@@ -11,7 +11,7 @@ vi.mock("../../lib/tauri", () => ipc);
 /** As the button that opens it does: read first, then shown. */
 const open = async () => {
   await useTodoStore.getState().load();
-  render(<TodoList />);
+  render(<TodoList onOpenBoard={() => {}} />);
 };
 const field = () => screen.findByRole("textbox", { name: "Add a task" });
 const write = async (text: string) => userEvent.type(await field(), `${text}{Enter}`);
@@ -88,5 +88,33 @@ describe("TodoList", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("invalid todo.json");
     expect(await field()).toBeDisabled();
+  });
+
+  it("leaves the backlog out of the card and its count, but not what is done", async () => {
+    const task = (text: string, column: string, done = false) => ({ id: text, text, done, workspaceId: null, column });
+    ipc.todoLoad.mockResolvedValue({ now: null, tasks: [task("today", "today"), task("later", "backlog"), task("shipped", "backlog", true)] });
+    await open();
+
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["today", "shipped"]);
+    expect(screen.getByRole("dialog", { name: "To do" })).toHaveTextContent("1 of 2");
+  });
+
+  it("counts nothing when all there is waits in the backlog", async () => {
+    ipc.todoLoad.mockResolvedValue({ now: null, tasks: [{ id: "a", text: "later", done: false, workspaceId: null, column: "backlog" }] });
+    await open();
+
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "To do" })).not.toHaveTextContent(" of ");
+  });
+
+  it.each([
+    [0, "Open board"],
+    [2, "Backlog · 2 — Open board"],
+  ])("with %i waiting in the backlog, offers %j", async (waiting, name) => {
+    const task = (id: string, done: boolean) => ({ id, text: id, done, workspaceId: null, column: "backlog" });
+    ipc.todoLoad.mockResolvedValue({ now: null, tasks: [...Array.from({ length: waiting }, (_, index) => task(`later ${index}`, false)), task("shipped", true)] });
+    await open();
+
+    expect(screen.getByRole("button", { name: /Open board/ })).toHaveAccessibleName(name);
   });
 });

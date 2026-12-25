@@ -12,6 +12,8 @@ interface Props {
   onClose: () => void;
   /** Nothing closes the window while this is set. */
   locked?: boolean;
+  /** Room for columns side by side. */
+  wide?: boolean;
   children: ReactNode;
 }
 
@@ -30,13 +32,13 @@ function useKeyboard() {
 }
 
 /** A window over the app. A click outside leaves it, so what was typed is not lost by accident. */
-export function Modal({ title, onClose, locked = false, children }: Props) {
+export function Modal({ title, onClose, locked = false, wide = false, children }: Props) {
   useEscape(locked ? stay : onClose);
   const dialog = useKeyboard();
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className="outline-none flex max-h-full w-[32rem] max-w-full flex-col gap-3 overflow-y-auto rounded-2xl border border-border bg-bg p-4 shadow-2xl">
+      <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={`outline-none flex max-h-full ${wide ? "w-[56rem]" : "w-[32rem]"} max-w-full flex-col gap-3 overflow-y-auto rounded-2xl border border-border bg-bg p-4 shadow-2xl`}>
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-base font-medium">{title}</h2>
           <button type="button" className="icon-button disabled:opacity-50" aria-label="Close" disabled={locked} onClick={onClose}>
