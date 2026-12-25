@@ -203,6 +203,31 @@ pub enum Review {
     Approved,
     ChangesRequested,
     Required,
+    /// Reviewers are on it and none has given a verdict.
+    Pending,
+}
+
+/// Where one person or team stands on a request.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Verdict {
+    Approved,
+    ChangesRequested,
+    Commented,
+    Pending,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Reviewer {
+    pub name: String,
+    pub verdict: Verdict,
+}
+
+/// What a request has been told by its reviewers.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Reviews {
+    pub decision: Option<Review>,
+    pub reviewers: Vec<Reviewer>,
 }
 
 /// One of the open requests of the repository.
@@ -286,6 +311,68 @@ fn github_reviewers(request: &serde_json::Value) -> Vec<String> {
     found
 }
 
+fn github_decision(request: &serde_json::Value) -> Option<Review> {
+    match request.get("reviewDecision").and_then(serde_json::Value::as_str) {
+        Some("APPROVED") => Some(Review::Approved),
+        Some("CHANGES_REQUESTED") => Some(Review::ChangesRequested),
+        Some("REVIEW_REQUIRED") => Some(Review::Required),
+        _ => None,
+    }
+}
+
+/// Adds a reviewer, or moves one already there. A comment takes back no verdict.
+fn stand(reviewers: &mut Vec<Reviewer>, name: String, verdict: Verdict) {
+    if name.is_empty() {
+        return;
+    }
+    match reviewers.iter_mut().find(|reviewer| reviewer.name == name) {
+        Some(_) if verdict == Verdict::Commented => {}
+        Some(reviewer) => reviewer.verdict = verdict,
+        None => reviewers.push(Reviewer { name, verdict }),
+    }
+}
+
+/// The reviews come oldest first; whoever is asked again is pending once more.
+fn github_reviews(request: &serde_json::Value, said: &str) -> Reviews {
+    let list = |key: &str| request.get(key).and_then(serde_json::Value::as_array).into_iter().flatten();
+    let author = name_in(&request["author"], "login");
+    let mut reviewers = Vec::new();
+    for review in list(said) {
+        let verdict = match review["state"].as_str() {
+            Some("APPROVED") => Verdict::Approved,
+            Some("CHANGES_REQUESTED") => Verdict::ChangesRequested,
+            Some("COMMENTED") => Verdict::Commented,
+            Some("DISMISSED") => Verdict::Pending,
+            _ => continue,
+        };
+        let name = name_in(&review["author"], "login");
+        // Answering the reviewers is not reviewing.
+        if name != author {
+            stand(&mut reviewers, name, verdict);
+        }
+    }
+    for asked in list("reviewRequests") {
+        // A person answers with `login`, a team with `name`.
+        let login = name_in(asked, "login");
+        let name = if login.is_empty() { name_in(asked, "name") } else { login };
+        stand(&mut reviewers, name, Verdict::Pending);
+    }
+    Reviews { decision: github_decision(request), reviewers }
+}
+
+/// The service's decision, or else what the verdicts add up to: it decides only
+/// where review is required.
+fn github_listed_review(request: &serde_json::Value) -> Option<Review> {
+    // The list carries each one's latest review only.
+    let Reviews { decision, reviewers } = github_reviews(request, "latestReviews");
+    let said = |verdict| reviewers.iter().any(|reviewer| reviewer.verdict == verdict);
+    decision.or_else(|| match () {
+        () if said(Verdict::ChangesRequested) => Some(Review::ChangesRequested),
+        () if said(Verdict::Approved) => Some(Review::Approved),
+        () => (!reviewers.is_empty()).then_some(Review::Pending),
+    })
+}
+
 /// Failing if one check failed, pending if one has not ended, passing otherwise.
 fn github_checks(rollup: &serde_json::Value) -> Option<Checks> {
     let items = rollup.as_array().filter(|items| !items.is_empty())?;
@@ -326,12 +413,7 @@ impl Provider {
                 draft: flag("isDraft"),
                 checks: value.get("statusCheckRollup").and_then(github_checks),
                 conflicts: text("mergeable") == Some("CONFLICTING"),
-                review: match text("reviewDecision") {
-                    Some("APPROVED") => Some(Review::Approved),
-                    Some("CHANGES_REQUESTED") => Some(Review::ChangesRequested),
-                    Some("REVIEW_REQUIRED") => Some(Review::Required),
-                    _ => None,
-                },
+                review: github_listed_review(value),
                 author: name_in(&value["author"], "login"),
                 updated_at: name_in(value, "updatedAt"),
                 reviewers: github_reviewers(value),
@@ -418,6 +500,70 @@ fn view(running: &Running, search_path: &OsStr, cwd: &Path, number: Option<u64>)
     }
 }
 
+/// Reviewers answer with their state, and whoever approved is listed apart,
+/// asked to review or not.
+fn gitlab_reviews(asked: &serde_json::Value, approvals: &serde_json::Value) -> Reviews {
+    let list = |value: &serde_json::Value| value.as_array().cloned().unwrap_or_default();
+    let mut reviewers = Vec::new();
+    for reviewer in list(asked) {
+        let verdict = match reviewer["state"].as_str() {
+            Some("approved") => Verdict::Approved,
+            Some("requested_changes") => Verdict::ChangesRequested,
+            Some("reviewed") => Verdict::Commented,
+            _ => Verdict::Pending,
+        };
+        stand(&mut reviewers, name_in(&reviewer["user"], "username"), verdict);
+    }
+    let approved_by = list(&approvals["approved_by"]);
+    for approval in &approved_by {
+        stand(&mut reviewers, name_in(&approval["user"], "username"), Verdict::Approved);
+    }
+    let decision = if reviewers.iter().any(|reviewer| reviewer.verdict == Verdict::ChangesRequested) {
+        Some(Review::ChangesRequested)
+    } else if approvals["approved"].as_bool() == Some(true) && !approved_by.is_empty() {
+        // Without a rule to meet, GitLab calls approved what nobody has looked at.
+        Some(Review::Approved)
+    } else {
+        approvals["approvals_left"].as_u64().filter(|left| *left > 0).map(|_| Review::Required)
+    };
+    Reviews { decision, reviewers }
+}
+
+/// The JSON that `provider`'s tool answers `args` with. It starts at the first of
+/// `opens`; what comes before is a notice of the tool's own.
+fn ask(
+    running: &Running,
+    search_path: &OsStr,
+    root: &Path,
+    provider: Provider,
+    args: &[&str],
+    opens: &[char],
+) -> Result<serde_json::Value, String> {
+    let mut command = tool(provider, search_path)?;
+    command.args(args).current_dir(root);
+    let said = running.read(command, TIMEOUT)?;
+    let json = said.find(opens).map_or(said.as_str(), |start| &said[start..]);
+    serde_json::from_str(json).map_err(|error| format!("cannot read the tool's answer: {error}"))
+}
+
+/// Asks who has reviewed the request of `number`, and what they said.
+fn reviews(running: &Running, search_path: &OsStr, cwd: &Path, number: u64) -> Result<Reviews, String> {
+    let root = repository(cwd)?.ok_or("not a git repository")?;
+    let provider = provider_of(&root);
+    let ask = |args: &[&str]| ask(running, search_path, &root, provider, args, &['{', '[']);
+    match provider {
+        Provider::Github => {
+            let fields = "author,reviewDecision,reviewRequests,reviews";
+            Ok(github_reviews(&ask(&["pr", "view", &number.to_string(), "--json", fields])?, "reviews"))
+        }
+        Provider::Gitlab => {
+            let request = format!("projects/:id/merge_requests/{number}");
+            let asked = ask(&["api", &format!("{request}/reviewers")])?;
+            Ok(gitlab_reviews(&asked, &ask(&["api", &format!("{request}/approvals")])?))
+        }
+    }
+}
+
 /// The items of the JSON list the tool answers `args` with.
 fn read_list(
     running: &Running,
@@ -427,11 +573,10 @@ fn read_list(
 ) -> Result<(Provider, Vec<serde_json::Value>), String> {
     let root = repository(cwd)?.ok_or("not a git repository")?;
     let provider = provider_of(&root);
-    let mut command = tool(provider, search_path)?;
-    command.args(args(provider)).current_dir(root);
-    let said = running.read(command, TIMEOUT)?;
-    let json = said.find('[').map_or(said.as_str(), |start| &said[start..]);
-    let items = serde_json::from_str(json).map_err(|error| format!("cannot read the tool's answer: {error}"))?;
+    let args = args(provider);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let answer = ask(running, search_path, &root, provider, &args, &['['])?;
+    let items = serde_json::from_value(answer).map_err(|error| format!("cannot read the tool's answer: {error}"))?;
     Ok((provider, items))
 }
 
@@ -632,6 +777,12 @@ pub async fn pr_create(
 #[tauri::command]
 pub async fn pr_current(running: State<'_, Running>, manager: State<'_, PtyManager>, cwd: String) -> Result<PrView, String> {
     with_user_path(&running, &manager, move |running, search_path| current(running, search_path, Path::new(&cwd)))
+        .await?
+}
+
+#[tauri::command]
+pub async fn pr_reviews(running: State<'_, Running>, manager: State<'_, PtyManager>, cwd: String, number: u64) -> Result<Reviews, String> {
+    with_user_path(&running, &manager, move |running, search_path| reviews(running, search_path, Path::new(&cwd), number))
         .await?
 }
 
@@ -1218,5 +1369,154 @@ mod tests {
         let bin = fake("opener", "explorer-link", "true");
         show_link(&bin.join("opener"), "http://localhost/a,/e,b", true).expect("open");
         assert_eq!(saved(&bin, "args"), "http://localhost/a%2C/e%2Cb\0");
+    }
+
+    fn reviewed_from(bin: &Path, repo: &Path) -> Result<Reviews, String> {
+        reviews(&Running::default(), &path_with(bin), repo, 7)
+    }
+
+    fn reviewer(name: &str, verdict: Verdict) -> Reviewer {
+        Reviewer { name: name.to_string(), verdict }
+    }
+
+    fn review_by(login: &str, state: &str) -> String {
+        format!(r#"{{"author":{{"login":"{login}"}},"state":"{state}"}}"#)
+    }
+
+    #[test]
+    fn each_reviewer_of_a_pull_request_stands_where_their_last_word_left_them() {
+        let repo = committed("gh-reviews");
+        let said = [
+            ("ana", "CHANGES_REQUESTED"),
+            ("ana", "APPROVED"),
+            ("ana", "COMMENTED"),
+            ("bo", "APPROVED"),
+            ("cy", "APPROVED"),
+            ("cy", "DISMISSED"),
+            ("di", "COMMENTED"),
+            ("me", "COMMENTED"),
+            ("eve", "CHANGES_REQUESTED"),
+            ("fay", "PENDING"),
+        ]
+        .map(|(login, state)| review_by(login, state))
+        .join(",");
+        let json = format!(
+            r#"{{"author":{{"login":"me"}},"reviewDecision":"CHANGES_REQUESTED","reviewRequests":[{{"__typename":"User","login":"bo"}},{{"__typename":"Team","name":"backend"}}],"reviews":[{said}]}}"#
+        );
+        let bin = fake_gh("gh-reviews-bin", &format!("printf '%s' '{json}'"));
+
+        let found = reviewed_from(&bin, &repo).expect("read");
+
+        assert_eq!(saved(&bin, "args"), "pr\0view\x007\0--json\0author,reviewDecision,reviewRequests,reviews\0");
+        assert_eq!(found.decision, Some(Review::ChangesRequested));
+        assert_eq!(
+            found.reviewers,
+            [
+                reviewer("ana", Verdict::Approved),
+                reviewer("bo", Verdict::Pending),
+                reviewer("cy", Verdict::Pending),
+                reviewer("di", Verdict::Commented),
+                reviewer("eve", Verdict::ChangesRequested),
+                reviewer("backend", Verdict::Pending),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_approval_is_told_even_where_no_review_is_required() {
+        let repo = committed("gh-reviews-free");
+        let json = format!(r#"{{"reviewDecision":"","reviewRequests":[],"reviews":[{}]}}"#, review_by("ana", "APPROVED"));
+        let bin = fake_gh("gh-reviews-free-bin", &format!("printf '%s' '{json}'"));
+
+        let found = reviewed_from(&bin, &repo).expect("read");
+
+        assert_eq!(found, Reviews { decision: None, reviewers: vec![reviewer("ana", Verdict::Approved)] });
+    }
+
+    /// A GitLab repository and a `glab` that answers each of the two questions.
+    fn glab_reviews(name: &str, reviewers: &str, approvals: &str) -> (PathBuf, PathBuf) {
+        let repo = committed(name);
+        run(&repo, &["remote", "add", "origin", "git@gitlab.com:group/site.git"]);
+        let answer = format!(
+            "echo \"$@\" >> \"$here/calls\"\ncase \"$2\" in\n*/reviewers) {reviewers} ;;\n*/approvals) {approvals} ;;\nesac"
+        );
+        (repo, fake("glab", &format!("{name}-bin"), &answer))
+    }
+
+    fn json(said: &str) -> String {
+        format!("printf '%s' '{said}'")
+    }
+
+    #[test]
+    fn a_gitlab_repository_reads_its_reviewers_and_approvals_from_glab() {
+        let reviewers = [
+            ("ana", "approved"),
+            ("eve", "requested_changes"),
+            ("di", "reviewed"),
+            ("bo", "unreviewed"),
+            ("cy", "unapproved"),
+            ("fay", "review_started"),
+        ]
+        .map(|(name, state)| format!(r#"{{"user":{{"username":"{name}"}},"state":"{state}"}}"#))
+        .join(",");
+        let approvals = r#"{"approved":false,"approvals_left":1,"approved_by":[{"user":{"username":"ana"}},{"user":{"username":"gus"}}]}"#;
+        let notice = format!("echo 'a new version of glab is out'\n{}", json(&format!("[{reviewers}]")));
+        let (repo, bin) = glab_reviews("glab-reviews", &notice, &json(approvals));
+
+        let found = reviewed_from(&bin, &repo).expect("read");
+
+        assert_eq!(
+            saved(&bin, "calls"),
+            "api projects/:id/merge_requests/7/reviewers\napi projects/:id/merge_requests/7/approvals\n"
+        );
+        assert_eq!(found.decision, Some(Review::ChangesRequested));
+        assert_eq!(
+            found.reviewers,
+            [
+                reviewer("ana", Verdict::Approved),
+                reviewer("eve", Verdict::ChangesRequested),
+                reviewer("di", Verdict::Commented),
+                reviewer("bo", Verdict::Pending),
+                reviewer("cy", Verdict::Pending),
+                reviewer("fay", Verdict::Pending),
+                reviewer("gus", Verdict::Approved),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_merge_request_is_approved_only_when_somebody_approved_it() {
+        let decided = |name: &str, approvals: &str| {
+            let (repo, bin) = glab_reviews(name, &json("[]"), &json(approvals));
+            reviewed_from(&bin, &repo).map(|found| found.decision)
+        };
+
+        assert_eq!(decided("glab-approved", r#"{"approved":true,"approved_by":[{"user":{"username":"ana"}}]}"#), Ok(Some(Review::Approved)));
+        assert_eq!(decided("glab-no-rule", r#"{"approved":true,"approved_by":[]}"#), Ok(None));
+        assert_eq!(decided("glab-required", r#"{"approved":false,"approvals_left":2,"approved_by":[]}"#), Ok(Some(Review::Required)));
+    }
+
+    #[test]
+    fn half_of_what_gitlab_says_is_not_shown() {
+        let (repo, bin) = glab_reviews("glab-half", &json("[]"), "echo '403 Forbidden' >&2\nexit 1");
+
+        assert_eq!(reviewed_from(&bin, &repo), Err("403 Forbidden".to_string()));
+    }
+
+    #[test]
+    fn a_listed_request_sums_up_its_reviews_where_github_decides_nothing() {
+        let listed = |rest: &str| {
+            let item = github_item(5, &format!(r#","author":{{"login":"me"}},"reviewDecision":""{rest}"#));
+            Provider::Github.parse_listed(&serde_json::from_str(&item).expect("json")).map(|request| request.review)
+        };
+        let latest = |reviews: &[String]| format!(r#","latestReviews":[{}]"#, reviews.join(","));
+
+        assert_eq!(listed(""), Ok(None));
+        assert_eq!(listed(&latest(&[review_by("me", "COMMENTED")])), Ok(None));
+        assert_eq!(listed(r#","reviewRequests":[{"login":"ana"}]"#), Ok(Some(Review::Pending)));
+        assert_eq!(listed(&latest(&[review_by("di", "COMMENTED")])), Ok(Some(Review::Pending)));
+        assert_eq!(listed(&latest(&[review_by("ana", "APPROVED"), review_by("di", "COMMENTED")])), Ok(Some(Review::Approved)));
+        let split = latest(&[review_by("ana", "APPROVED"), review_by("eve", "CHANGES_REQUESTED")]);
+        assert_eq!(listed(&split), Ok(Some(Review::ChangesRequested)));
     }
 }

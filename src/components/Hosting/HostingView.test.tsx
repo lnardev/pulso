@@ -52,6 +52,7 @@ describe("HostingView", () => {
     [{ draft: true }, "Draft"],
     [{ conflicts: true }, "Conflicts"],
     [{ review: "approved" as const }, "Approved"],
+    [{ review: "pending" as const }, "Pending review"],
     [{ checks: "passing" as const }, "Passing"],
     [{ checks: "failing" as const }, "Failing"],
   ])("says %j as %s", async (change, text) => {
