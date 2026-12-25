@@ -388,7 +388,7 @@ export type Review = "approved" | "changesRequested" | "required" | "pending";
 export type Verdict = "approved" | "changesRequested" | "commented" | "pending";
 
 export interface Reviews {
-  decision: Review | null;
+  outcome: Review | null;
   reviewers: Array<{ name: string; verdict: Verdict }>;
 }
 
