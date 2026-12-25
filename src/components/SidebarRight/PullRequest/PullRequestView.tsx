@@ -122,7 +122,7 @@ function Request({ root, branch, mark, request }: { root: string; branch: string
           <Pill label={CHECKS[checks]} {...CHECK_LOOKS[checks]} />
         </div>
       )}
-      <ReviewList root={root} branch={branch} number={number} />
+      <ReviewList root={root} branch={branch} number={number} open={state === "open"} />
       <button
         type="button"
         className="flex items-center justify-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-hover"

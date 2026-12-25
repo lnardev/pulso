@@ -153,12 +153,52 @@ describe("PullRequestView", () => {
     expect(ipc.prReviews).toHaveBeenCalledTimes(1);
   });
 
-  it("shows no reviews when nobody was asked and nothing is required", async () => {
+  it.each([
+    ["somebody was asked", [{ name: "ana", verdict: "pending" as const }]],
+    ["there are only comments", [{ name: "di", verdict: "commented" as const }]],
+  ])("says the review is pending when %s", async (_when, reviewers) => {
+    ipc.prReviews.mockResolvedValue({ decision: null, reviewers });
+    render(<PullRequestView root="/code/api" />);
+
+    expect(await screen.findByText("Pending review")).toBeInTheDocument();
+  });
+
+  it.each(["approved" as const, "changesRequested" as const])("does not call it pending once somebody has %s", async (verdict) => {
+    ipc.prReviews.mockResolvedValue({ decision: null, reviewers: [{ name: "ana", verdict }] });
+    render(<PullRequestView root="/code/api" />);
+    await screen.findByRole("list", { name: "Reviewers" });
+
+    expect(screen.queryByText("Pending review")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [["approved", "pending"] as const, "Approved", 2],
+    [["approved", "changesRequested"] as const, "Changes requested", 2],
+  ])("sums up %j as %s where the service decides nothing", async (verdicts, label, times) => {
+    ipc.prReviews.mockResolvedValue({ decision: null, reviewers: verdicts.map((verdict) => ({ name: verdict, verdict })) });
+    render(<PullRequestView root="/code/api" />);
+    await screen.findByRole("list", { name: "Reviewers" });
+
+    // Once for the request as a whole, once on the row of who said it.
+    expect(screen.getAllByText(label)).toHaveLength(times);
+  });
+
+  it("says nothing of a review when nobody was asked", async () => {
     render(<PullRequestView root="/code/api" />);
     await screen.findByText("feat: panel");
-    await vi.waitFor(() => expect(ipc.prReviews).toHaveBeenCalled());
+    await act(() => vi.waitFor(() => expect(ipc.prReviews).toHaveBeenCalled()));
 
+    expect(screen.queryByText("Pending review")).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Reviewers" })).not.toBeInTheDocument();
+  });
+
+  it("does not call a merged request pending", async () => {
+    ipc.prCurrent.mockResolvedValue(found({ state: "merged" }));
+    render(<PullRequestView root="/code/api" />);
+    await screen.findByText("feat: panel");
+    await act(() => vi.waitFor(() => expect(ipc.prReviews).toHaveBeenCalled()));
+
+    expect(screen.queryByText("Pending review")).not.toBeInTheDocument();
   });
 
   it("asks for the reviews again on refresh, once", async () => {

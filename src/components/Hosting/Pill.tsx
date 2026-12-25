@@ -21,6 +21,7 @@ export const REVIEW_LOOKS: Record<Review, { label: string; Icon: LucideIcon; col
   approved: { label: "Approved", Icon: CircleCheck, color: PILL_COLORS.green, text: "text-green-400" },
   changesRequested: { label: "Changes requested", Icon: CircleX, color: PILL_COLORS.red, text: "text-red-400" },
   required: { label: "Review required", Icon: Clock, color: PILL_COLORS.plain, text: "text-muted" },
+  pending: { label: "Pending review", Icon: Clock, color: PILL_COLORS.amber, text: "text-amber-400" },
 };
 
 export function Pill({ label, Icon, color }: { label: string; Icon: LucideIcon; color: string }) {

@@ -203,6 +203,8 @@ pub enum Review {
     Approved,
     ChangesRequested,
     Required,
+    /// Reviewers are on it and none has given a verdict.
+    Pending,
 }
 
 /// Where one person or team stands on a request.
@@ -331,11 +333,11 @@ fn stand(reviewers: &mut Vec<Reviewer>, name: String, verdict: Verdict) {
 }
 
 /// The reviews come oldest first; whoever is asked again is pending once more.
-fn github_reviews(request: &serde_json::Value) -> Reviews {
+fn github_reviews(request: &serde_json::Value, said: &str) -> Reviews {
     let list = |key: &str| request.get(key).and_then(serde_json::Value::as_array).into_iter().flatten();
     let author = name_in(&request["author"], "login");
     let mut reviewers = Vec::new();
-    for review in list("reviews") {
+    for review in list(said) {
         let verdict = match review["state"].as_str() {
             Some("APPROVED") => Verdict::Approved,
             Some("CHANGES_REQUESTED") => Verdict::ChangesRequested,
@@ -356,6 +358,19 @@ fn github_reviews(request: &serde_json::Value) -> Reviews {
         stand(&mut reviewers, name, Verdict::Pending);
     }
     Reviews { decision: github_decision(request), reviewers }
+}
+
+/// The service's decision, or else what the verdicts add up to: it decides only
+/// where review is required.
+fn github_listed_review(request: &serde_json::Value) -> Option<Review> {
+    // The list carries each one's latest review only.
+    let Reviews { decision, reviewers } = github_reviews(request, "latestReviews");
+    let said = |verdict| reviewers.iter().any(|reviewer| reviewer.verdict == verdict);
+    decision.or_else(|| match () {
+        () if said(Verdict::ChangesRequested) => Some(Review::ChangesRequested),
+        () if said(Verdict::Approved) => Some(Review::Approved),
+        () => (!reviewers.is_empty()).then_some(Review::Pending),
+    })
 }
 
 /// Failing if one check failed, pending if one has not ended, passing otherwise.
@@ -398,7 +413,7 @@ impl Provider {
                 draft: flag("isDraft"),
                 checks: value.get("statusCheckRollup").and_then(github_checks),
                 conflicts: text("mergeable") == Some("CONFLICTING"),
-                review: github_decision(value),
+                review: github_listed_review(value),
                 author: name_in(&value["author"], "login"),
                 updated_at: name_in(value, "updatedAt"),
                 reviewers: github_reviewers(value),
@@ -539,7 +554,7 @@ fn reviews(running: &Running, search_path: &OsStr, cwd: &Path, number: u64) -> R
     match provider {
         Provider::Github => {
             let fields = "author,reviewDecision,reviewRequests,reviews";
-            Ok(github_reviews(&ask(&["pr", "view", &number.to_string(), "--json", fields])?))
+            Ok(github_reviews(&ask(&["pr", "view", &number.to_string(), "--json", fields])?, "reviews"))
         }
         Provider::Gitlab => {
             let request = format!("projects/:id/merge_requests/{number}");
@@ -1486,5 +1501,22 @@ mod tests {
         let (repo, bin) = glab_reviews("glab-half", &json("[]"), "echo '403 Forbidden' >&2\nexit 1");
 
         assert_eq!(reviewed_from(&bin, &repo), Err("403 Forbidden".to_string()));
+    }
+
+    #[test]
+    fn a_listed_request_sums_up_its_reviews_where_github_decides_nothing() {
+        let listed = |rest: &str| {
+            let item = github_item(5, &format!(r#","author":{{"login":"me"}},"reviewDecision":""{rest}"#));
+            Provider::Github.parse_listed(&serde_json::from_str(&item).expect("json")).map(|request| request.review)
+        };
+        let latest = |reviews: &[String]| format!(r#","latestReviews":[{}]"#, reviews.join(","));
+
+        assert_eq!(listed(""), Ok(None));
+        assert_eq!(listed(&latest(&[review_by("me", "COMMENTED")])), Ok(None));
+        assert_eq!(listed(r#","reviewRequests":[{"login":"ana"}]"#), Ok(Some(Review::Pending)));
+        assert_eq!(listed(&latest(&[review_by("di", "COMMENTED")])), Ok(Some(Review::Pending)));
+        assert_eq!(listed(&latest(&[review_by("ana", "APPROVED"), review_by("di", "COMMENTED")])), Ok(Some(Review::Approved)));
+        let split = latest(&[review_by("ana", "APPROVED"), review_by("eve", "CHANGES_REQUESTED")]);
+        assert_eq!(listed(&split), Ok(Some(Review::ChangesRequested)));
     }
 }

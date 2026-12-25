@@ -382,7 +382,7 @@ export interface PrView {
 
 export const prCurrent = (cwd: string): Promise<PrView> => invoke("pr_current", { cwd });
 
-export type Review = "approved" | "changesRequested" | "required";
+export type Review = "approved" | "changesRequested" | "required" | "pending";
 
 /** Where one person or team stands on a request. */
 export type Verdict = "approved" | "changesRequested" | "commented" | "pending";

@@ -1,6 +1,6 @@
 import { CircleCheck, CircleX, Clock, type LucideIcon, MessageSquare } from "lucide-react";
 import { useEffect, useState } from "react";
-import { prReviews, type Reviews, type Verdict } from "../../../lib/tauri";
+import { prReviews, type Review, type Reviews, type Verdict } from "../../../lib/tauri";
 import { requestKey, useBranchRequest } from "../../../store/useBranchRequest";
 import { Pill, REVIEW_LOOKS } from "../../Hosting/Pill";
 
@@ -56,7 +56,23 @@ function ReviewerRow({ name, verdict }: { name: string; verdict: Verdict }) {
   );
 }
 
-export function ReviewList({ root, branch, number }: { root: string; branch: string; number: number }) {
+/** The service's decision, or else what the verdicts add up to: it decides only where review is required. */
+function outcomeOf({ decision, reviewers }: Reviews): Review | null {
+  if (decision) return decision;
+  if (reviewers.some(({ verdict }) => verdict === "changesRequested")) return "changesRequested";
+  if (reviewers.some(({ verdict }) => verdict === "approved")) return "approved";
+  return reviewers.length > 0 ? "pending" : null;
+}
+
+interface Props {
+  root: string;
+  branch: string;
+  number: number;
+  /** Whether it still waits to be merged, and so can wait for a review. */
+  open: boolean;
+}
+
+export function ReviewList({ root, branch, number, open }: Props) {
   const answer = useReviews(root, branch, number);
   if (answer?.error) {
     return (
@@ -65,11 +81,15 @@ export function ReviewList({ root, branch, number }: { root: string; branch: str
       </p>
     );
   }
-  const { decision, reviewers } = answer?.reviews ?? { decision: null, reviewers: [] };
-  if (!decision && reviewers.length === 0) return null;
+  if (!answer?.reviews) return null;
+  const { reviewers } = answer.reviews;
+  const summed = outcomeOf(answer.reviews);
+  // A closed request waits for nobody.
+  const outcome = !open && summed === "pending" ? null : summed;
+  if (!outcome && reviewers.length === 0) return null;
   return (
     <div className="flex flex-col items-start gap-1.5">
-      {decision && <Pill {...REVIEW_LOOKS[decision]} />}
+      {outcome && <Pill {...REVIEW_LOOKS[outcome]} />}
       {reviewers.length > 0 && (
         <ul aria-label="Reviewers" className="flex w-full flex-col gap-1 text-xs">
           {reviewers.map(({ name, verdict }) => (

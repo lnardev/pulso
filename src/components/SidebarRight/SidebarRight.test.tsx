@@ -18,6 +18,7 @@ const ipc = vi.hoisted(() => ({
   gitPush: vi.fn(async () => ""),
   gitLastFetched: vi.fn(async () => null),
   prCurrent: vi.fn(async () => ({ provider: "github" as const, request: null })),
+  prReviews: vi.fn(async () => ({ decision: null, reviewers: [] })),
   prList: vi.fn(async () => ({ provider: "github" as const, requests: [], more: false })),
 }));
 vi.mock("../../lib/tauri", () => ipc);
