@@ -105,6 +105,7 @@ pub fn run() {
             hosting::pr_prefill,
             hosting::pr_create,
             hosting::pr_current,
+            hosting::pr_reviews,
             hosting::pr_list,
             hosting::pr_open_page,
             hosting::issue_list,

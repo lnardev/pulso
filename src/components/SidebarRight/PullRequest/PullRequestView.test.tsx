@@ -1,7 +1,7 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { GitStatus, PrView, PullRequest } from "../../../lib/tauri";
+import type { GitStatus, PrView, PullRequest, Reviews } from "../../../lib/tauri";
 import { useBranchRequest } from "../../../store/useBranchRequest";
 import { useGitStore } from "../../../store/useGitStore";
 import { PullRequestView } from "./PullRequestView";
@@ -9,6 +9,7 @@ import { PullRequestView } from "./PullRequestView";
 const ipc = vi.hoisted(() => ({
   prCurrent: vi.fn<() => Promise<PrView>>(),
   prOpenPage: vi.fn(async () => {}),
+  prReviews: vi.fn<(cwd: string, number: number) => Promise<Reviews>>(),
   prPrefill: vi.fn(async () => ({ title: "feat: panel", base: "main", provider: "github" as const })),
   prCreate: vi.fn(async () => "https://github.com/me/site/pull/8"),
   gitPush: vi.fn(async () => ""),
@@ -27,6 +28,7 @@ describe("PullRequestView", () => {
     useBranchRequest.setState(useBranchRequest.getInitialState());
     ipc.gitStatus.mockResolvedValue(onBranch);
     ipc.prCurrent.mockResolvedValue(found());
+    ipc.prReviews.mockResolvedValue({ decision: null, reviewers: [] });
   });
 
   it("shows the request of the branch: its title, number, state, base and checks", async () => {
@@ -128,5 +130,67 @@ describe("PullRequestView", () => {
 
     act(() => useGitStore.setState({ status: { ...onBranch, branch: "feature/y" } }));
     await vi.waitFor(() => expect(ipc.prCurrent).toHaveBeenCalledTimes(3));
+  });
+
+  const rows = () => within(screen.getByRole("list", { name: "Reviewers" })).getAllByRole("listitem").map((row) => row.textContent);
+
+  it("says what was decided and where each reviewer stands", async () => {
+    ipc.prReviews.mockResolvedValue({
+      decision: "changesRequested",
+      reviewers: [
+        { name: "ana", verdict: "approved" },
+        { name: "eve", verdict: "changesRequested" },
+        { name: "di", verdict: "commented" },
+        { name: "backend", verdict: "pending" },
+      ],
+    });
+    render(<PullRequestView root="/code/api" />);
+
+    await screen.findByRole("list", { name: "Reviewers" });
+    expect(rows()).toEqual(["anaApproved", "eveChanges requested", "diCommented", "backendPending"]);
+    expect(screen.getAllByText("Changes requested")).toHaveLength(2);
+    expect(ipc.prReviews).toHaveBeenCalledWith("/code/api", 7);
+    expect(ipc.prReviews).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no reviews when nobody was asked and nothing is required", async () => {
+    render(<PullRequestView root="/code/api" />);
+    await screen.findByText("feat: panel");
+    await vi.waitFor(() => expect(ipc.prReviews).toHaveBeenCalled());
+
+    expect(screen.queryByRole("list", { name: "Reviewers" })).not.toBeInTheDocument();
+  });
+
+  it("asks for the reviews again on refresh, once", async () => {
+    render(<PullRequestView root="/code/api" />);
+    await vi.waitFor(() => expect(ipc.prReviews).toHaveBeenCalledTimes(1));
+    ipc.prReviews.mockResolvedValue({ decision: "approved", reviewers: [] });
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh pull request" }));
+
+    expect(await screen.findByText("Approved")).toBeInTheDocument();
+    expect(ipc.prReviews).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the request on show when its reviews could not be read", async () => {
+    ipc.prReviews.mockRejectedValue("HTTP 502");
+    render(<PullRequestView root="/code/api" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not read the reviews. HTTP 502");
+    expect(screen.getByText("feat: panel")).toBeInTheDocument();
+  });
+
+  it("drops the reviews that answer after the branch has moved on", async () => {
+    let answerLate: (reviews: Reviews) => void = () => {};
+    ipc.prReviews.mockImplementationOnce(() => new Promise((resolve) => (answerLate = resolve)));
+    render(<PullRequestView root="/code/api" />);
+    await vi.waitFor(() => expect(ipc.prReviews).toHaveBeenCalled());
+    ipc.prCurrent.mockResolvedValue(found({ number: 9 }));
+
+    act(() => useGitStore.setState({ status: { ...onBranch, branch: "feature/y" } }));
+    await screen.findByText("#9");
+    await act(async () => answerLate({ decision: "approved", reviewers: [] }));
+
+    expect(screen.queryByText("Approved")).not.toBeInTheDocument();
   });
 });

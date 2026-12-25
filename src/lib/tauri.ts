@@ -384,6 +384,16 @@ export const prCurrent = (cwd: string): Promise<PrView> => invoke("pr_current", 
 
 export type Review = "approved" | "changesRequested" | "required";
 
+/** Where one person or team stands on a request. */
+export type Verdict = "approved" | "changesRequested" | "commented" | "pending";
+
+export interface Reviews {
+  decision: Review | null;
+  reviewers: Array<{ name: string; verdict: Verdict }>;
+}
+
+export const prReviews = (cwd: string, number: number): Promise<Reviews> => invoke("pr_reviews", { cwd, number });
+
 /** One of the open requests of the repository. */
 export interface ListedRequest {
   number: number;

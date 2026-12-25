@@ -1,15 +1,13 @@
 import { CircleDot, Folder, GitPullRequest, type LucideIcon, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { since } from "../../lib/changes";
-import { type Checks, issueList, issueOpenPage, type ListedIssue, type ListedRequest, type Provider, prList, prOpenPage, type Review } from "../../lib/tauri";
+import { type Checks, issueList, issueOpenPage, type ListedIssue, type ListedRequest, type Provider, prList, prOpenPage } from "../../lib/tauri";
 import { MARK, NOUN } from "../SidebarRight/PullRequest/words";
-import { CHECK_LOOKS, Pill, PILL_COLORS } from "./Pill";
+import { CHECK_LOOKS, Pill, PILL_COLORS, REVIEW_LOOKS } from "./Pill";
 
 type Section = "requests" | "issues";
 
 const CHECK_NAMES: Record<Checks, string> = { passing: "Passing", failing: "Failing", pending: "Pending" };
-const REVIEWS: Record<Review, string> = { approved: "Approved", changesRequested: "Changes requested", required: "Review required" };
-const REVIEW_COLORS: Record<Review, string> = { approved: "text-green-400", changesRequested: "text-red-400", required: "text-muted" };
 
 /** A row of the list, whether it is a request or an issue. */
 interface Item {
@@ -37,7 +35,7 @@ function requestItem(request: ListedRequest): Item {
       <>
         {draft && <span className="text-muted">Draft</span>}
         {conflicts && <span className="text-red-400">Conflicts</span>}
-        {review && <span className={REVIEW_COLORS[review]}>{REVIEWS[review]}</span>}
+        {review && <span className={REVIEW_LOOKS[review].text}>{REVIEW_LOOKS[review].label}</span>}
       </>
     ),
     state: checks && <Pill label={CHECK_NAMES[checks]} {...CHECK_LOOKS[checks]} />,

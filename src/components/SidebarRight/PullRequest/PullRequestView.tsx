@@ -5,6 +5,7 @@ import { type BranchRequest, requestKey, useBranchRequest } from "../../../store
 import { useGitStore } from "../../../store/useGitStore";
 import { CreatePrDialog, WORDS } from "../../TerminalPane/CreatePrDialog";
 import { CHECK_LOOKS, Pill, PILL_COLORS } from "../../Hosting/Pill";
+import { ReviewList } from "./ReviewList";
 import { CHECKS, MARK, NOUN } from "./words";
 
 interface PillLook {
@@ -121,6 +122,7 @@ function Request({ root, branch, mark, request }: { root: string; branch: string
           <Pill label={CHECKS[checks]} {...CHECK_LOOKS[checks]} />
         </div>
       )}
+      <ReviewList root={root} branch={branch} number={number} />
       <button
         type="button"
         className="flex items-center justify-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-hover"
