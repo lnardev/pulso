@@ -486,6 +486,19 @@ fn open_address(opener: &Path, url: &str) -> Result<(), String> {
     hand_to_system(opener, OsStr::new(url))
 }
 
+/// Opens a link of the terminal. Its output is not trusted, so only a whole web
+/// address passes. Explorer takes a comma as the end of an argument.
+fn show_link(opener: &Path, url: &str, explorer: bool) -> Result<(), String> {
+    let host = url.split_once("://").map_or("", |(_, rest)| rest);
+    if host.is_empty() || host.starts_with('/') || url.contains(|c: char| c.is_whitespace() || c.is_control() || c == '"') {
+        return Err("there is no web address".to_string());
+    }
+    if explorer {
+        return open_address(opener, &url.replace(',', "%2C"));
+    }
+    open_address(opener, url)
+}
+
 /// The first runnable `program` of an absolute entry: a relative one would be
 /// looked for inside the repository.
 fn find_program(program: &str, search_path: &OsStr) -> Option<PathBuf> {
@@ -675,6 +688,14 @@ pub async fn integration_status(
 #[tauri::command(async)]
 pub fn open_install_page(provider: Provider) -> Result<(), String> {
     show_install_page(Path::new(SYSTEM_OPENER), provider)
+}
+
+#[tauri::command]
+pub async fn open_link(url: String) -> Result<(), String> {
+    // Some openers stay until the browser closes, so the window must not wait for them.
+    tauri::async_runtime::spawn_blocking(move || show_link(Path::new(SYSTEM_OPENER), &url, cfg!(windows)))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 // These rely on Unix programs and permissions.
@@ -1178,5 +1199,24 @@ mod tests {
 
         assert_eq!(saved(&bin, "args"), "issue\0view\x0038\0--json\0url\0");
         assert_eq!(saved(&opener, "args"), "https://github.com/me/site/issues/38\0");
+    }
+
+    #[test]
+    fn opens_a_web_link_and_no_other_address() {
+        let bin = fake("opener", "terminal-link", "true");
+        let opener = bin.join("opener");
+        show_link(&opener, "http://localhost:5173/a?b=1&c=2", false).expect("open");
+        assert_eq!(saved(&bin, "args"), "http://localhost:5173/a?b=1&c=2\0");
+        for refused in ["file:///etc/passwd", "javascript:alert(1)", "/Applications/Calculator.app", "-a", "", "http://", "https:///etc", "http://a b", "http://a\"b", "http://a\nb"] {
+            assert!(show_link(&opener, refused, false).is_err(), "{refused}");
+        }
+        assert_eq!(saved(&bin, "args"), "http://localhost:5173/a?b=1&c=2\0");
+    }
+
+    #[test]
+    fn keeps_explorer_from_splitting_a_link_at_its_commas() {
+        let bin = fake("opener", "explorer-link", "true");
+        show_link(&bin.join("opener"), "http://localhost/a,/e,b", true).expect("open");
+        assert_eq!(saved(&bin, "args"), "http://localhost/a%2C/e%2Cb\0");
     }
 }

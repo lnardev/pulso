@@ -1,9 +1,10 @@
 import { Search } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { fileIcon } from "../../lib/fileIcons";
 import { fsSearchFiles } from "../../lib/tauri";
 import { useOpenFile } from "../../lib/useOpenFile";
 import { baseName } from "../../lib/paths";
+import { useAppStore } from "../../store/useAppStore";
 
 /** Waits for a pause in typing before walking the folder. */
 const TYPING_PAUSE_MS = 100;
@@ -19,6 +20,15 @@ interface Props {
 export function FileSearch({ root, folders = [], toolbar, children }: Props) {
   const [query, setQuery] = useState("");
   const searching = query.trim() !== "";
+  const input = useRef<HTMLInputElement>(null);
+  const wanted = useAppStore((state) => state.fileSearchWanted);
+
+  useEffect(() => {
+    if (!wanted) return;
+    input.current?.focus();
+    input.current?.select();
+    useAppStore.getState().fileSearchFocused();
+  }, [wanted]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -26,6 +36,7 @@ export function FileSearch({ root, folders = [], toolbar, children }: Props) {
       <div className="mx-3 my-2 flex items-center gap-2 rounded-md border border-border bg-bg px-2 py-1 focus-within:border-accent">
         <Search size={14} aria-hidden className="shrink-0 text-muted" />
         <input
+          ref={input}
           type="search"
           aria-label="Search files"
           placeholder="Search files"

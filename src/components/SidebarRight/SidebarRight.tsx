@@ -21,6 +21,8 @@ const WITHOUT_WORKSPACE: Record<InspectorView, string> = {
 export function SidebarRight() {
   const workspace = useAppStore((state) => state.workspaces.find((entry) => entry.id === state.activeWorkspaceId));
   const [view, setView] = useState<InspectorView>("files");
+  // While rendering, so the search is on screen by the time it takes the keyboard.
+  if (useAppStore((state) => state.fileSearchWanted) && view !== "files") setView("files");
   const root = useAppStore((state) => (workspace ? activeRoot(workspace, state.repos) : null));
   // None to choose between with a single folder, and nothing extra to read.
   const folders = useMemo(() => (workspace?.folders?.length ? [workspace.path, ...workspace.folders] : []), [workspace]);

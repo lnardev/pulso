@@ -106,15 +106,20 @@ Pulso never asks for or stores passwords. The connection has to work without pro
 
 On the remote machine, the daemon lives in `~/.pulso`. `Uninstall`, in `Settings → Machines`, stops it and deletes that folder.
 
+Known limitation: a `localhost` link of a remote terminal opens on this computer, as no port is forwarded.
+
 Known limitation: if you close a tab while the machine is unreachable and then quit the app, the session keeps running there.
 
 ## Shortcuts
 
-| Action | macOS | Linux |
+| Action | macOS | Linux and Windows |
 | :--- | :--- | :--- |
 | Split to the right | `⌘\` | `Ctrl+⇧+\` |
 | Split downwards | `⇧⌘\` | `Ctrl+Alt+\` |
 | Archive the workspace | `⇧⌘⌫` | `Ctrl+⇧+⌫` |
+| New tab | `⌘T` | `Ctrl+⇧+T` |
+| Search files | `⌘P` | `Ctrl+⇧+P` |
+| Go to the workspace 1–9 of the sidebar | `⌘1…9` | `Ctrl+1…9` |
 
 ## Development
 

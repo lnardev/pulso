@@ -344,6 +344,8 @@ export const integrationStatus = (provider: Provider): Promise<Connection> => in
 
 export const openInstallPage = (provider: Provider): Promise<void> => invoke("open_install_page", { provider });
 
+export const openLink = (url: string): Promise<void> => invoke("open_link", { url });
+
 /** What the form of a new pull or merge request starts with. */
 export interface PrPrefill {
   title: string;

@@ -105,6 +105,11 @@ interface AppState extends AppConfig {
   setMachineTask: (id: string, task: MachineTask) => void;
   activeWorkspaceId: string | null;
   notice: string | null;
+  /** Whether the file search was asked for and has yet to take the keyboard. */
+  fileSearchWanted: boolean;
+  /** Unfolds the right panel to search the files. */
+  wantFileSearch: () => void;
+  fileSearchFocused: () => void;
   applyConfig: (config: AppConfig) => void;
   setNotice: (notice: string) => void;
   preferences: Preferences;
@@ -345,6 +350,9 @@ export const useAppStore = create<AppState>()((set, get) => {
   shell: null,
   activeWorkspaceId: null,
   notice: null,
+  fileSearchWanted: false,
+  wantFileSearch: () => set({ fileSearchWanted: true, rightCollapsed: false }),
+  fileSearchFocused: () => set({ fileSearchWanted: false }),
   appearance: DEFAULT_APPEARANCE,
   preferences: DEFAULT_PREFERENCES,
   usLayout: false,

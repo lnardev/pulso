@@ -5,6 +5,7 @@ import { SidebarLeft } from "./components/SidebarLeft/SidebarLeft";
 import { SidebarRight } from "./components/SidebarRight/SidebarRight";
 import { TerminalPane } from "./components/TerminalPane/TerminalPane";
 import { useAppearance } from "./lib/useAppearance";
+import { useAppShortcuts } from "./lib/useAppShortcuts";
 import { useArchiveShortcut } from "./lib/useArchiveShortcut";
 import { useWorkspaceWatch } from "./lib/useWorkspaceWatch";
 import { type PanelSide, useAppStore } from "./store/useAppStore";
@@ -38,6 +39,7 @@ function useCollapsiblePanel(side: PanelSide, ref: RefObject<PanelImperativeHand
 export function App() {
   useAppearance();
   useArchiveShortcut();
+  useAppShortcuts();
   useWorkspaceWatch();
   const leftRef = usePanelRef();
   const rightRef = usePanelRef();
