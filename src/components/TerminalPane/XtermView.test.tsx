@@ -1,13 +1,14 @@
+import type { ILinkHandler } from "@xterm/xterm";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
-import { FakeTerminal, fit, ipc, resetTerminalMocks } from "../../test/terminalMocks";
+import { FakeTerminal, FakeWebLinksAddon, fit, ipc, resetTerminalMocks } from "../../test/terminalMocks";
 import { XtermView } from "./XtermView";
 
 vi.mock("../../lib/tauri", async () => (await import("../../test/terminalMocks")).ipc);
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("../../test/terminalMocks")).FakeTerminal }));
 vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("../../test/terminalMocks")).FakeFitAddon }));
-vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("../../test/terminalMocks")).FakeAddon }));
+vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("../../test/terminalMocks")).FakeWebLinksAddon }));
 const webgl = vi.hoisted(() => ({ live: 0 }));
 vi.mock("@xterm/addon-webgl", () => ({
   WebglAddon: class {
@@ -167,5 +168,37 @@ describe("XtermView graphics memory", () => {
 
     view.rerender(<XtermView tabId="t1" cwd={null} active={false} visible={false} />);
     expect(webgl.live).toBe(0);
+  });
+});
+
+describe("XtermView links", () => {
+  beforeEach(() => {
+    resetTerminalMocks();
+    useAppStore.setState(useAppStore.getInitialState());
+  });
+
+  const click = new MouseEvent("click");
+  const range = { start: { x: 1, y: 1 }, end: { x: 2, y: 1 } };
+  const written = (url: string) => FakeWebLinksAddon.handlers[0]?.(click, url);
+  const hidden = (url: string) => (FakeTerminal.instances[0].options.linkHandler as ILinkHandler).activate(click, url, range);
+
+  it.each([
+    ["an address in the output", written],
+    ["an address behind a text", hidden],
+  ])("opens %s with the system", (_name, activate) => {
+    render(<XtermView tabId="t1" cwd={null} active />);
+
+    act(() => activate("http://localhost:5173/"));
+
+    expect(ipc.openLink.mock.calls).toEqual([["http://localhost:5173/"]]);
+  });
+
+  it("says why a link could not be opened", async () => {
+    ipc.openLink.mockRejectedValueOnce("open failed");
+    render(<XtermView tabId="t1" cwd={null} active />);
+
+    act(() => written("https://example.com"));
+
+    await waitFor(() => expect(useAppStore.getState().notice).toBe("Could not open the link. open failed"));
   });
 });

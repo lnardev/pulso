@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
 import type { Workspace } from "../../lib/tauri";
+import { inSidebarOrder } from "../../lib/workspaceOrder";
 import { useAppStore } from "../../store/useAppStore";
 import { SectionHeading, useFolded } from "./SectionHeading";
 import { SelectionBar } from "./SelectionBar";
@@ -39,7 +40,7 @@ export function WorkspaceList() {
   const [pinnedFolded] = useFolded("pinned");
   const [othersFolded] = useFolded("workspaces");
   const [machinesFolded] = useFolded("machines");
-  const visible = workspaces.filter((workspace) => !workspace.archived);
+  const visible = inSidebarOrder(workspaces);
   const showHome = visible.length === 0 || tabs.some((tab) => tab.workspaceId === null);
   const pinned = visible.filter((workspace) => workspace.pinned);
   const others = visible.filter((workspace) => !workspace.pinned);

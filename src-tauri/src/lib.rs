@@ -111,6 +111,7 @@ pub fn run() {
             hosting::issue_open_page,
             hosting::integration_status,
             hosting::open_install_page,
+            hosting::open_link,
             hooks::hooks_installed,
             hooks::hooks_install,
             hooks::hooks_uninstall,

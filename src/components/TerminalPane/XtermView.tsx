@@ -4,7 +4,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { homeDir, type Machine, onPtyExit, onPtyHistory, onPtyLink, onPtyOutput, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite, type PtyLink } from "../../lib/tauri";
+import { homeDir, type Machine, onPtyExit, onPtyHistory, onPtyLink, onPtyOutput, openLink, ptyAck, ptyDetach, ptyKill, ptyResize, ptySpawn, ptyWrite, type PtyLink } from "../../lib/tauri";
 import { optionKeyHandler } from "../../lib/optionKey";
 import { terminalOptions } from "../../lib/themes";
 import { useTheme } from "../../lib/useAppearance";
@@ -23,6 +23,11 @@ function loadWebgl(terminal: Terminal): WebglAddon | null {
     // Without WebGL, xterm keeps its DOM renderer.
     return null;
   }
+}
+
+/** In place of the addon's and xterm's own, which use `window.open` and it opens nothing here. */
+function followLink(_event: MouseEvent, url: string): void {
+  openLink(url).catch((error: unknown) => useAppStore.getState().setNotice(`Could not open the link. ${String(error)}`));
 }
 
 /** Clears the screen and its scrollback, in turn with what is being written. */
@@ -45,10 +50,10 @@ function release(sessionId: string): Promise<void> {
 /** Binds one xterm instance to one PTY session inside `container`. */
 function startSession(container: HTMLElement, tabId: string, folder: string | null, onError: (message: string) => void) {
   const { sessionId, machine, resume: resumed } = sessionOf(tabId);
-  const terminal = new Terminal({ cursorBlink: true });
+  const terminal = new Terminal({ cursorBlink: true, linkHandler: { activate: followLink } });
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
-  terminal.loadAddon(new WebLinksAddon());
+  terminal.loadAddon(new WebLinksAddon(followLink));
   terminal.open(container);
   terminal.attachCustomKeyEventHandler(optionKeyHandler(terminal));
   let webgl: WebglAddon | null = null;

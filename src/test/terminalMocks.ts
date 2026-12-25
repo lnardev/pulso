@@ -3,6 +3,7 @@ import type { GitStatus } from "../lib/tauri";
 
 export const ipc = {
   homeDir: vi.fn(async () => "/home/user"),
+  openLink: vi.fn(async (_url: string) => {}),
   gitBranch: vi.fn(async () => "main"),
   fsReadFile: vi.fn(async () => ({ text: "x", size: 1 })),
   gitStatus: vi.fn<() => Promise<GitStatus | null>>(async () => null),
@@ -51,9 +52,16 @@ export class FakeTerminal {
   cols = 80;
   rows = 24;
   titleHandler: (title: string) => void = () => {};
-  options: Record<string, unknown>;
+  private current: Record<string, unknown>;
+  get options(): Record<string, unknown> {
+    return this.current;
+  }
+  /** As in xterm, what is assigned is merged into what was there. */
+  set options(next: Record<string, unknown>) {
+    this.current = { ...this.current, ...next };
+  }
   constructor(options: Record<string, unknown> = {}) {
-    this.options = { ...options };
+    this.current = { ...options };
     FakeTerminal.instances.push(this);
   }
   loadAddon(): void {}
@@ -101,6 +109,15 @@ export class FakeAddon {
   dispose(): void {}
 }
 
+/** Keeps what opens a link found in the output. */
+export class FakeWebLinksAddon extends FakeAddon {
+  static handlers: Array<((event: MouseEvent, url: string) => void) | undefined> = [];
+  constructor(handler?: (event: MouseEvent, url: string) => void) {
+    super();
+    FakeWebLinksAddon.handlers.push(handler);
+  }
+}
+
 export function resetTerminalMocks(): void {
   vi.clearAllMocks();
   ipc.exitHandlers.length = 0;
@@ -108,6 +125,7 @@ export function resetTerminalMocks(): void {
   ipc.historyHandlers.length = 0;
   ipc.linkHandlers.length = 0;
   FakeTerminal.instances.length = 0;
+  FakeWebLinksAddon.handlers.length = 0;
   fit.dimensions = { cols: 80, rows: 24 };
   fit.observers.length = 0;
   vi.stubGlobal(
