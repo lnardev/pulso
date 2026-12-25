@@ -70,4 +70,36 @@ describe("TodoButton", () => {
 
     expect(screen.getByRole("button", { name: "To do" })).toHaveTextContent("");
   });
+
+  it("does not count the backlog", async () => {
+    ipc.todoLoad.mockResolvedValue({ now: null, tasks: [{ id: "a", text: "later", done: false, workspaceId: null, column: "backlog" }] });
+    render(<TodoButton />);
+    await vi.waitFor(() => expect(useTodoStore.getState().loaded).toBe(true));
+
+    expect(screen.getByRole("button", { name: "To do" })).toHaveTextContent("");
+  });
+
+  it("swaps the card for the board, and gives the keyboard back when Escape closes it", async () => {
+    render(
+      <>
+        <textarea aria-label="Terminal" />
+        <TodoButton />
+      </>,
+    );
+    const button = await screen.findByRole("button", { name: "To do, 2 pending" });
+    const terminal = screen.getByRole("textbox", { name: "Terminal" });
+    const board = () => screen.queryByRole("dialog", { name: "Task board" });
+    expect(board()).not.toBeInTheDocument();
+    terminal.focus();
+
+    // As WebKit, `fireEvent` leaves the focus where it was on a clicked button.
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Open board" }));
+    expect(board()).toBeInTheDocument();
+    expect(card()).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    expect(board()).not.toBeInTheDocument();
+    expect(terminal).toHaveFocus();
+  });
 });
