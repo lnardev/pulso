@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorState, Prec, type Range, StateEffect, StateField } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorState, Prec, type Range, StateEffect, StateField, Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import type { Token } from "../../lib/highlight";
@@ -11,8 +11,8 @@ import { conflictMarks } from "./conflictMarks";
 import type { EmmetSyntax } from "./emmet";
 import { paintFile } from "./paintFile";
 
-/** How long after the last key the text is coloured again. */
-const RECOLOR_AFTER_MS = 150;
+/** While typing, the least time between two rounds of colouring. */
+const RECOLOR_AFTER_MS = 100;
 
 /** The files where Emmet abbreviations are of use. */
 function emmetSyntax(path: string): EmmetSyntax | null {
@@ -21,14 +21,14 @@ function emmetSyntax(path: string): EmmetSyntax | null {
   return /\.[jt]sx$/i.test(path) ? "jsx" : null;
 }
 
-const setColors = StateEffect.define<Token[][] | null>();
+const setColors = StateEffect.define<DecorationSet>();
 
 /** Puts the colour of each token on its stretch of text; the lines must be those of the document. */
-function colored(state: EditorState, lines: Token[][] | null): DecorationSet {
-  if (!lines || lines.length !== state.doc.lines) return Decoration.none;
+function colored(doc: Text, lines: Token[][] | null): DecorationSet {
+  if (!lines || lines.length !== doc.lines) return Decoration.none;
   const marks: Range<Decoration>[] = [];
   lines.forEach((tokens, index) => {
-    const line = state.doc.line(index + 1);
+    const line = doc.line(index + 1);
     let at = 0;
     for (const token of tokens) {
       const end = Math.min(at + token.content.length, line.length);
@@ -44,7 +44,7 @@ const colors = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update: (marks, transaction) => {
     const effect = transaction.effects.find((entry) => entry.is(setColors));
-    return effect ? colored(transaction.state, effect.value) : marks.map(transaction.changes);
+    return effect ? effect.value : marks.map(transaction.changes);
   },
   provide: (field) => EditorView.decorations.from(field),
 });
@@ -105,9 +105,24 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
   // Set once the colours are on the editor, a moment after they arrive.
   const [painted, setPainted] = useState(false);
   const held = useColorWait(painted);
-  const recolor = (text: string): void => {
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setSnapshot(text), RECOLOR_AFTER_MS);
+  // What was typed since `snapshot` was taken: its colours are moved along by it.
+  const since = useRef<ChangeSet | null>(null);
+  // True while colours are on their way; asking again would throw them away.
+  const painting = useRef(true);
+  const asked = useRef({ text: initial, at: 0 });
+  const recolor = (): void => {
+    if (timer.current !== undefined || painting.current) return;
+    timer.current = window.setTimeout(() => {
+      timer.current = undefined;
+      const editor = view.current;
+      if (!editor) return;
+      const text = editor.state.sliceDoc();
+      if (text === asked.current.text) return;
+      asked.current = { text, at: performance.now() };
+      since.current = ChangeSet.empty(editor.state.doc.length);
+      painting.current = true;
+      setSnapshot(text);
+    }, Math.max(0, asked.current.at + RECOLOR_AFTER_MS - performance.now()));
   };
   // The editor is built once; these always call the latest handlers.
   const handlers = useRef({ onChange, onSave, onPoint, recolor });
@@ -116,10 +131,12 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
   useEffect(() => {
     const editor = view.current;
     if (!editor || !coloring) return;
-    // Text typed since then is coloured by the next round.
-    if (editor.state.sliceDoc() !== snapshot) return;
-    editor.dispatch({ effects: setColors.of(coloring.lines) });
+    const marks = colored(Text.of(snapshot.split(editor.state.lineBreak)), coloring.lines);
+    editor.dispatch({ effects: setColors.of(since.current ? marks.map(since.current) : marks) });
     setPainted(true);
+    painting.current = false;
+    // Text typed since then is coloured by the next round.
+    if (editor.state.sliceDoc() !== snapshot) handlers.current.recolor();
   }, [coloring, snapshot]);
 
   useEffect(() => {
@@ -170,7 +187,8 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
             if (update.docChanged) {
               const text = update.state.sliceDoc();
               handlers.current.onChange(text);
-              handlers.current.recolor(text);
+              since.current = since.current?.compose(update.changes) ?? update.changes;
+              handlers.current.recolor();
             }
             if (update.docChanged || update.selectionSet) {
               const head = update.state.selection.main.head;
@@ -192,6 +210,7 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
     }
     return () => {
       window.clearTimeout(timer.current);
+      timer.current = undefined;
       view.current = null;
       editor.destroy();
     };
