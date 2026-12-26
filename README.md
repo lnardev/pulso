@@ -8,6 +8,7 @@ Built with Tauri 2, Rust, React and xterm.js.
 
 ## Features
 
+- **Side panels:** each can be minimized to a narrow bar, which keeps the projects on the left and the views on the right one click away.
 - **Workspaces:** each folder groups its terminals. Pin, label, rename and archive them.
 - **Panes:** terminals are on the left and open files and diffs on the right, or above a terminal that is already there, so both stay in view. Split the centre area to the right or downwards, and maximize a pane.
 - **Files and Git:** file tree and search, viewer with highlighting and Markdown, changes and diffs, branches, commit, push, pull, merge and pull request creation, with who has reviewed and approved it.

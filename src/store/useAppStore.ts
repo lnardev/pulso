@@ -8,6 +8,7 @@ import { parseCommitKey, parseDiffKey } from "../lib/changes";
 import { baseName, relativePath } from "../lib/paths";
 
 export type PanelSide = "left" | "right";
+export type InspectorView = "files" | "changes" | "pr" | "tasks";
 
 const MAX_ALERTS = 3;
 
@@ -111,7 +112,8 @@ interface AppState extends AppConfig {
   wantFileSearch: () => void;
   fileSearchFocused: () => void;
   applyConfig: (config: AppConfig) => void;
-  setNotice: (notice: string) => void;
+  /** `null` clears it. */
+  setNotice: (notice: string | null) => void;
   preferences: Preferences;
   setPreferences: (change: Partial<Preferences>) => void;
   /** Whether the keyboard in use is a US one, on a Mac. */
@@ -198,6 +200,11 @@ interface AppState extends AppConfig {
   setFileSource: (path: string, source: boolean) => void;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
+  /** Kept here so that minimizing the right panel does not forget it. */
+  inspectorView: InspectorView;
+  setInspectorView: (view: InspectorView) => void;
+  /** Unfolds the right panel on a view. */
+  openInspector: (view: InspectorView) => void;
   toggleLeftPanel: () => void;
   toggleRightPanel: () => void;
   setPanelCollapsed: (side: PanelSide, collapsed: boolean) => void;
@@ -367,7 +374,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   activeWorkspaceId: null,
   notice: null,
   fileSearchWanted: false,
-  wantFileSearch: () => set({ fileSearchWanted: true, rightCollapsed: false }),
+  wantFileSearch: () => set({ fileSearchWanted: true, rightCollapsed: false, inspectorView: "files" }),
   fileSearchFocused: () => set({ fileSearchWanted: false }),
   appearance: DEFAULT_APPEARANCE,
   preferences: DEFAULT_PREFERENCES,
@@ -435,6 +442,9 @@ export const useAppStore = create<AppState>()((set, get) => {
   selection: null,
   toggleSelected: (id) => set((state) => ({ selection: toggled(state.selection ?? [], id) })),
   endSelection: () => set({ selection: null }),
+  inspectorView: "files",
+  setInspectorView: (inspectorView) => set({ inspectorView }),
+  openInspector: (inspectorView) => set({ inspectorView, rightCollapsed: false }),
   leftCollapsed: false,
   rightCollapsed: false,
   tabs: [],

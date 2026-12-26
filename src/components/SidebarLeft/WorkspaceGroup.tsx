@@ -12,16 +12,7 @@ import { WorkspaceMenu, type WorktreeDialog } from "./WorkspaceMenu";
 import { DeleteWorktreeDialog } from "./DeleteWorktreeDialog";
 import { NewWorktreeDialog } from "./NewWorktreeDialog";
 import { WorktreesDialog } from "./WorktreesDialog";
-import { baseName } from "../../lib/paths";
-
-const COLORS = ["bg-sky-700", "bg-violet-700", "bg-emerald-700", "bg-amber-700", "bg-rose-700", "bg-teal-700"];
-
-/** The same project always gets the same colour, whatever it is renamed to. */
-function colorOf(path: string | undefined): string {
-  const name = path ? baseName(path) : "Home";
-  const sum = Array.from(name).reduce((total, letter) => total + (letter.codePointAt(0) ?? 0), 0);
-  return COLORS[sum % COLORS.length];
-}
+import { projectColor } from "../../lib/projectColor";
 
 interface ProjectProps {
   id: string | null;
@@ -62,7 +53,7 @@ function ProjectName({ id, name, path, nested, unread, labels }: ProjectProps & 
       {nested ? (
         <GitBranch size={12} aria-hidden className="mx-0.5 shrink-0" />
       ) : (
-        <span aria-hidden="true" className={`flex size-4 shrink-0 items-center justify-center rounded text-[10px] uppercase leading-none text-white ${colorOf(path)}`}>
+        <span aria-hidden="true" className={`flex size-4 shrink-0 items-center justify-center rounded text-[10px] uppercase leading-none text-white ${projectColor(path)}`}>
           {Array.from(name)[0]}
         </span>
       )}

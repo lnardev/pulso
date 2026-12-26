@@ -1,6 +1,6 @@
 import { FileDiff, Files, GitPullRequest, ListTodo, type LucideIcon } from "lucide-react";
+import type { InspectorView } from "../../store/useAppStore";
 
-export type InspectorView = "files" | "changes" | "pr" | "tasks";
 
 interface Tab {
   view: InspectorView;
@@ -8,7 +8,7 @@ interface Tab {
   icon: LucideIcon;
 }
 
-const TABS: readonly Tab[] = [
+export const TABS: readonly Tab[] = [
   { view: "files", label: "Files", icon: Files },
   { view: "changes", label: "Changes", icon: FileDiff },
   { view: "pr", label: "Pull request", icon: GitPullRequest },
@@ -30,7 +30,7 @@ interface Props {
 
 export function InspectorTabs({ active, changed, onSelect }: Props) {
   return (
-    <div role="tablist" aria-label="Inspector views" className="flex min-w-0 gap-0.5 overflow-hidden text-sm">
+    <div role="tablist" aria-label="Inspector views" className="flex min-w-0 flex-1 gap-0.5 overflow-hidden text-sm">
       {TABS.map(({ view, label, icon: Icon }) => (
         <button
           key={label}
@@ -38,7 +38,7 @@ export function InspectorTabs({ active, changed, onSelect }: Props) {
           role="tab"
           aria-selected={view === active}
           title={label}
-          className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 ${view === active ? "bg-hover text-fg" : "text-muted hover:text-fg"}`}
+          className={`flex shrink-0 grow items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 ${view === active ? "bg-hover text-fg" : "text-muted hover:text-fg"}`}
           onClick={() => onSelect(view)}
         >
           <Icon size={14} aria-hidden />

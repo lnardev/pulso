@@ -30,11 +30,20 @@ function Note({ alert }: { alert: AgentAlert }) {
 export function AlertNotes() {
   const alerts = useAppStore((state) => state.alerts);
   const tabs = useAppStore((state) => state.tabs);
+  // The list of projects says it, so only a minimized list leaves it to be said here.
+  const notice = useAppStore((state) => (state.leftCollapsed ? state.notice : null));
   // A closed terminal has nowhere to take you.
   const open = alerts.filter((alert) => tabs.some((tab) => tab.id === alert.tabId));
 
   return (
     <div role="status" className="fixed bottom-3 right-3 z-40 flex flex-col items-end gap-2">
+      {notice && (
+        <div role="alert">
+          <button type="button" title="Dismiss" className="max-w-xs break-words rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm text-red-400 shadow-lg hover:bg-hover" onClick={() => useAppStore.getState().setNotice(null)}>
+            {notice}
+          </button>
+        </div>
+      )}
       {open.map((alert) => (
         <Note key={alert.id} alert={alert} />
       ))}
