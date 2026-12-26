@@ -9,7 +9,7 @@ export function PanelToggle({ side }: { side: PanelSide }) {
 
   return (
     <button type="button" className="icon-button" aria-label={label} title={label} onClick={toggle}>
-      <Icon size={18} aria-hidden />
+      <Icon size={16} aria-hidden />
     </button>
   );
 }
