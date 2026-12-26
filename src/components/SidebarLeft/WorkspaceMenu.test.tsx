@@ -40,7 +40,7 @@ describe("workspace menu", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAppStore.setState(useAppStore.getInitialState());
-    ipc.gitBranches.mockResolvedValue({ current: "feature/x", local: [], remote: [] });
+    ipc.gitBranches.mockResolvedValue({ current: "feature/x", local: ["feature/x"], remote: [] });
     ipc.openInFileManager.mockResolvedValue(undefined);
     ipc.homeDir.mockResolvedValue("/home/user");
     ipc.gitBranch.mockResolvedValue("feature/x");
@@ -52,7 +52,20 @@ describe("workspace menu", () => {
     await show(user, "web");
 
     expect(ipc.gitBranches).toHaveBeenCalledWith("/code/web");
-    expect(items().map((entry) => entry.textContent)).toEqual(["Copy path", "Copy branch namefeature/x", "Rename workspace", "Mark as unread", "Pin", "Labels", "Open in file manager", "Select", "Archive⇧⌘⌫", "Close workspace"]);
+    expect(items().map((entry) => entry.textContent)).toEqual(["Copy path", "Copy branch namefeature/x", "New worktree…", "Worktrees…", "Rename workspace", "Mark as unread", "Pin", "Labels", "Open in file manager", "Select", "Archive⇧⌘⌫", "Close workspace"]);
+  });
+
+  it.each([
+    ["the repository has no commits", () => ipc.gitBranches.mockResolvedValue({ current: "main", local: [], remote: [] })],
+    ["the folder is not a repository", () => ipc.gitBranches.mockRejectedValue("not a git repository")],
+  ])("offers no worktree when %s", async (_case, answer) => {
+    answer();
+    const user = open();
+
+    await show(user, "web");
+
+    expect(item(/New worktree/)).toBeDisabled();
+    expect(item(/Worktrees…/)).toBeDisabled();
   });
 
   it("shows the shortcut only for the project in front, which it acts on", async () => {

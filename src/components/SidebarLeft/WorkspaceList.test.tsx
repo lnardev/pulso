@@ -29,6 +29,17 @@ describe("WorkspaceList", () => {
     ipc.prCurrent.mockResolvedValue({ provider: "github", request: null });
   });
 
+  it("indents a worktree right under its project", () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    useAppStore.getState().addWorkspace("/code/web");
+    useAppStore.getState().addWorkspace("/code/api.worktrees/login", useAppStore.getState().workspaces[0]!.id);
+    render(<WorkspaceList />);
+
+    expect(screen.getAllByRole("group").map((entry) => entry.getAttribute("aria-label"))).toEqual(["api", "login", "web"]);
+    expect(group("login")).toHaveClass("pl-4");
+    expect(group("web")).not.toHaveClass("pl-4");
+  });
+
   const request = (state: "open" | "merged" | "closed", draft = false) => ({ provider: "github", request: { number: 61, title: "t", state, draft, url: "u", base: "main", checks: null } });
 
   it.each([

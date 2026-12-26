@@ -8,7 +8,9 @@ import { NameField } from "../NameField";
 import { MachineDetails } from "./MachineDetails";
 import { MachineMenu, takeUp } from "./MachineMenu";
 import { Whereabouts } from "./Whereabouts";
-import { WorkspaceMenu } from "./WorkspaceMenu";
+import { WorkspaceMenu, type WorktreeDialog } from "./WorkspaceMenu";
+import { NewWorktreeDialog } from "./NewWorktreeDialog";
+import { WorktreesDialog } from "./WorktreesDialog";
 import { baseName } from "../../lib/paths";
 
 const COLORS = ["bg-sky-700", "bg-violet-700", "bg-emerald-700", "bg-amber-700", "bg-rose-700", "bg-teal-700"];
@@ -26,6 +28,8 @@ interface ProjectProps {
   path?: string;
   /** A machine rather than a folder of this computer. */
   remote?: boolean;
+  /** A worktree listed under its project. */
+  nested?: boolean;
 }
 
 /** A dot would read as the unread mark, so a label is a short bar. */
@@ -121,11 +125,12 @@ function RowAction({ id, name, remote }: { id: string; name: string; remote?: bo
 }
 
 /** A project or machine: its name and, for a folder of this computer, where it stands. */
-export function WorkspaceGroup({ id, name, path, remote }: ProjectProps) {
+export function WorkspaceGroup({ id, name, path, remote, nested }: ProjectProps) {
   const { workspace, machine, row, named, menu, renaming, close, rename } = useProjectMenu(id);
   const active = useAppStore((state) => state.activeWorkspaceId === id);
   const selecting = useAppStore((state) => state.selection !== null);
   const [details, setDetails] = useState(false);
+  const [worktrees, setWorktrees] = useState<WorktreeDialog | null>(null);
   const stopping = useAppStore((state) => id !== null && state.stopping.has(id));
   const choose = (): void => {
     if (!selecting) useAppStore.getState().selectWorkspace(id);
@@ -137,7 +142,7 @@ export function WorkspaceGroup({ id, name, path, remote }: ProjectProps) {
   };
 
   return (
-    <div role="group" aria-label={name} className="mb-1">
+    <div role="group" aria-label={name} className={`mb-1 ${nested ? "pl-4" : ""}`}>
       <div className={`group rounded-lg hover:bg-hover ${active ? "bg-hover" : ""}`} {...(selecting ? {} : row)}>
         <div className="flex items-center">
           {title()}
@@ -151,7 +156,9 @@ export function WorkspaceGroup({ id, name, path, remote }: ProjectProps) {
         </p>
       )}
       {/* Beside the row, so a right click on the menu does not open it again. */}
-      {menu && workspace && <WorkspaceMenu workspace={workspace} at={menu} onRename={() => rename(menu.key)} onClose={close} />}
+      {menu && workspace && <WorkspaceMenu workspace={workspace} at={menu} onRename={() => rename(menu.key)} onClose={close} onWorktree={setWorktrees} />}
+      {worktrees === "new" && workspace && <NewWorktreeDialog workspace={workspace} onClose={() => setWorktrees(null)} />}
+      {worktrees === "list" && workspace && <WorktreesDialog workspace={workspace} onClose={() => setWorktrees(null)} />}
       {menu && machine && <MachineMenu machine={machine} at={menu} onDetails={() => setDetails(true)} onClose={close} />}
       {details && machine && <MachineDetails machine={machine} onClose={() => setDetails(false)} />}
     </div>
