@@ -15,6 +15,22 @@ painter.colorFile.mockImplementation(async (text: string) => {
 const pause = (ms: number) => act(() => new Promise((done) => setTimeout(done, ms)));
 
 describe("colouring while typing", () => {
+  it("colours again on the next key after a round that failed", async () => {
+    painter.takes = 0;
+    const { container } = render(<CodeEditor initial="one" path="a.ts" onChange={vi.fn()} onSave={vi.fn()} onPoint={vi.fn()} />);
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor") as HTMLElement) as EditorView;
+    const red = (): string => container.querySelector<HTMLElement>('.cm-line span[style*="color"]')?.textContent ?? "";
+    const type = () => act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: "x" } }));
+    await waitFor(() => expect(red()).toBe("one"));
+    painter.colorFile.mockRejectedValueOnce(new Error("stopped"));
+
+    type();
+    await pause(200);
+    type();
+
+    await waitFor(() => expect(red()).toBe("onexx"));
+  });
+
   it.each([[0], [180]])("colours what is typed without waiting for a pause, with a painter that takes %i ms", async (takes) => {
     painter.takes = takes;
     const { container } = render(<CodeEditor initial="one" path="a.ts" onChange={vi.fn()} onSave={vi.fn()} onPoint={vi.fn()} />);

@@ -102,7 +102,6 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
   // The text the colours are made for: it follows the typing a moment late.
   const [snapshot, setSnapshot] = useState(initial);
   const timer = useRef<number | undefined>(undefined);
-  const coloring = useColoring(paintFile, snapshot, path);
   // Set once the colours are on the editor, a moment after they arrive.
   const [painted, setPainted] = useState(false);
   const held = useColorWait(painted);
@@ -110,6 +109,16 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
   const since = useRef<ChangeSet | null>(null);
   // True while colours are on their way; asking again would throw them away.
   const painting = useRef(true);
+  // Kept for the life of the editor, as `useColoring` asks; a round that fails must not stop the ones after it.
+  const [paint] = useState(
+    (): typeof paintFile =>
+      (...args) =>
+        paintFile(...args).catch((error: unknown) => {
+          painting.current = false;
+          throw error;
+        }),
+  );
+  const coloring = useColoring(paint, snapshot, path);
   const asked = useRef({ text: initial, at: 0 });
   const recolor = (): void => {
     if (timer.current !== undefined || painting.current) return;
