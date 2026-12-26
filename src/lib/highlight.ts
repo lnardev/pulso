@@ -100,7 +100,7 @@ type Language = keyof typeof LANGUAGES;
 
 const EXTENSIONS = new Map<string, Language>(
   Object.entries({
-    c: "c", h: "c", cc: "cpp", cpp: "cpp", hpp: "cpp", css: "css", go: "go", html: "html", java: "java",
+    c: "c", h: "c", cc: "cpp", cpp: "cpp", hpp: "cpp", css: "css", go: "go", html: "html", htm: "html", java: "java",
     js: "javascript", cjs: "javascript", mjs: "javascript", json: "json", jsx: "jsx", kt: "kotlin", md: "markdown",
     php: "php", py: "python", rb: "ruby", rs: "rust", sh: "shellscript", bash: "shellscript", zsh: "shellscript",
     sql: "sql", swift: "swift", toml: "toml", tsx: "tsx", ts: "typescript", cts: "typescript", mts: "typescript",

@@ -77,6 +77,8 @@ export interface FileTab {
   workspaceId: string;
   /** Whether a markdown file is shown as written rather than rendered. */
   source: boolean;
+  /** Chosen by hand to colour it by; unset, it is detected. */
+  language?: string;
   paneId?: string;
 }
 
@@ -198,6 +200,7 @@ interface AppState extends AppConfig {
   /** `null` drops the draft. */
   setDraft: (path: string, draft: Draft | null) => void;
   setFileSource: (path: string, source: boolean) => void;
+  setFileLanguage: (path: string, language: string | undefined) => void;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
   /** Kept here so that minimizing the right panel does not forget it. */
@@ -507,6 +510,10 @@ export const useAppStore = create<AppState>()((set, get) => {
   setFileSource: (path, source) =>
     set((state) => ({
       files: state.files.map((file) => (isFile(path, state.activeWorkspaceId)(file) ? { ...file, source } : file)),
+    })),
+  setFileLanguage: (path, language) =>
+    set((state) => ({
+      files: state.files.map((file) => (isFile(path, state.activeWorkspaceId)(file) ? { ...file, language } : file)),
     })),
   toggleLeftPanel: () => set((state) => ({ leftCollapsed: !state.leftCollapsed })),
   toggleRightPanel: () => set((state) => ({ rightCollapsed: !state.rightCollapsed })),
