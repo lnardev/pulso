@@ -23,7 +23,9 @@ async function suggestions(view: EditorView): Promise<string[]> {
     startCompletion(view);
   });
   await act(() => new Promise((done) => setTimeout(done, 200)));
-  return currentCompletions(view.state).map((option) => option.label);
+  return currentCompletions(view.state)
+    .filter((option) => option.detail === "Emmet")
+    .map((option) => option.label);
 }
 
 describe("Emmet in the editor", () => {

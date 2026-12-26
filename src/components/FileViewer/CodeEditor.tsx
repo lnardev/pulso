@@ -14,7 +14,7 @@ import { paintFile } from "./paintFile";
 /** While typing, the least time between two rounds of colouring. */
 const RECOLOR_AFTER_MS = 100;
 
-/** The files where Emmet abbreviations are of use. */
+/** The files where Emmet suggestions are of use. */
 function emmetSyntax(path: string): EmmetSyntax | null {
   if (/\.html?$/i.test(path)) return "html";
   if (/\.(css|scss|less)$/i.test(path)) return "css";
@@ -98,6 +98,7 @@ function lineEnding(text: string): string {
 export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const suggestions = useRef(new Compartment());
   // The text the colours are made for: it follows the typing a moment late.
   const [snapshot, setSnapshot] = useState(initial);
   const timer = useRef<number | undefined>(undefined);
@@ -147,7 +148,6 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
       touched = true;
       return false;
     };
-    const abbreviations = new Compartment();
     const editor = new EditorView({
       parent: host.current,
       state: EditorState.create({
@@ -168,7 +168,7 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
           EditorState.lineSeparator.of(lineEnding(initial)),
           EditorState.tabSize.of(4),
           theme,
-          abbreviations.of([]),
+          suggestions.current.of([]),
           keymap.of([
             {
               key: "Mod-s",
@@ -201,13 +201,6 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
     });
     view.current = editor;
     editor.focus();
-    // Emmet is heavy for an editor: it loads only for the files that use it.
-    const syntax = emmetSyntax(path);
-    if (syntax) {
-      void import("./emmet").then(({ emmet }) => {
-        if (view.current === editor) editor.dispatch({ effects: abbreviations.reconfigure(emmet(syntax)) });
-      });
-    }
     return () => {
       window.clearTimeout(timer.current);
       timer.current = undefined;
@@ -216,6 +209,21 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
     };
     // `initial` is only the starting text.
   }, []);
+
+  // Suggestions load after the editor, and Emmet, the heavier part, only for the languages that use it.
+  const syntax = emmetSyntax(path);
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor) return;
+    let current = true;
+    const loaded = syntax ? import("./emmet").then(({ emmet }) => emmet(syntax)) : import("./words").then(({ completion }) => completion());
+    void loaded.then((extension) => {
+      if (current && view.current === editor) editor.dispatch({ effects: suggestions.current.reconfigure(extension) });
+    });
+    return () => {
+      current = false;
+    };
+  }, [syntax]);
 
   return <div ref={host} className={`min-h-0 flex-1 overflow-hidden bg-bg font-mono code-text text-fg ${held ? "opacity-0" : ""}`} />;
 }

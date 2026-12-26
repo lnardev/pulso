@@ -1,7 +1,8 @@
-import { acceptCompletion, autocompletion, type Completion, type CompletionContext, type CompletionResult, snippet } from "@codemirror/autocomplete";
-import { type EditorState, type Extension, Prec } from "@codemirror/state";
-import { type EditorView, keymap } from "@codemirror/view";
+import { type Completion, type CompletionContext, type CompletionResult, snippet } from "@codemirror/autocomplete";
+import type { EditorState, Extension } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
 import expand, { extract, resolveConfig } from "emmet";
+import { completion } from "./words";
 
 export type EmmetSyntax = "html" | "css" | "jsx";
 
@@ -105,12 +106,6 @@ function expandAtCaret(view: EditorView, syntax: EmmetSyntax): boolean {
 
 /** Emmet abbreviations: a list while typing HTML and CSS, and Tab to expand. JSX only answers to Tab, so code is not interrupted. */
 export function emmet(syntax: EmmetSyntax): Extension {
-  return [
-    autocompletion({
-      activateOnTyping: syntax !== "jsx",
-      icons: false,
-      override: syntax === "jsx" ? [] : [(context) => complete(context, syntax)],
-    }),
-    Prec.high(keymap.of([{ key: "Tab", run: (view) => acceptCompletion(view) || expandAtCaret(view, syntax) }])),
-  ];
+  const sources = syntax === "jsx" ? [] : [(context: CompletionContext) => complete(context, syntax)];
+  return completion(sources, (view) => expandAtCaret(view, syntax));
 }
