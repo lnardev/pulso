@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { imageType } from "../../lib/images";
+import { colorPath } from "../../lib/language";
 import { type FileText, fsReadFile } from "../../lib/tauri";
 import { formatSize, linesOf } from "../../lib/text";
 import { type FileTab, useAppStore } from "../../store/useAppStore";
 import { CodeView, type Position } from "./CodeView";
 import { FileEditor } from "./FileEditor";
 import { ImageView } from "./ImageView";
+import { LanguagePicker } from "./LanguagePicker";
 import { OpenFile } from "./OpenFile";
 
 const MarkdownPreview = lazy(() => import("./MarkdownPreview").then((module) => ({ default: module.MarkdownPreview })));
@@ -49,6 +51,7 @@ function TextView({ file }: { file: FileTab }) {
   const [position, setPosition] = useState<Position>({ line: 1, column: 1 });
   const draft = useAppStore((state) => state.drafts[file.path]);
   const preview = isMarkdown(file.path) && !file.source;
+  const colorsAs = colorPath(file.language, file.path, content?.text ?? "");
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -64,8 +67,8 @@ function TextView({ file }: { file: FileTab }) {
         </Suspense>
       )}
       {/* Text that can be saved as it is opens in the editor; anything else is only shown. */}
-      {content && !preview && content.editable && <FileEditor path={file.path} disk={content} reload={reload} onPoint={setPosition} />}
-      {content && !preview && !content.editable && <CodeView text={content.text} path={file.path} onPoint={setPosition} />}
+      {content && !preview && content.editable && <FileEditor path={file.path} colorsAs={colorsAs} disk={content} reload={reload} onPoint={setPosition} />}
+      {content && !preview && !content.editable && <CodeView text={content.text} path={colorsAs} onPoint={setPosition} />}
     </div>
   );
 }
@@ -77,9 +80,13 @@ function ViewBar({ file, content, position }: { file: FileTab; content: FileText
       {content && <Measures content={content} />}
       <div className="ml-auto flex min-w-0 items-center gap-3">
         {content && position && (
-          <span className="shrink-0">
-            Ln {position.line}, Col {position.column}
-          </span>
+          <>
+            <span className="shrink-0">
+              Ln {position.line}, Col {position.column}
+            </span>
+            <span className="shrink-0">{content.text.includes("\r\n") ? "CRLF" : "LF"}</span>
+            <LanguagePicker file={file} text={content.text} />
+          </>
         )}
         {isMarkdown(file.path) && <ModeToggle file={file} />}
         <OpenFile path={file.path} />

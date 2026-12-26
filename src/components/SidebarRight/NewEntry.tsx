@@ -1,53 +1,74 @@
-import { useState } from "react";
+import { Folder } from "lucide-react";
+import { useRef, useState } from "react";
+import { fileIcon } from "../../lib/fileIcons";
+import { baseName, joinPath } from "../../lib/paths";
 import { fsCreateFile, projectCreate } from "../../lib/tauri";
-import { baseName } from "../../lib/paths";
+import { useAppStore } from "../../store/useAppStore";
 
 export type EntryKind = "file" | "folder";
 
 interface Props {
   kind: EntryKind;
   folder: string;
-  onCreated: () => void;
+  onCreated: (path: string) => void;
   onCancel: () => void;
 }
 
-/** The name of a new file or folder of `folder`; Enter creates it. */
+/** The row where a new file or folder of `folder` is named; Enter or leaving it creates it. */
 export function NewEntry({ kind, folder, onCreated, onCancel }: Props) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const label = `New ${kind} in ${baseName(folder)}`;
+  // Enter and the blur that follows it must not create twice.
+  const busy = useRef(false);
+  const { Icon, color } = kind === "file" ? fileIcon(name) : { Icon: Folder, color: "text-muted" };
 
-  const create = async (): Promise<void> => {
-    if (!name.trim()) return onCancel();
+  const create = async (byKey: boolean): Promise<void> => {
+    if (busy.current) return;
+    // The backend leaves the spaces around a name out, and the path to open must match.
+    const clean = name.trim();
+    if (!clean) return onCancel();
+    busy.current = true;
     try {
-      await (kind === "file" ? fsCreateFile(folder, name) : projectCreate(folder, name));
-      onCreated();
+      await (kind === "file" ? fsCreateFile(folder, clean) : projectCreate(folder, clean));
+      onCreated(joinPath(folder, clean));
     } catch (failure) {
-      setError(String(failure));
+      busy.current = false;
+      if (byKey) return setError(String(failure));
+      // Left already, so there is no field to say it under.
+      useAppStore.getState().setNotice(`Could not create ${clean}. ${String(failure)}`);
+      onCancel();
     }
   };
 
   return (
-    <div className="px-3 pb-1">
-      <input
-        autoFocus
-        type="text"
-        aria-label={label}
-        placeholder={label}
-        spellCheck={false}
-        className="w-full rounded-md border border-border bg-bg px-2 py-1 text-sm"
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") void create();
-          if (event.key === "Escape") onCancel();
-        }}
-      />
+    <>
+      <div className="flex items-center gap-2.5 px-4 py-0.5">
+        <Icon size={14} aria-hidden className={`shrink-0 ${color}`} />
+        <input
+          autoFocus
+          type="text"
+          aria-label={`New ${kind} in ${baseName(folder)}`}
+          spellCheck={false}
+          className="min-w-0 flex-1 rounded-md border border-accent bg-bg px-2 py-0.5 tree-text outline-none"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onBlur={(event) => {
+            // Switching to another window leaves the field where the focus is.
+            if (document.activeElement === event.target) return;
+            if (error) onCancel();
+            else void create(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void create(true);
+            if (event.key === "Escape") onCancel();
+          }}
+        />
+      </div>
       {error && (
-        <p role="alert" className="break-words py-1 text-xs text-red-400">
+        <p role="alert" className="break-words px-4 py-1 text-xs text-red-400">
           {error}
         </p>
       )}
-    </div>
+    </>
   );
 }

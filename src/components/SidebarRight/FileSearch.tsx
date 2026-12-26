@@ -14,14 +14,20 @@ interface Props {
   /** The other folders of the workspace, searched too. */
   folders?: string[];
   toolbar?: ReactNode;
+  /** Set when the tree has to be on view, which ends a search. */
+  browsing?: boolean;
   children: ReactNode;
 }
 
-export function FileSearch({ root, folders = [], toolbar, children }: Props) {
+export function FileSearch({ root, folders = [], toolbar, browsing, children }: Props) {
   const [query, setQuery] = useState("");
   const searching = query.trim() !== "";
   const input = useRef<HTMLInputElement>(null);
   const wanted = useAppStore((state) => state.fileSearchWanted);
+
+  useEffect(() => {
+    if (browsing) setQuery("");
+  }, [browsing]);
 
   useEffect(() => {
     if (!wanted) return;
@@ -32,7 +38,6 @@ export function FileSearch({ root, folders = [], toolbar, children }: Props) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {toolbar}
       <div className="mx-3 my-2 flex items-center gap-2 rounded-md border border-border bg-bg px-2 py-1 focus-within:border-accent">
         <Search size={14} aria-hidden className="shrink-0 text-muted" />
         <input
@@ -47,6 +52,7 @@ export function FileSearch({ root, folders = [], toolbar, children }: Props) {
           onKeyDown={(event) => event.key === "Escape" && setQuery("")}
         />
       </div>
+      {toolbar}
       {searching && <Matches roots={[root, ...folders]} query={query} />}
       {/* Hidden rather than unmounted, so open folders stay open. */}
       <div hidden={searching} className="flex min-h-0 flex-1 flex-col">

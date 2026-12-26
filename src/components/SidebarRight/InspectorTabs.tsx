@@ -1,6 +1,6 @@
 import { FileDiff, Files, GitPullRequest, ListTodo, type LucideIcon } from "lucide-react";
+import type { InspectorView } from "../../store/useAppStore";
 
-export type InspectorView = "files" | "changes" | "pr" | "tasks";
 
 interface Tab {
   view: InspectorView;
@@ -8,7 +8,7 @@ interface Tab {
   icon: LucideIcon;
 }
 
-const TABS: readonly Tab[] = [
+export const TABS: readonly Tab[] = [
   { view: "files", label: "Files", icon: Files },
   { view: "changes", label: "Changes", icon: FileDiff },
   { view: "pr", label: "Pull request", icon: GitPullRequest },
@@ -19,7 +19,7 @@ const TABS: readonly Tab[] = [
  * In a narrow panel the tabs keep their icon, so they never scroll. The names
  * stay readable to assistive technology.
  */
-const labelFit = (selected: boolean): string => (selected ? "@max-[17rem]:sr-only" : "@max-[30rem]:sr-only");
+const labelFit = (selected: boolean): string => (selected ? "@max-[17rem]:sr-only" : "@max-[25rem]:sr-only");
 
 interface Props {
   active: InspectorView;

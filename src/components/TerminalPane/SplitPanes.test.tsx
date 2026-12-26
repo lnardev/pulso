@@ -122,12 +122,12 @@ describe("TerminalPane split", () => {
     markdown.mockClear();
 
     act(() => useAppStore.getState().diskChanged());
-    fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowLeft" });
+    fireEvent.keyDown(screen.getAllByRole("separator")[0], { key: "ArrowLeft" });
 
     expect(markdown).not.toHaveBeenCalled();
   });
 
-  it("shows a diff over the terminal, as a file is shown", async () => {
+  it("shows a diff beside the terminal, without restarting its shell", async () => {
     useAppStore.getState().addWorkspace("/code/api");
     useAppStore.getState().addTab();
     ipc.gitStatus.mockResolvedValue({
@@ -140,10 +140,15 @@ describe("TerminalPane split", () => {
     });
     await useGitStore.getState().refresh("/code/api");
     render(<TerminalPane />);
+    await spawned(2);
 
     act(() => useAppStore.getState().openFile(diffKey("a.ts", "all")));
 
     expect(await screen.findByText("fresh")).toBeInTheDocument();
+    expect(panes()).toHaveLength(2);
+    expect(within(panes()[0]).getByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
+    expect(ipc.ptyKill).not.toHaveBeenCalled();
+    expect(ipc.ptySpawn).toHaveBeenCalledTimes(2);
     expect(ipc.gitDiffHead).toHaveBeenCalledWith("/code/api", "a.ts");
   });
 
@@ -166,7 +171,7 @@ describe("TerminalPane split", () => {
     expect(fireEvent.mouseDown(screen.getByRole("textbox", { name: "Tab name" }))).toBe(true);
   });
 
-  it("takes the keyboard from a terminal that a file covers", async () => {
+  it("takes the keyboard from the terminal when a file is opened beside it", async () => {
     useAppStore.getState().addWorkspace("/code/api");
     useAppStore.getState().addTab();
     render(<TerminalPane />);

@@ -158,6 +158,66 @@ describe("FileTree", () => {
     expect(screen.getByRole("textbox")).toHaveValue("a");
   });
 
+  const rows = () => screen.getAllByRole("listitem").map((row) => row.querySelector("input") ? "(field)" : row.textContent);
+
+  it.each([
+    ["New file", ["src", "empty", "locked", "(field)", "mi año.md"]],
+    ["New folder", ["(field)", "src", "empty", "locked", "mi año.md"]],
+  ])("writes the name of a %s in its place in the tree", async (tool, expected) => {
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
+    await button("src");
+
+    await click(tool);
+
+    expect(rows()).toEqual(expected);
+    expect(screen.getByRole("textbox")).toHaveFocus();
+  });
+
+  it("opens a closed folder, even an empty one, to write inside it", async () => {
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
+
+    fireEvent.contextMenu(await button("empty"));
+    await userEvent.click(screen.getByRole("menuitem", { name: "New file" }));
+
+    expect(await screen.findByRole("textbox", { name: "New file in empty" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "empty" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("opens the file it has just created", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
+    await button("src");
+
+    await click("New file");
+    await userEvent.keyboard("notes.txt{Enter}");
+
+    await waitFor(() => expect(useAppStore.getState().shownFile).toBe("/code/api/notes.txt"));
+  });
+
+  it("leaves out the spaces around a name, both to create and to open it", async () => {
+    useAppStore.getState().addWorkspace("/code/api");
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
+    await button("src");
+
+    await click("New file");
+    await userEvent.keyboard(" notes.txt {Enter}");
+
+    expect(ipc.fsCreateFile).toHaveBeenCalledWith("/code/api", "notes.txt");
+    await waitFor(() => expect(useAppStore.getState().shownFile).toBe("/code/api/notes.txt"));
+  });
+
+  it("creates what was written when the field is left", async () => {
+    render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
+    await button("src");
+
+    await click("New folder");
+    await userEvent.keyboard("util");
+    await userEvent.tab();
+
+    expect(ipc.projectCreate).toHaveBeenCalledExactlyOnceWith("/code/api", "util");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it("drops the new name on Escape or when it is left empty", async () => {
     render(<FileTree root="/code/api" folders={[]} workspaceId="w1" />);
     await button("src");
@@ -269,7 +329,7 @@ describe("FileTree", () => {
 
       await rightClick("src");
       await pick("New file");
-      expect(screen.getByRole("textbox", { name: "New file in src" })).toBeInTheDocument();
+      expect(await screen.findByRole("textbox", { name: "New file in src" })).toBeInTheDocument();
 
       await userEvent.keyboard("{Escape}");
       await rightClick("mi año.md");

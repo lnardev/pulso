@@ -9,6 +9,8 @@ const CHANGED = "this file changed on disk";
 
 interface Props {
   path: string;
+  /** The path its colours and abbreviations go by. */
+  colorsAs: string;
   /** The file as last read from disk; read again by `reload`. */
   disk: FileText;
   reload: () => void;
@@ -18,7 +20,7 @@ interface Props {
 const button = "rounded-full border border-border px-3 py-0.5 hover:text-fg disabled:opacity-40 disabled:hover:text-muted";
 
 /** The editor of a text file, which keeps what was typed until it is saved and never writes over what changed on disk. */
-export function FileEditor({ path, disk, reload, onPoint }: Props) {
+export function FileEditor({ path, colorsAs, disk, reload, onPoint }: Props) {
   const draft = useAppStore((state) => state.drafts[path]);
   const setDraft = useAppStore((state) => state.setDraft);
   // The version on disk that what is typed sits over, and the text the editor started with.
@@ -109,7 +111,7 @@ export function FileEditor({ path, disk, reload, onPoint }: Props) {
           )}
         </div>
       )}
-      <CodeEditor key={start.revision} initial={start.text} path={path} onChange={change} onSave={() => void write(base.modified)} onPoint={onPoint} />
+      <CodeEditor key={start.revision} initial={start.text} path={colorsAs} onChange={change} onSave={() => void write(base.modified)} onPoint={onPoint} />
     </div>
   );
 }

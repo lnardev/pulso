@@ -24,7 +24,19 @@ describe("App layout", () => {
     expect(region("Inspector")).toBeVisible();
   });
 
-  it("keeps the terminal and both restore buttons when both side panels are collapsed", async () => {
+  it("shows a notice in the corner while the list that says it is minimized", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Hide left panel" }));
+    act(() => state().setNotice("Could not rename a.ts."));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Could not rename a.ts." }));
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(state().notice).toBeNull();
+  });
+
+  it("minimizes the left panel to a rail, hides the right one and restores both", async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -32,7 +44,9 @@ describe("App layout", () => {
     await user.click(screen.getByRole("button", { name: "Hide right panel" }));
 
     expect(region("Workspaces")).not.toBeInTheDocument();
+    expect(region("Minimized workspaces")).toBeVisible();
     expect(region("Inspector")).not.toBeInTheDocument();
+    expect(region("Minimized inspector")).toBeVisible();
     expect(region("Terminal")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Show left panel" }));

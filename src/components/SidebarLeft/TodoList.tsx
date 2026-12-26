@@ -37,11 +37,11 @@ function Where({ workspaceId }: { workspaceId: string | null }) {
   );
 }
 
-/** The round box that marks a task done. */
-export function Tick({ label, checked, onChange, current = false }: { label: string; checked: boolean; onChange: () => void; current?: boolean }) {
+/** The square box that marks a task done. */
+function Tick({ label, checked, onChange, current }: { label: string; checked: boolean; onChange: () => void; current: boolean }) {
   return (
-    <span className="relative mt-px flex size-3.5 shrink-0 items-center justify-center">
-      <input type="checkbox" aria-label={label} className={`peer size-3.5 cursor-pointer appearance-none rounded-full border checked:border-accent checked:bg-accent ${current ? "border-2 border-accent" : "border-muted"}`} checked={checked} onChange={onChange} />
+    <span className="relative mt-[5px] flex size-3.5 shrink-0 items-center justify-center">
+      <input type="checkbox" aria-label={label} className={`peer size-3.5 cursor-pointer appearance-none rounded-[3px] border checked:border-accent checked:bg-accent ${current ? "border-2 border-accent" : "border-muted"}`} checked={checked} onChange={onChange} />
       <Check size={10} strokeWidth={3} aria-hidden className="pointer-events-none absolute hidden text-white peer-checked:block" />
     </span>
   );
@@ -54,9 +54,7 @@ function Task({ task, current = false }: { task: TodoTask; current?: boolean }) 
 
   return (
     <li className="group flex items-start gap-1">
-      <span className="mt-[5px] flex">
-        <Tick label={task.text} checked={task.done} current={current} onChange={() => toggle(task.id)} />
-      </span>
+      <Tick label={task.text} checked={task.done} current={current} onChange={() => toggle(task.id)} />
       {task.done ? (
         <span className="min-w-0 flex-1 break-words px-1 py-1 text-xs text-muted line-through">{task.text}</span>
       ) : (

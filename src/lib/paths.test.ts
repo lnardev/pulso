@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { baseName, parentPath, relativePath, slashed } from "./paths";
+import { baseName, joinPath, parentPath, relativePath, slashed } from "./paths";
 
 const on = (system: string): void => {
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue(system);
@@ -49,5 +49,18 @@ describe("paths", () => {
     expect(relativePath("/code/api", "/code/apiary/x.md")).toBe("/code/apiary/x.md");
     on("Windows");
     expect(relativePath("C:\\code\\api", "C:\\code\\api\\src\\main.rs")).toBe("src\\main.rs");
+  });
+});
+
+describe("joinPath", () => {
+  it.each([
+    ["Windows", "C:\\code\\api", "a.ts", "C:\\code\\api\\a.ts"],
+    ["Windows", "C:\\", "a.ts", "C:\\a.ts"],
+    ["Macintosh", "/code/api", "a.ts", "/code/api/a.ts"],
+    ["Macintosh", "/", "a.ts", "/a.ts"],
+  ])("joins on %s the folder %j and %j with its own separator", (system, folder, name, joined) => {
+    on(system);
+
+    expect(joinPath(folder, name)).toBe(joined);
   });
 });

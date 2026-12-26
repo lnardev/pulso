@@ -78,3 +78,11 @@ describe("colorFile", () => {
     expect(coloring.background).toMatch(/^#[0-9a-f]{3,8}/i);
   });
 });
+
+describe("the .htm extension", () => {
+  it("is coloured as HTML", async () => {
+    const { lines } = await colorFile("<p>a</p>", "page.htm", "github", false);
+
+    expect(lines).not.toBeNull();
+  });
+});

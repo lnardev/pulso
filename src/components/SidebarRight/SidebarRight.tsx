@@ -1,14 +1,13 @@
-import { useMemo, useState } from "react";
-import { activeRoot, useAppStore } from "../../store/useAppStore";
-import { useGitStore } from "../../store/useGitStore";
+import { type InspectorView, useAppStore } from "../../store/useAppStore";
 import { commitKey, diffKey } from "../../lib/changes";
 import { HostingView } from "../Hosting/HostingView";
 import { PanelToggle } from "../PanelToggle";
 import { ChangesView } from "./Changes/ChangesView";
 import { PullRequestView } from "./PullRequest/PullRequestView";
 import { FileTree } from "./FileTree";
-import { type InspectorView, InspectorTabs } from "./InspectorTabs";
-import { RepoPicker, useRepoStatuses } from "./RepoPicker";
+import { InspectorTabs } from "./InspectorTabs";
+import { RepoPicker } from "./RepoPicker";
+import { useInspectorData } from "./useInspectorData";
 
 /** What opening a workspace would let each view do. */
 const WITHOUT_WORKSPACE: Record<InspectorView, string> = {
@@ -19,17 +18,9 @@ const WITHOUT_WORKSPACE: Record<InspectorView, string> = {
 };
 
 export function SidebarRight() {
-  const workspace = useAppStore((state) => state.workspaces.find((entry) => entry.id === state.activeWorkspaceId));
-  const [view, setView] = useState<InspectorView>("files");
-  // While rendering, so the search is on screen by the time it takes the keyboard.
-  if (useAppStore((state) => state.fileSearchWanted) && view !== "files") setView("files");
-  const root = useAppStore((state) => (workspace ? activeRoot(workspace, state.repos) : null));
-  // None to choose between with a single folder, and nothing extra to read.
-  const folders = useMemo(() => (workspace?.folders?.length ? [workspace.path, ...workspace.folders] : []), [workspace]);
-  const statuses = useRepoStatuses(folders, root);
-  // Read by the Git button of the header, which is always there.
-  const own = useGitStore((state) => (state.cwd === root ? (state.status?.files.length ?? 0) : 0));
-  const changed = folders.length > 0 ? folders.reduce((sum, folder) => sum + (statuses[folder]?.files.length ?? 0), 0) : own;
+  const view = useAppStore((state) => state.inspectorView);
+  const setView = useAppStore((state) => state.setInspectorView);
+  const { workspace, root, folders, statuses, changed } = useInspectorData();
 
   // Files shows every folder, so only the views of one repository offer the choice.
   const picker = workspace && root && folders.length > 0 && (

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { paneIds } from "../lib/panes";
+import { paneIds, place } from "../lib/panes";
 import { panesOf, shownIn } from "./arrange";
 import { useAppStore } from "./useAppStore";
 
@@ -86,18 +86,133 @@ describe("split panes", () => {
     expect(panes()).toHaveLength(2);
   });
 
-  it("opens a file in the focused pane, and goes to it wherever it already is", () => {
-    state().splitPane("right");
-    const second = panes()[1];
-    state().openFile("/code/api/a.ts");
-    state().focusPane("main");
-    expect(state().shownFile).toBeNull();
-    expect(shownIn(state(), second).file).toBe("/code/api/a.ts");
-
+  it("opens a file beside the terminals, which stay on view", () => {
     state().openFile("/code/api/a.ts");
 
-    expect(panesOf(state()).focused).toBe(second);
+    const [terminals, files] = panes();
+    expect(panes()).toHaveLength(2);
+    expect(numberOf(shownIn(state(), terminals).tab)).toBe(1);
+    expect(shownIn(state(), terminals).file).toBeNull();
+    expect(panesOf(state()).focused).toBe(files);
     expect(state().shownFile).toBe("/code/api/a.ts");
+    expect(place(panesOf(state()).layout).panes[1].rect).toEqual({ left: 0.3, top: 0, width: 0.7, height: 1 });
+  });
+
+  it("opens the next file in the same pane of files, and goes to one that is already open", () => {
+    state().openFile("/code/api/a.ts");
+    const files = panes()[1];
+    state().selectTab(state().tabs[0].id);
+
+    state().openFile("/code/api/b.ts");
+
+    expect(panes()).toHaveLength(2);
+    expect(state().files.map((file) => file.paneId)).toEqual([files, files]);
+    state().selectTab(state().tabs[0].id);
+    state().openFile("/code/api/a.ts");
+    expect(panes()).toHaveLength(2);
+    expect(panesOf(state()).focused).toBe(files);
+    expect(state().shownFile).toBe("/code/api/a.ts");
+  });
+
+  it.each([
+    ["+", () => state().addTab()],
+    ["a command", () => state().addCommandTab("claude\r")],
+  ])("adds the terminal of %s to the terminals while a file has the focus", (_how, add) => {
+    state().openFile("/code/api/a.ts");
+    const [terminals, files] = panes();
+
+    add();
+
+    expect(panes()).toEqual([terminals, files]);
+    expect(tabsIn(terminals)).toEqual([1, 2]);
+    expect(panesOf(state()).focused).toBe(terminals);
+    expect(shownIn(state(), files).file).toBe("/code/api/a.ts");
+  });
+
+  it("removes the pane of files with its last file, and gives the focus back to the terminal", () => {
+    state().openFile("/code/api/a.ts");
+
+    state().closeFile("/code/api/a.ts");
+
+    expect(panes()).toEqual(["main"]);
+    expect(numberOf(state().activeTabId)).toBe(1);
+  });
+
+  it("opens files above a terminal that is already on the right", () => {
+    state().openFile("/code/api/a.ts");
+    state().splitPane("down");
+    const run = state().tabs[1];
+    state().closeFile("/code/api/a.ts");
+
+    state().openFile("/code/api/b.ts");
+
+    const rounded = (share: number): number => Number(share.toFixed(3));
+    const rects = place(panesOf(state()).layout).panes.map(({ rect }) => ({ ...rect, height: rounded(rect.height) }));
+    expect(rects).toEqual([
+      { left: 0, top: 0, width: 0.3, height: 1 },
+      { left: 0.3, top: 0, width: 0.7, height: 0.7 },
+      { left: 0.3, top: 0.7, width: 0.7, height: 0.3 },
+    ]);
+    expect(panesOf(state()).focused).toBe(panes()[1]);
+    expect(panes()[2]).toBe(run.paneId);
+    expect(numberOf(shownIn(state(), panes()[2]).tab)).toBe(2);
+  });
+
+  it("gives the files a column of their own beside terminals that are stacked", () => {
+    state().splitPane("down");
+
+    state().openFile("/code/api/a.ts");
+
+    expect(place(panesOf(state()).layout).panes.map((pane) => pane.rect.width)).toEqual([0.3, 0.3, 0.7]);
+  });
+
+  it("keeps one pane for a file without terminals, and puts a new terminal to its left", () => {
+    state().closeTab(state().activeTabId as string);
+    state().openFile("/code/api/a.ts");
+    expect(panes()).toHaveLength(1);
+    const files = panes()[0];
+
+    state().addTab();
+
+    expect(panes()).toHaveLength(2);
+    expect(panes()[1]).toBe(files);
+    expect(numberOf(shownIn(state(), panes()[0]).tab)).toBe(2);
+    expect(shownIn(state(), files).file).toBe("/code/api/a.ts");
+  });
+
+  it("gives the file the whole area when the last terminal is closed", () => {
+    state().openFile("/code/api/a.ts");
+
+    state().closeTab(state().tabs[0].id);
+
+    expect(panes()).toHaveLength(1);
+    expect(state().shownFile).toBe("/code/api/a.ts");
+  });
+
+  it.each([
+    ["new", () => {}],
+    [
+      "already there",
+      () => {
+        state().openFile("/code/api/b.ts");
+        state().selectTab(state().tabs[0].id);
+      },
+    ],
+    [
+      "holding the file already",
+      () => {
+        state().openFile("/code/api/a.ts");
+        state().selectTab(state().tabs[0].id);
+      },
+    ],
+  ])("restores a maximized terminal to show a file in a pane of files that is %s", (_pane, setUp) => {
+    state().splitPane("right");
+    setUp();
+    state().toggleMaximized("main");
+
+    state().openFile("/code/api/a.ts");
+
+    expect(panesOf(state()).maximized).toBe(false);
   });
 
   it("maximizes a pane only while there is more than one", () => {

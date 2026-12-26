@@ -11,6 +11,7 @@ import { DiffTab } from "../SidebarRight/Changes/DiffTab";
 import { PaneDivider } from "./PaneDivider";
 import { TabBar } from "./TabBar";
 import { XtermView } from "./XtermView";
+import { Watermark } from "./Watermark";
 
 /** The height of a pane's tab bar, which its terminal starts below. */
 const BAR = "2.25rem";
@@ -93,6 +94,7 @@ export function PaneArea() {
       ))}
       {!hasItems && (
         <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted">
+          <Watermark />
           <p>No open terminals</p>
           <button type="button" className="rounded-md border border-border px-3 py-1.5 text-fg hover:bg-hover" onClick={addTab}>
             New terminal

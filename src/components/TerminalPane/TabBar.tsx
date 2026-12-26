@@ -1,7 +1,7 @@
 import { Columns2, Plus, X } from "lucide-react";
 import { useContextMenu } from "../../lib/useContextMenu";
 import { SPLIT_KEYS } from "../../lib/usePaneShortcuts";
-import { FIRST_PANE } from "../../store/arrange";
+import { FIRST_PANE, paneOf } from "../../store/arrange";
 import { useAppStore } from "../../store/useAppStore";
 import { NameField } from "../NameField";
 import { TabMenu } from "./TabMenu";
@@ -46,6 +46,11 @@ function Tab({ tab, renaming, onMenu, onNamed }: TabProps) {
 
 export function TabBar({ pane = FIRST_PANE, split = false }: { pane?: string; split?: boolean }) {
   const tabs = useBarTabs(pane);
+  // A pane of files leaves the terminals to their own, unless there is none to go to.
+  const filesOnly = useAppStore((state) => {
+    const here = (item: { workspaceId: string | null }): boolean => item.workspaceId === state.activeWorkspaceId;
+    return state.files.some((file) => here(file) && paneOf(file) === pane) && state.tabs.some(here);
+  });
   const addTab = (): void => {
     const store = useAppStore.getState();
     store.focusPane(pane);
@@ -78,12 +83,16 @@ export function TabBar({ pane = FIRST_PANE, split = false }: { pane?: string; sp
             }}
           />
         ))}
-        <button type="button" className="icon-button" aria-label="New terminal" title="New terminal" onClick={addTab}>
-          <Plus size={16} aria-hidden />
-        </button>
-        <button type="button" className="icon-button" aria-label="Split terminal" title={`Split terminal (${SPLIT_KEYS.right})`} onClick={splitRight}>
-          <Columns2 size={14} aria-hidden />
-        </button>
+        {!filesOnly && (
+          <>
+            <button type="button" className="icon-button" aria-label="New terminal" title="New terminal" onClick={addTab}>
+              <Plus size={16} aria-hidden />
+            </button>
+            <button type="button" className="icon-button" aria-label="Split terminal" title={`Split terminal (${SPLIT_KEYS.right})`} onClick={splitRight}>
+              <Columns2 size={14} aria-hidden />
+            </button>
+          </>
+        )}
       </div>
       <PaneActions pane={pane} split={split} />
       {menu && chosen >= 0 && <TabMenu at={menu} tabs={tabs} index={chosen} onRename={() => rename(menu.key)} onClose={close} />}

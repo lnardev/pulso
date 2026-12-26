@@ -3,11 +3,12 @@ import { create } from "zustand";
 import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from "../lib/preferences";
 import { type Direction, paneIds, resizeSplit, splitPane } from "../lib/panes";
 import type { Agent, AppConfig, Machine, PtyLink, Workspace } from "../lib/tauri";
-import { arrange, type Panes, paneOf, panesOf, withPanes } from "./arrange";
+import { arrange, type Panes, paneOf, panesOf, reveal, roomFor, withPanes } from "./arrange";
 import { parseCommitKey, parseDiffKey } from "../lib/changes";
 import { baseName, relativePath } from "../lib/paths";
 
 export type PanelSide = "left" | "right";
+export type InspectorView = "files" | "changes" | "pr" | "tasks";
 
 const MAX_ALERTS = 3;
 
@@ -76,6 +77,8 @@ export interface FileTab {
   workspaceId: string;
   /** Whether a markdown file is shown as written rather than rendered. */
   source: boolean;
+  /** Chosen by hand to colour it by; unset, it is detected. */
+  language?: string;
   paneId?: string;
 }
 
@@ -111,7 +114,8 @@ interface AppState extends AppConfig {
   wantFileSearch: () => void;
   fileSearchFocused: () => void;
   applyConfig: (config: AppConfig) => void;
-  setNotice: (notice: string) => void;
+  /** `null` clears it. */
+  setNotice: (notice: string | null) => void;
   preferences: Preferences;
   setPreferences: (change: Partial<Preferences>) => void;
   /** Whether the keyboard in use is a US one, on a Mac. */
@@ -196,8 +200,14 @@ interface AppState extends AppConfig {
   /** `null` drops the draft. */
   setDraft: (path: string, draft: Draft | null) => void;
   setFileSource: (path: string, source: boolean) => void;
+  setFileLanguage: (path: string, language: string | undefined) => void;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
+  /** Kept here so that minimizing the right panel does not forget it. */
+  inspectorView: InspectorView;
+  setInspectorView: (view: InspectorView) => void;
+  /** Unfolds the right panel on a view. */
+  openInspector: (view: InspectorView) => void;
   toggleLeftPanel: () => void;
   toggleRightPanel: () => void;
   setPanelCollapsed: (side: PanelSide, collapsed: boolean) => void;
@@ -252,6 +262,21 @@ const onStoppingMachine = (state: AppState): boolean => state.activeWorkspaceId 
 const addedTab = (state: AppState, paneId: string, startInput?: string) => {
   const tab = { ...newTab(state, paneId), startInput };
   return { tabs: [...state.tabs, tab], activeTabId: tab.id, shownFile: null, nextTabNumber: state.nextTabNumber + 1 };
+};
+
+/** A new terminal among the terminals. */
+const openedTab = (state: AppState, startInput?: string) => {
+  const { pane, panes } = roomFor(state, "terminal");
+  return { ...addedTab(state, pane, startInput), ...(panes && { panes }) };
+};
+
+const openedFile = (state: AppState, path: string): Partial<AppState> => {
+  const workspaceId = state.activeWorkspaceId;
+  if (workspaceId === null) return {};
+  const open = state.files.find(isFile(path, workspaceId));
+  if (open) return { shownFile: path, ...reveal(state, paneOf(open)) };
+  const { pane, panes } = roomFor(state, "file");
+  return { shownFile: path, files: [...state.files, { path, workspaceId, source: false, paneId: pane }], ...(panes && { panes }) };
 };
 
 const resumedTabs = (state: AppState, machineId: string, sessionIds: string[]) => {
@@ -320,7 +345,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   const move = (change: (state: AppState) => Partial<AppState>): void => set((state) => arrange(state, change(state)));
 
   return {
-  addCommandTab: (command) => move((state) => (onStoppingMachine(state) ? {} : addedTab(state, panesOf(state).focused, command))),
+  addCommandTab: (command) => move((state) => (onStoppingMachine(state) ? {} : openedTab(state, command))),
   takeStartInput: (id) => {
     const input = get().tabs.find((tab) => tab.id === id)?.startInput;
     if (input !== undefined) set((state) => ({ tabs: updateTab(state.tabs, id, { startInput: undefined }) }));
@@ -352,7 +377,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   activeWorkspaceId: null,
   notice: null,
   fileSearchWanted: false,
-  wantFileSearch: () => set({ fileSearchWanted: true, rightCollapsed: false }),
+  wantFileSearch: () => set({ fileSearchWanted: true, rightCollapsed: false, inspectorView: "files" }),
   fileSearchFocused: () => set({ fileSearchWanted: false }),
   appearance: DEFAULT_APPEARANCE,
   preferences: DEFAULT_PREFERENCES,
@@ -420,13 +445,16 @@ export const useAppStore = create<AppState>()((set, get) => {
   selection: null,
   toggleSelected: (id) => set((state) => ({ selection: toggled(state.selection ?? [], id) })),
   endSelection: () => set({ selection: null }),
+  inspectorView: "files",
+  setInspectorView: (inspectorView) => set({ inspectorView }),
+  openInspector: (inspectorView) => set({ inspectorView, rightCollapsed: false }),
   leftCollapsed: false,
   rightCollapsed: false,
   tabs: [],
   activeTabId: null,
   nextTabNumber: 1,
   panes: {},
-  addTab: () => move((state) => (onStoppingMachine(state) ? {} : addedTab(state, panesOf(state).focused))),
+  addTab: () => move((state) => (onStoppingMachine(state) ? {} : openedTab(state))),
   splitPane: (direction) =>
     move((state) => {
       if (onStoppingMachine(state)) return {};
@@ -471,13 +499,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   markExited: (id) => set((state) => ({ tabs: updateTab(state.tabs, id, { exited: true }) })),
   files: [],
   shownFile: null,
-  openFile: (path) =>
-    move((state) => {
-      const workspaceId = state.activeWorkspaceId;
-      if (workspaceId === null) return {};
-      if (state.files.some(isFile(path, workspaceId))) return { shownFile: path };
-      return { shownFile: path, files: [...state.files, { path, workspaceId, source: false, paneId: panesOf(state).focused }] };
-    }),
+  openFile: (path) => move((state) => openedFile(state, path)),
   closeFile: (path) => move((state) => withoutFile(state, path)),
   drafts: {},
   setDraft: (path, draft) =>
@@ -488,6 +510,10 @@ export const useAppStore = create<AppState>()((set, get) => {
   setFileSource: (path, source) =>
     set((state) => ({
       files: state.files.map((file) => (isFile(path, state.activeWorkspaceId)(file) ? { ...file, source } : file)),
+    })),
+  setFileLanguage: (path, language) =>
+    set((state) => ({
+      files: state.files.map((file) => (isFile(path, state.activeWorkspaceId)(file) ? { ...file, language } : file)),
     })),
   toggleLeftPanel: () => set((state) => ({ leftCollapsed: !state.leftCollapsed })),
   toggleRightPanel: () => set((state) => ({ rightCollapsed: !state.rightCollapsed })),

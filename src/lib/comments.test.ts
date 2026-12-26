@@ -86,6 +86,37 @@ describe("sendToTerminal", () => {
     expect(ipc.ptyWrite).toHaveBeenCalledWith("alive", "hello");
   });
 
+  it("types into the terminal on view when a file has the focus", async () => {
+    state().addWorkspace("/code/api");
+    state().addTab();
+    state().addTab();
+    const [behind, onView] = state().tabs;
+    state().setSession(behind.id, "s1");
+    state().setSession(onView.id, "s2");
+    state().splitPane("right");
+    state().openFile("/code/api/a.ts");
+    state().closeTab(state().tabs[2].id);
+
+    expect(await sendToTerminal("hello")).toBeNull();
+
+    expect(ipc.ptyWrite).toHaveBeenCalledWith("s2", "hello");
+  });
+
+  it("types into the terminal of the first pane that has one when several are on view", async () => {
+    state().addWorkspace("/code/api");
+    state().addTab();
+    state().addTab();
+    state().splitPane("right");
+    state().splitPane("right");
+    state().tabs.forEach((tab, index) => state().setSession(tab.id, `s${index + 1}`));
+    state().openFile("/code/api/a.ts");
+    state().closeTab(state().tabs[3].id);
+
+    expect(await sendToTerminal("hello")).toBeNull();
+
+    expect(ipc.ptyWrite).toHaveBeenCalledWith("s2", "hello");
+  });
+
   it("answers with the failure of the write", async () => {
     state().addTab();
     state().setSession(state().tabs[0].id, "s1");

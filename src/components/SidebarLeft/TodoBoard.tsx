@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, GitBranchPlus, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, GitBranchPlus, RotateCcw, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { branchFrom } from "../../lib/branchName";
 import type { TodoColumn, TodoTask } from "../../lib/todo";
@@ -7,7 +7,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { useTodoStore } from "../../store/useTodoStore";
 import { Modal } from "../TerminalPane/Modal";
 import { NewWorktreeDialog } from "./NewWorktreeDialog";
-import { NewTask, Tick } from "./TodoList";
+import { NewTask } from "./TodoList";
 
 const SELECT = "min-w-0 rounded border border-border bg-bg px-1 py-0.5 text-[11px] text-muted";
 
@@ -75,12 +75,12 @@ function Card({ task, projects, onStart }: CardProps) {
 
   return (
     <li className="rounded-md border border-border bg-bg p-2">
-      <div className="flex items-start gap-2">
-        <Tick label={task.text} checked={task.done} onChange={() => toggle(task.id)} />
-        <span className={`min-w-0 flex-1 select-text break-words text-xs ${task.done ? "text-muted line-through" : "text-fg"}`}>{task.text}</span>
-      </div>
+      <p className={`select-text break-words text-xs ${task.done ? "text-muted line-through" : "text-fg"}`}>{task.text}</p>
       <div className="mt-1.5 flex items-center gap-1">
         <ProjectSelect label={`Project of ${task.text}`} none="No project" projects={projects} value={project} onChange={(id) => assign(task.id, id || null)} className="mr-auto" />
+        <button type="button" role="checkbox" aria-checked={task.done} className="icon-button shrink-0" aria-label={task.text} title={task.done ? "Mark as not done" : "Mark as done"} onClick={() => toggle(task.id)}>
+          {task.done ? <RotateCcw size={12} aria-hidden /> : <Check size={12} aria-hidden />}
+        </button>
         {!task.done && <StartButton task={task} disabled={project === ""} onStart={onStart} />}
         {!task.done && <Move task={task} />}
         <button type="button" className="icon-button shrink-0" aria-label={`Remove ${task.text}`} title="Remove" onClick={() => remove(task.id)}>
