@@ -17,6 +17,13 @@ export function baseName(path: string): string {
   return path.slice(start, end) || path;
 }
 
+/** `name` inside `folder`, joined with the separator the folder is written with. */
+export function joinPath(folder: string, name: string): string {
+  const windows = navigator.userAgent.includes("Windows") && folder.includes("\\");
+  if (separator().test(folder.slice(-1))) return `${folder}${name}`;
+  return `${folder}${windows ? "\\" : "/"}${name}`;
+}
+
 /** The folder holding `path`, keeping the separator of a root; empty when it names none. */
 export function parentPath(path: string): string {
   const { start } = lastPart(path);

@@ -1,7 +1,7 @@
 import { Folder } from "lucide-react";
 import { useRef, useState } from "react";
 import { fileIcon } from "../../lib/fileIcons";
-import { baseName } from "../../lib/paths";
+import { baseName, joinPath } from "../../lib/paths";
 import { fsCreateFile, projectCreate } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 
@@ -30,7 +30,7 @@ export function NewEntry({ kind, folder, onCreated, onCancel }: Props) {
     busy.current = true;
     try {
       await (kind === "file" ? fsCreateFile(folder, clean) : projectCreate(folder, clean));
-      onCreated(`${folder}/${clean}`);
+      onCreated(joinPath(folder, clean));
     } catch (failure) {
       busy.current = false;
       if (byKey) return setError(String(failure));
