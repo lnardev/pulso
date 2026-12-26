@@ -1,4 +1,4 @@
-import { Archive, Plus } from "lucide-react";
+import { Archive, GitBranch, Plus } from "lucide-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import { confirmAndArchive } from "../../lib/confirmAndArchive";
 import { LABELS } from "../../lib/labels";
@@ -7,7 +7,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { NameField } from "../NameField";
 import { MachineDetails } from "./MachineDetails";
 import { MachineMenu, takeUp } from "./MachineMenu";
-import { Whereabouts } from "./Whereabouts";
+import { Whereabouts, WorktreeWhereabouts } from "./Whereabouts";
 import { WorkspaceMenu, type WorktreeDialog } from "./WorkspaceMenu";
 import { NewWorktreeDialog } from "./NewWorktreeDialog";
 import { WorktreesDialog } from "./WorktreesDialog";
@@ -40,7 +40,7 @@ function Labels({ ids }: { ids: string[] }) {
 }
 
 /** The project's initial and name, which select it. */
-function ProjectName({ id, name, path, unread, labels }: ProjectProps & { unread: boolean; labels: string[] }) {
+function ProjectName({ id, name, path, nested, unread, labels }: ProjectProps & { unread: boolean; labels: string[] }) {
   const active = useAppStore((state) => state.activeWorkspaceId === id);
   const selectWorkspace = useAppStore((state) => state.selectWorkspace);
   const machine = useAppStore((state) => state.machines.find((entry) => entry.id === id));
@@ -49,16 +49,20 @@ function ProjectName({ id, name, path, unread, labels }: ProjectProps & { unread
     <button
       type="button"
       title={path ?? name}
-      className={`flex h-9 min-w-0 flex-1 items-center gap-2 px-1 text-left text-sm ${active || unread ? "font-medium text-fg" : "text-muted"}`}
+      className={`flex ${nested ? "h-7" : "h-9"} min-w-0 flex-1 items-center gap-2 px-1 text-left text-sm ${active || unread ? "font-medium text-fg" : "text-muted"}`}
       onClick={() => {
         selectWorkspace(id);
         // Choosing a machine also asks it for terminals it kept.
         if (machine) takeUp(machine);
       }}
     >
-      <span aria-hidden="true" className={`flex size-4 shrink-0 items-center justify-center rounded text-[10px] uppercase leading-none text-white ${colorOf(path)}`}>
-        {Array.from(name)[0]}
-      </span>
+      {nested ? (
+        <GitBranch size={12} aria-hidden className="mx-0.5 shrink-0" />
+      ) : (
+        <span aria-hidden="true" className={`flex size-4 shrink-0 items-center justify-center rounded text-[10px] uppercase leading-none text-white ${colorOf(path)}`}>
+          {Array.from(name)[0]}
+        </span>
+      )}
       <span className="truncate">{name}</span>
       <Labels ids={labels} />
       {unread && <span role="img" aria-label="Unread" className="size-2 shrink-0 rounded-full bg-accent" />}
@@ -138,17 +142,18 @@ export function WorkspaceGroup({ id, name, path, remote, nested }: ProjectProps)
   const title = (): ReactNode => {
     if (selecting && id !== null && !remote) return <PickName id={id} name={name} />;
     if (renaming) return <NameField initial={name} label="Workspace name" onDone={named} />;
-    return <ProjectName id={id} name={name} path={path} unread={workspace?.unread ?? false} labels={workspace?.labels ?? []} />;
+    return <ProjectName id={id} name={name} path={path} nested={nested} unread={workspace?.unread ?? false} labels={workspace?.labels ?? []} />;
   };
 
   return (
-    <div role="group" aria-label={name} className={`mb-1 ${nested ? "pl-4" : ""}`}>
+    <div role="group" aria-label={name} className={`mb-1 ${nested ? "ml-3 border-l border-border pl-1" : ""}`}>
       <div className={`group rounded-lg hover:bg-hover ${active ? "bg-hover" : ""}`} {...(selecting ? {} : row)}>
         <div className="flex items-center">
           {title()}
           {id !== null && !selecting && <RowAction id={id} name={name} remote={remote} />}
         </div>
-        {path !== undefined && <Whereabouts path={path} onChoose={choose} />}
+        {path !== undefined && !nested && <Whereabouts path={path} onChoose={choose} />}
+        {path !== undefined && nested && <WorktreeWhereabouts path={path} name={name} onChoose={choose} />}
       </div>
       {stopping && (
         <p role="status" className="px-7 pb-1 text-xs text-muted">
@@ -158,7 +163,7 @@ export function WorkspaceGroup({ id, name, path, remote, nested }: ProjectProps)
       {/* Beside the row, so a right click on the menu does not open it again. */}
       {menu && workspace && <WorkspaceMenu workspace={workspace} at={menu} onRename={() => rename(menu.key)} onClose={close} onWorktree={setWorktrees} />}
       {worktrees === "new" && workspace && <NewWorktreeDialog workspace={workspace} onClose={() => setWorktrees(null)} />}
-      {worktrees === "list" && workspace && <WorktreesDialog workspace={workspace} onClose={() => setWorktrees(null)} />}
+      {worktrees === "list" && workspace && <WorktreesDialog workspace={workspace} onClose={() => setWorktrees(null)} onNew={() => setWorktrees("new")} />}
       {menu && machine && <MachineMenu machine={machine} at={menu} onDetails={() => setDetails(true)} onClose={close} />}
       {details && machine && <MachineDetails machine={machine} onClose={() => setDetails(false)} />}
     </div>

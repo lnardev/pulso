@@ -8,6 +8,7 @@ const ipc = vi.hoisted(() => ({ gitWorktreeList: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 
 const onClose = vi.fn();
+const onNew = vi.fn();
 const tree = (path: string, branch: string | null, more: { main?: boolean; missing?: boolean } = {}) => ({ path, branch, commit: "abc1234", main: false, missing: false, ...more });
 const row = (name: RegExp) => screen.findByRole("button", { name });
 const state = () => useAppStore.getState();
@@ -16,7 +17,7 @@ const paths = () => state().workspaces.map((workspace) => workspace.path);
 async function open(path = "/code/api") {
   const user = userEvent.setup();
   state().addWorkspace(path);
-  render(<WorktreesDialog workspace={state().workspaces.at(-1)!} onClose={onClose} />);
+  render(<WorktreesDialog workspace={state().workspaces.at(-1)!} onClose={onClose} onNew={onNew} />);
   return user;
 }
 
@@ -78,6 +79,14 @@ describe("worktrees", () => {
     const gone = await row(/gone/);
     expect(gone).toBeDisabled();
     expect(gone).toHaveTextContent("missing");
+  });
+
+  it("leads to making a new one", async () => {
+    const user = await open();
+
+    await user.click(await row(/New worktree/));
+
+    expect(onNew).toHaveBeenCalled();
   });
 
   it("shows why they could not be read", async () => {

@@ -3,7 +3,7 @@ import { openWorktree } from "../../lib/openProject";
 import { relativePath, slashed } from "../../lib/paths";
 import { gitWorktreeList, type Workspace, type Worktree } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
-import { Modal } from "../TerminalPane/Modal";
+import { BUTTON, Modal } from "../TerminalPane/Modal";
 
 const inside = (folder: string, path: string): boolean => path === folder || relativePath(folder, path) !== path;
 
@@ -16,10 +16,12 @@ function holderOf(trees: readonly Worktree[], path: string): Worktree | undefine
 interface Props {
   workspace: Workspace;
   onClose: () => void;
+  /** Asks for a new one instead. */
+  onNew: () => void;
 }
 
 /** Every worktree of the repository, whoever made it; choosing one opens it. */
-export function WorktreesDialog({ workspace, onClose }: Props) {
+export function WorktreesDialog({ workspace, onClose, onNew }: Props) {
   const [trees, setTrees] = useState<Worktree[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -67,6 +69,11 @@ export function WorktreesDialog({ workspace, onClose }: Props) {
           </li>
         ))}
       </ul>
+      <div className="flex justify-end">
+        <button type="button" className={BUTTON} onClick={onNew}>
+          New worktree…
+        </button>
+      </div>
     </Modal>
   );
 }

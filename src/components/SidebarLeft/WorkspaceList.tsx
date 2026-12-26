@@ -48,11 +48,12 @@ export function WorkspaceList() {
     const { id, name, path } = workspace;
     return <WorkspaceGroup key={id} id={id} name={name} path={path} nested={isNested(workspace, workspaces)} />;
   };
+  const projects = (listed: Workspace[]): number => listed.filter((workspace) => !isNested(workspace, workspaces)).length;
   // One list, so a project that is pinned moves without being mounted again.
   const rows = [
-    pinned.length > 0 && <SectionHeading key="pinned" section="pinned" title="Pinned" count={pinned.length} />,
+    pinned.length > 0 && <SectionHeading key="pinned" section="pinned" title="Pinned" count={projects(pinned)} />,
     ...(pinnedFolded ? [] : pinned.map(group)),
-    <Heading key="heading" count={others.length} />,
+    <Heading key="heading" count={projects(others)} />,
     ...(othersFolded ? [] : others.map(group)),
   ];
   const allFolded = othersFolded && (pinned.length === 0 || pinnedFolded) && (machines.length === 0 || machinesFolded);
