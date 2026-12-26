@@ -1,6 +1,6 @@
 //! Tells the interface when the files of the workspace in front change.
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::{AppHandle, Emitter, State};
+
+use crate::git::git_folder;
 
 /// Changes this close together are told as one.
 const WINDOW: Duration = Duration::from_millis(250);
@@ -32,13 +34,25 @@ fn matters(root: &Path, path: &Path) -> bool {
     true
 }
 
+/// The git folder of `real` when it sits elsewhere, as in a linked worktree,
+/// where `git add` and `git commit` write nothing in the folder itself.
+fn outside_git(real: &Path) -> Option<PathBuf> {
+    // A folder git cannot be asked about is watched on its own.
+    let folder = git_folder(real).ok()??.canonicalize().ok()?;
+    (!folder.starts_with(real)).then_some(folder)
+}
+
 /// Reading a file is reported too on some systems, and reading it again for that
 /// would never end.
-fn is_change(root: &Path, event: &Event) -> bool {
+fn is_change(root: &Path, git: Option<&Path>, event: &Event) -> bool {
     if event.need_rescan() {
         return true;
     }
-    !event.kind.is_access() && event.paths.iter().any(|path| matters(root, path))
+    let shown = |path: &PathBuf| match git.and_then(|git| path.strip_prefix(git).ok()) {
+        Some(inside) => !inside.starts_with("objects"),
+        None => matters(root, path),
+    };
+    !event.kind.is_access() && event.paths.iter().any(shown)
 }
 
 /// Calls `emit` once for all the changes of a window, at most once every `GAP`,
@@ -61,15 +75,17 @@ fn group(changes: &Receiver<()>, emit: impl Fn()) {
     }
 }
 
-fn watch(root: &Path, on_change: impl Fn() + Send + 'static) -> Result<RecommendedWatcher, String> {
+/// A watcher of `root` and of its git folder, with why the latter is not watched.
+fn watch(root: &Path, on_change: impl Fn() + Send + 'static) -> Result<(RecommendedWatcher, Option<String>), String> {
     // The system reports real paths, whatever link leads to the folder.
     let real = root
         .canonicalize()
         .map_err(|error| format!("cannot watch {}: {error}", root.display()))?;
     let (sender, changes) = mpsc::channel();
-    let base = real.clone();
+    let git = outside_git(&real);
+    let (base, elsewhere) = (real.clone(), git.clone());
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
-        if event.is_ok_and(|event| is_change(&base, &event)) {
+        if event.is_ok_and(|event| is_change(&base, elsewhere.as_deref(), &event)) {
             // It only fails once the grouping thread has ended.
             let _ = sender.send(());
         }
@@ -78,8 +94,12 @@ fn watch(root: &Path, on_change: impl Fn() + Send + 'static) -> Result<Recommend
     watcher
         .watch(&real, RecursiveMode::Recursive)
         .map_err(|error| format!("cannot watch {}: {error}", root.display()))?;
+    let unwatched = git.and_then(|git| {
+        let failure = watcher.watch(&git, RecursiveMode::Recursive).err()?;
+        Some(format!("cannot watch {}: {failure}", git.display()))
+    });
     thread::spawn(move || group(&changes, on_change));
-    Ok(watcher)
+    Ok((watcher, unwatched))
 }
 
 /// The watchers of the app, one for each folder shown.
@@ -104,7 +124,10 @@ impl Watch {
         for root in roots {
             let (told, on_change) = (root.to_path_buf(), on_change.clone());
             match watch(root, move || on_change(&told)) {
-                Ok(watcher) => current.push(watcher),
+                Ok((watcher, unwatched)) => {
+                    current.push(watcher);
+                    failures.extend(unwatched);
+                }
                 Err(failure) => failures.push(failure),
             }
         }
@@ -130,7 +153,7 @@ pub fn watch_workspace(app: AppHandle, watching: State<'_, Watch>, paths: Vec<St
 mod tests {
     use super::*;
     use crate::git::status;
-    use crate::git::tests::{commit_all, committed, empty_dir, write};
+    use crate::git::tests::{commit_all, committed, empty_dir, run, write};
     use std::fs;
     use std::path::PathBuf;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -259,6 +282,19 @@ mod tests {
         }
 
         assert!(reads < 5, "reading git keeps raising events");
+    }
+
+    #[test]
+    fn a_commit_in_a_linked_worktree_is_told() {
+        let repo = committed("watch-worktree");
+        let linked = empty_dir("watch-worktree-linked").join("fix");
+        run(&repo, &["worktree", "add", "-q", "-b", "fix", linked.to_str().expect("utf-8")]);
+        let (_watch, said, events) = watching_all(&[&linked]);
+        assert_eq!(said, Ok(()));
+
+        run(&linked, &["commit", "-q", "--allow-empty", "-m", "agent"]);
+
+        assert_eq!(told(&events), vec![linked.clone()]);
     }
 
     #[test]

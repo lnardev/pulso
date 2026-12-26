@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { WorkspaceList } from "./WorkspaceList";
 
-const ipc = vi.hoisted(() => ({ confirmArchive: vi.fn(), confirmClose: vi.fn(), gitBranches: vi.fn(), gitBranch: vi.fn(), homeDir: vi.fn(), openInFileManager: vi.fn() }));
+const ipc = vi.hoisted(() => ({ confirmArchive: vi.fn(), confirmClose: vi.fn(), gitBranches: vi.fn(), gitBranch: vi.fn(), homeDir: vi.fn(), openInFileManager: vi.fn(), gitWorktreeLinked: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 vi.mock("../../lib/platform", () => ({ isMacOs: true }));
 
@@ -40,8 +40,9 @@ describe("workspace menu", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAppStore.setState(useAppStore.getInitialState());
-    ipc.gitBranches.mockResolvedValue({ current: "feature/x", local: [], remote: [] });
+    ipc.gitBranches.mockResolvedValue({ current: "feature/x", local: ["feature/x"], remote: [] });
     ipc.openInFileManager.mockResolvedValue(undefined);
+    ipc.gitWorktreeLinked.mockResolvedValue(false);
     ipc.homeDir.mockResolvedValue("/home/user");
     ipc.gitBranch.mockResolvedValue("feature/x");
   });
@@ -52,7 +53,43 @@ describe("workspace menu", () => {
     await show(user, "web");
 
     expect(ipc.gitBranches).toHaveBeenCalledWith("/code/web");
-    expect(items().map((entry) => entry.textContent)).toEqual(["Copy path", "Copy branch namefeature/x", "Rename workspace", "Mark as unread", "Pin", "Labels", "Open in file manager", "Select", "Archive⇧⌘⌫", "Close workspace"]);
+    expect(items().map((entry) => entry.textContent)).toEqual(["Copy path", "Copy branch namefeature/x", "New worktree…", "Worktrees…", "Rename workspace", "Mark as unread", "Pin", "Labels", "Open in file manager", "Select", "Archive⇧⌘⌫", "Close workspace"]);
+  });
+
+  it.each([
+    ["the repository has no commits", () => ipc.gitBranches.mockResolvedValue({ current: "main", local: [], remote: [] })],
+    ["the folder is not a repository", () => ipc.gitBranches.mockRejectedValue("not a git repository")],
+  ])("offers no worktree when %s", async (_case, answer) => {
+    answer();
+    const user = open();
+
+    await show(user, "web");
+
+    expect(item(/New worktree/)).toBeDisabled();
+    expect(item(/Worktrees…/)).toBeDisabled();
+  });
+
+  it("offers deleting only a folder git says is a linked worktree", async () => {
+    const user = open();
+    await show(user, "web");
+    expect(within(menu() as HTMLElement).queryByRole("menuitem", { name: /Delete worktree/ })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    ipc.gitWorktreeLinked.mockResolvedValue(true);
+    await show(user, "api");
+
+    expect(item(/Delete worktree…/)).toBeEnabled();
+    expect(ipc.gitWorktreeLinked).toHaveBeenLastCalledWith("/code/api");
+  });
+
+  it("offers deleting a worktree whose folder is already gone", async () => {
+    ipc.gitWorktreeLinked.mockResolvedValue(null);
+    const user = open();
+    useAppStore.setState((state) => ({ workspaces: state.workspaces.map((entry, index) => (index === 1 ? { ...entry, worktreeOf: state.workspaces[0]!.id } : entry)) }));
+
+    await show(user, "web");
+
+    expect(item(/Delete worktree…/)).toBeEnabled();
   });
 
   it("shows the shortcut only for the project in front, which it acts on", async () => {

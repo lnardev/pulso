@@ -36,3 +36,22 @@ export function Whereabouts({ path, onChoose }: { path: string; onChoose: () => 
     </div>
   );
 }
+
+/** Whether a worktree called `name` already says its branch: its folder is named after it. */
+const saidBy = (name: string, branch: string): boolean => branch.replace(/[^\p{L}\p{N}._-]/gu, "-") === name;
+
+/** Under a worktree, only what its name does not say: another branch, and its request. */
+export function WorktreeWhereabouts({ path, name, onChoose }: { path: string; name: string; onChoose: () => void }) {
+  const branch = useBranch(path);
+  if (!branch) return null;
+  return (
+    <div className="flex items-center gap-1.5 pl-7 pr-2 text-[11px] leading-4 text-muted opacity-75" onClick={onChoose}>
+      {!saidBy(name, branch) && (
+        <span className="truncate pb-1" title={branch}>
+          {branch}
+        </span>
+      )}
+      <RequestMark path={path} branch={branch} />
+    </div>
+  );
+}

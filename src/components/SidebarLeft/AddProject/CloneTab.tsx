@@ -9,7 +9,7 @@ function UrlField({ value, onChange }: { value: string; onChange: (value: string
       <input
         autoFocus
         type="text"
-        placeholder="https://github.com/owner/repository.git"
+        placeholder="https://… or git@github.com:owner/repository.git"
         spellCheck={false}
         autoCorrect="off"
         autoCapitalize="off"

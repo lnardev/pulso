@@ -18,6 +18,7 @@ mod remote;
 mod tree;
 mod update;
 mod watch;
+mod worktree;
 
 use tauri::Manager;
 
@@ -56,6 +57,7 @@ pub fn run() {
             pty::pty_ack,
             pty::pty_resize,
             pty::pty_kill,
+            pty::pty_end,
             pty::pty_detach,
             remote::machine_sessions,
             config::config_load,
@@ -102,6 +104,13 @@ pub fn run() {
             git_actions::git_update_from_main,
             git_actions::git_merge_locally,
             git_actions::git_abort_merge,
+            worktree::worktree_list,
+            worktree::worktree_create,
+            worktree::worktree_linked,
+            worktree::worktree_inspect,
+            worktree::worktree_contains,
+            worktree::worktree_remove,
+            worktree::worktree_prune,
             hosting::pr_prefill,
             hosting::pr_create,
             hosting::pr_current,

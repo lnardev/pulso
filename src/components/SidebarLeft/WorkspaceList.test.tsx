@@ -29,6 +29,44 @@ describe("WorkspaceList", () => {
     ipc.prCurrent.mockResolvedValue({ provider: "github", request: null });
   });
 
+  const withWorktree = (path: string) => {
+    const { addWorkspace } = useAppStore.getState();
+    addWorkspace("/code/api");
+    addWorkspace("/code/web");
+    addWorkspace(path, useAppStore.getState().workspaces[0]!.id);
+    render(<WorkspaceList />);
+  };
+
+  it("hangs a worktree from its project and counts only projects", () => {
+    withWorktree("/code/api.worktrees/login");
+
+    expect(screen.getAllByRole("group").map((entry) => entry.getAttribute("aria-label"))).toEqual(["api", "login", "web"]);
+    expect(group("login")).toHaveClass("border-l");
+    expect(group("web")).not.toHaveClass("border-l");
+    expect(screen.getByRole("button", { name: "Workspaces" })).toHaveTextContent("Workspaces2");
+  });
+
+  it("titles the worktrees of a project once, above the first", () => {
+    withWorktree("/code/api.worktrees/login");
+    act(() => useAppStore.getState().addWorkspace("/code/api.worktrees/logout", useAppStore.getState().workspaces[0]!.id));
+
+    expect(within(group("login")).getByText("Worktrees")).toBeInTheDocument();
+    expect(screen.getAllByText("Worktrees")).toHaveLength(1);
+  });
+
+  it.each([
+    ["login", "feature/x", true],
+    ["feature-x", "feature/x", false],
+  ])("says the branch of the worktree %s on %s only when its name does not: %s", async (name, branch, said) => {
+    withWorktree(`/code/api.worktrees/${name}`);
+    await within(group("api")).findByText(branch);
+    const worktree = within(group(name));
+
+    expect(worktree.queryByText(branch) !== null).toBe(said);
+    expect(worktree.queryByText(/code\/api\.worktrees/)).not.toBeInTheDocument();
+    expect(worktree.getByTitle(`/code/api.worktrees/${name}`)).toBeInTheDocument();
+  });
+
   const request = (state: "open" | "merged" | "closed", draft = false) => ({ provider: "github", request: { number: 61, title: "t", state, draft, url: "u", base: "main", checks: null } });
 
   it.each([

@@ -82,6 +82,8 @@ pub(crate) fn login_path(shell: &str, running: &Running) -> Option<String> {
 /// A repository being changed, and how its commands run.
 pub struct Repo {
     root: PathBuf,
+    /// The folder it was opened from, the root or one inside.
+    opened: PathBuf,
     running: Running,
     search_path: Option<String>,
     network_timeout: Duration,
@@ -92,10 +94,15 @@ impl Repo {
         let root = repository(cwd)?.ok_or("not a git repository")?;
         Ok(Self {
             root,
+            opened: cwd.to_path_buf(),
             running,
             search_path: None,
             network_timeout: NETWORK_TIMEOUT,
         })
+    }
+
+    pub(crate) fn opened(&self) -> &Path {
+        &self.opened
     }
 
     /// Nothing it starts, hooks included, has anybody to ask.
@@ -118,7 +125,7 @@ impl Repo {
         command
     }
 
-    fn local(&self, args: &[&str], input: Option<String>) -> Result<String, String> {
+    pub(crate) fn local(&self, args: &[&str], input: Option<String>) -> Result<String, String> {
         let input = input.map(String::into_bytes);
         self.running.run(self.command(args), input, LOCAL_TIMEOUT)
     }
@@ -558,12 +565,12 @@ struct Pick {
 }
 
 /// Actions wait for hooks and for the network, so they run on their own threads.
-async fn act(
+pub(crate) async fn act<T: Send + 'static>(
     running: State<'_, Running>,
     manager: State<'_, PtyManager>,
     cwd: String,
-    action: impl FnOnce(&Repo) -> Result<String, String> + Send + 'static,
-) -> Result<String, String> {
+    action: impl FnOnce(&Repo) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     let (running, shell) = (running.inner().clone(), manager.default_shell().to_string());
     tauri::async_runtime::spawn_blocking(move || {
         let search_path = login_path(&shell, &running);

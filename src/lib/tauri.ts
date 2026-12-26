@@ -17,6 +17,8 @@ export interface Workspace {
   unread?: boolean;
   /** Ids from `LABELS`. */
   labels?: string[];
+  /** The workspace this one is a worktree of, which it is listed under. */
+  worktreeOf?: string;
   /** More folders shown beside `path`. */
   folders?: string[];
 }
@@ -276,6 +278,56 @@ export const confirmAbortMerge = (): Promise<boolean> =>
 
 export const gitAbortMerge = (cwd: string): Promise<string> => invoke("git_abort_merge", { cwd });
 
+export interface Worktree {
+  path: string;
+  /** `null` on a detached head. */
+  branch: string | null;
+  /** The short hash of what is checked out. */
+  commit: string;
+  main: boolean;
+  /** Git has it registered and its folder is gone. */
+  missing: boolean;
+  /** Why it is locked, empty when no reason was given. */
+  locked: string | null;
+  /** Pruning would forget it. */
+  prunable: boolean;
+}
+
+/** What removing a linked worktree would take with it. */
+export interface Leftovers {
+  root: string;
+  branch: string | null;
+  /** Modified and untracked paths, which only a forced removal deletes. */
+  changes: string[];
+  ignored: string[];
+  /** Why it cannot be removed at all. */
+  refusal: string | null;
+}
+
+/** `null` when the folder is gone. */
+export const gitWorktreeLinked = (cwd: string): Promise<boolean | null> => invoke("worktree_linked", { cwd });
+
+/** `null` when the folder is gone or is not a linked worktree. */
+export const gitWorktreeInspect = (cwd: string): Promise<Leftovers | null> => invoke("worktree_inspect", { cwd });
+
+export const gitWorktreeContains = (root: string, paths: string[]): Promise<boolean[]> => invoke("worktree_contains", { root, paths });
+
+export const gitWorktreeRemove = (cwd: string, force: boolean): Promise<void> => invoke("worktree_remove", { cwd, force });
+
+export const gitWorktreePrune = (cwd: string): Promise<void> => invoke("worktree_prune", { cwd });
+
+export const gitWorktreeList = (cwd: string): Promise<Worktree[]> => invoke("worktree_list", { cwd });
+
+export interface CreatedWorktree {
+  /** The folder to open. */
+  path: string;
+  /** What git complained about after making it, such as a failing hook. */
+  warning: string | null;
+}
+
+/** Creates the branch in a folder of its own. */
+export const gitWorktreeCreate = (cwd: string, branch: string, base: string): Promise<CreatedWorktree> => invoke("worktree_create", { cwd, branch, base });
+
 export interface BranchList {
   current: string;
   local: string[];
@@ -474,6 +526,9 @@ export const ptyResize = (sessionId: string, cols: number, rows: number): Promis
 export const ptyAck = (sessionId: string, bytes: number): Promise<void> => invoke("pty_ack", { sessionId, bytes });
 
 export const ptyKill = (sessionId: string): Promise<void> => invoke("pty_kill", { sessionId });
+
+/** Kills the session and resolves once nothing it started is left running. */
+export const ptyEnd = (sessionId: string): Promise<void> => invoke("pty_end", { sessionId });
 
 export const onPtyOutput = (sessionId: string, handler: (bytes: Uint8Array) => void): Promise<UnlistenFn> =>
   listen<number[]>(`pty-output:${sessionId}`, (event) => handler(new Uint8Array(event.payload)));

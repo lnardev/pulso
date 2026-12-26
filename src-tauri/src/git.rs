@@ -122,6 +122,11 @@ fn located(cwd: &Path) -> Result<Option<(PathBuf, String, PathBuf)>, String> {
     }
 }
 
+/// The folder where git keeps the index and `HEAD` of `cwd`; `None` outside a repository.
+pub(crate) fn git_folder(cwd: &Path) -> Result<Option<PathBuf>, String> {
+    Ok(located(cwd)?.map(|(_, _, folder)| folder))
+}
+
 /// The repository's root, or `None` when `cwd` is not inside one.
 pub(crate) fn repository(cwd: &Path) -> Result<Option<PathBuf>, String> {
     Ok(located(cwd)?.map(|(root, _, _)| root))
@@ -497,7 +502,7 @@ pub fn branches(cwd: &Path) -> Result<BranchList, String> {
 }
 
 /// Only a plain branch name: never an option, nor shorthand such as `@{-1}`.
-fn check_branch_name(root: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn check_branch_name(root: &Path, name: &str) -> Result<(), String> {
     let expanded = text(root, &["check-ref-format", "--branch", name])?;
     // Git also accepts `@`, which every later command reads as `HEAD`.
     if name == "@" || expanded.trim_end_matches('\n') != name {

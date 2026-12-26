@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react";
 import type { Workspace } from "../../lib/tauri";
-import { inSidebarOrder } from "../../lib/workspaceOrder";
+import { inSidebarOrder, isNested } from "../../lib/workspaceOrder";
 import { useAppStore } from "../../store/useAppStore";
 import { SectionHeading, useFolded } from "./SectionHeading";
 import { SelectionBar } from "./SelectionBar";
@@ -44,12 +44,16 @@ export function WorkspaceList() {
   const showHome = visible.length === 0 || tabs.some((tab) => tab.workspaceId === null);
   const pinned = visible.filter((workspace) => workspace.pinned);
   const others = visible.filter((workspace) => !workspace.pinned);
-  const group = ({ id, name, path }: Workspace) => <WorkspaceGroup key={id} id={id} name={name} path={path} />;
+  const group = (workspace: Workspace) => {
+    const { id, name, path } = workspace;
+    return <WorkspaceGroup key={id} id={id} name={name} path={path} nested={isNested(workspace, workspaces)} first={isNested(workspace, workspaces) && !isNested(visible[visible.indexOf(workspace) - 1]!, workspaces)} />;
+  };
+  const projects = (listed: Workspace[]): number => listed.filter((workspace) => !isNested(workspace, workspaces)).length;
   // One list, so a project that is pinned moves without being mounted again.
   const rows = [
-    pinned.length > 0 && <SectionHeading key="pinned" section="pinned" title="Pinned" count={pinned.length} />,
+    pinned.length > 0 && <SectionHeading key="pinned" section="pinned" title="Pinned" count={projects(pinned)} />,
     ...(pinnedFolded ? [] : pinned.map(group)),
-    <Heading key="heading" count={others.length} />,
+    <Heading key="heading" count={projects(others)} />,
     ...(othersFolded ? [] : others.map(group)),
   ];
   const allFolded = othersFolded && (pinned.length === 0 || pinnedFolded) && (machines.length === 0 || machinesFolded);

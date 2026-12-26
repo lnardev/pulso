@@ -6,7 +6,7 @@ use pulso_daemon::{
     is_valid_id, resolve_shell, Launch, Link, RemoteSession, RemoteSink, Sessions, Timing,
 };
 pub use pulso_daemon::{Foreground, PtySink};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::remote::{self, Place, Remotes};
 use crate::{agents, config, hooks};
@@ -180,6 +180,14 @@ impl PtyManager {
         }
     }
 
+    /// Like `kill`, returning only once nothing of a local one runs.
+    pub fn end(&self, id: &str) -> Result<(), String> {
+        if self.remotes().kill(id) {
+            return Ok(());
+        }
+        self.sessions.end(id)
+    }
+
     pub fn kill(&self, id: &str) -> Result<(), String> {
         if self.remotes().kill(id) {
             return Ok(());
@@ -298,6 +306,14 @@ pub fn pty_detach(manager: State<'_, PtyManager>, session_id: String) -> Result<
 #[tauri::command]
 pub fn pty_kill(manager: State<'_, PtyManager>, session_id: String) -> Result<(), String> {
     manager.kill(&session_id)
+}
+
+/// It waits for processes to die, so it runs apart from the interface.
+#[tauri::command]
+pub async fn pty_end(app: AppHandle, session_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<PtyManager>().end(&session_id))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 // These rely on Unix programs and permissions.
