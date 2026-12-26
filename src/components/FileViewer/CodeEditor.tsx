@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
-import { EditorState, Prec, type Range, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorState, Prec, type Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import type { Token } from "../../lib/highlight";
@@ -8,10 +8,18 @@ import { useColorWait } from "../../lib/useColorWait";
 import { useColoring } from "../../lib/useColoring";
 import type { Position } from "./CodeView";
 import { conflictMarks } from "./conflictMarks";
+import type { EmmetSyntax } from "./emmet";
 import { paintFile } from "./paintFile";
 
 /** How long after the last key the text is coloured again. */
 const RECOLOR_AFTER_MS = 150;
+
+/** The files where Emmet abbreviations are of use. */
+function emmetSyntax(path: string): EmmetSyntax | null {
+  if (/\.html?$/i.test(path)) return "html";
+  if (/\.(css|scss|less)$/i.test(path)) return "css";
+  return /\.[jt]sx$/i.test(path) ? "jsx" : null;
+}
 
 const setColors = StateEffect.define<Token[][] | null>();
 
@@ -60,6 +68,12 @@ const theme = EditorView.theme({
   ".cm-button": { border: "1px solid var(--color-border)", borderRadius: "4px", background: "transparent" },
   // A pressed button too: CodeMirror's own rule for it weighs more than the one above.
   ".cm-button:active": { background: "var(--color-hover)" },
+  // The list of suggestions and the gaps of a snippet, likewise.
+  ".cm-tooltip": { color: "inherit", backgroundColor: "var(--color-bg)", border: "1px solid var(--color-border)", borderRadius: "6px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "0.125rem 0.5rem" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { color: "inherit", backgroundColor: "var(--color-hover)" },
+  ".cm-completionDetail": { float: "right", marginLeft: "2rem", color: "var(--color-muted)" },
+  ".cm-snippetField": { backgroundColor: "color-mix(in srgb, var(--color-accent) 20%, transparent)" },
   ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--color-accent) 25%, transparent)" },
   ".cm-searchMatch-selected": { backgroundColor: "color-mix(in srgb, var(--color-accent) 55%, transparent)" },
 });
@@ -116,6 +130,7 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
       touched = true;
       return false;
     };
+    const abbreviations = new Compartment();
     const editor = new EditorView({
       parent: host.current,
       state: EditorState.create({
@@ -136,6 +151,7 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
           EditorState.lineSeparator.of(lineEnding(initial)),
           EditorState.tabSize.of(4),
           theme,
+          abbreviations.of([]),
           keymap.of([
             {
               key: "Mod-s",
@@ -167,6 +183,13 @@ export function CodeEditor({ initial, path, onChange, onSave, onPoint }: Props) 
     });
     view.current = editor;
     editor.focus();
+    // Emmet is heavy for an editor: it loads only for the files that use it.
+    const syntax = emmetSyntax(path);
+    if (syntax) {
+      void import("./emmet").then(({ emmet }) => {
+        if (view.current === editor) editor.dispatch({ effects: abbreviations.reconfigure(emmet(syntax)) });
+      });
+    }
     return () => {
       window.clearTimeout(timer.current);
       view.current = null;

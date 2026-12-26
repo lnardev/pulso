@@ -12,7 +12,9 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    // Emmet ships its types but does not list them in its "exports".
+    "paths": { "emmet": ["./node_modules/emmet/dist/index.d.ts"] }
   },
   "include": ["src", "vite.config.ts"]
 }
