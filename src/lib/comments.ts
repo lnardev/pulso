@@ -1,3 +1,4 @@
+import { terminalInView } from "../store/arrange";
 import { useAppStore } from "../store/useAppStore";
 import type { DiffLine } from "./changes";
 import { ptyWrite } from "./tauri";
@@ -29,10 +30,12 @@ export function commentPath(main: string, root: string, prefix: string, path: st
 
 /** Types the text into the terminal of the workspace, as the user would, without pressing Enter. Answers why it could not, or `null`. */
 export async function sendToTerminal(text: string): Promise<string | null> {
-  const { tabs, activeTabId, activeWorkspaceId } = useAppStore.getState();
+  const state = useAppStore.getState();
+  const { tabs, activeWorkspaceId } = state;
+  const inView = terminalInView(state);
   const running = (tab: (typeof tabs)[number]): boolean => tab.sessionId !== null && !tab.exited;
-  // The one in front if it is running, else any running one of the workspace.
-  const tab = tabs.find((entry) => entry.id === activeTabId && running(entry)) ?? tabs.find((entry) => entry.workspaceId === activeWorkspaceId && running(entry));
+  // The one on view if it is running, else any running one of the workspace.
+  const tab = tabs.find((entry) => entry.id === inView && running(entry)) ?? tabs.find((entry) => entry.workspaceId === activeWorkspaceId && running(entry));
   if (!tab || !tab.sessionId) return "There is no terminal running to send it to. Open one first.";
   try {
     await ptyWrite(tab.sessionId, text);

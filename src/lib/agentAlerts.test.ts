@@ -109,9 +109,10 @@ describe("agent alerts", () => {
     expect(sounds.playSound).not.toHaveBeenCalled();
   });
 
-  it("says an agent finished when a file covers its terminal", () => {
+  it("says an agent finished when a maximized file covers its terminal", () => {
     useAppStore.getState().selectTab(watched);
     useAppStore.getState().openFile("/code/api/a.md");
+    useAppStore.getState().toggleMaximized(useAppStore.getState().files[0].paneId as string);
 
     report("working");
     report("idle");

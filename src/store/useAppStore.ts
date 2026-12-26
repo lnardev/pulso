@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { DEFAULT_PREFERENCES, parsePreferences, type Preferences } from "../lib/preferences";
 import { type Direction, paneIds, resizeSplit, splitPane } from "../lib/panes";
 import type { Agent, AppConfig, Machine, PtyLink, Workspace } from "../lib/tauri";
-import { arrange, type Panes, paneOf, panesOf, withPanes } from "./arrange";
+import { arrange, type Panes, paneOf, panesOf, reveal, roomFor, withPanes } from "./arrange";
 import { parseCommitKey, parseDiffKey } from "../lib/changes";
 import { baseName, relativePath } from "../lib/paths";
 
@@ -254,6 +254,21 @@ const addedTab = (state: AppState, paneId: string, startInput?: string) => {
   return { tabs: [...state.tabs, tab], activeTabId: tab.id, shownFile: null, nextTabNumber: state.nextTabNumber + 1 };
 };
 
+/** A new terminal among the terminals. */
+const openedTab = (state: AppState, startInput?: string) => {
+  const { pane, panes } = roomFor(state, "terminal");
+  return { ...addedTab(state, pane, startInput), ...(panes && { panes }) };
+};
+
+const openedFile = (state: AppState, path: string): Partial<AppState> => {
+  const workspaceId = state.activeWorkspaceId;
+  if (workspaceId === null) return {};
+  const open = state.files.find(isFile(path, workspaceId));
+  if (open) return { shownFile: path, ...reveal(state, paneOf(open)) };
+  const { pane, panes } = roomFor(state, "file");
+  return { shownFile: path, files: [...state.files, { path, workspaceId, source: false, paneId: pane }], ...(panes && { panes }) };
+};
+
 const resumedTabs = (state: AppState, machineId: string, sessionIds: string[]) => {
   if (!state.machines.some((machine) => machine.id === machineId)) return {};
   const fresh = sessionIds.filter((sessionId) => !state.seenSessions.has(sessionId));
@@ -320,7 +335,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   const move = (change: (state: AppState) => Partial<AppState>): void => set((state) => arrange(state, change(state)));
 
   return {
-  addCommandTab: (command) => move((state) => (onStoppingMachine(state) ? {} : addedTab(state, panesOf(state).focused, command))),
+  addCommandTab: (command) => move((state) => (onStoppingMachine(state) ? {} : openedTab(state, command))),
   takeStartInput: (id) => {
     const input = get().tabs.find((tab) => tab.id === id)?.startInput;
     if (input !== undefined) set((state) => ({ tabs: updateTab(state.tabs, id, { startInput: undefined }) }));
@@ -426,7 +441,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   activeTabId: null,
   nextTabNumber: 1,
   panes: {},
-  addTab: () => move((state) => (onStoppingMachine(state) ? {} : addedTab(state, panesOf(state).focused))),
+  addTab: () => move((state) => (onStoppingMachine(state) ? {} : openedTab(state))),
   splitPane: (direction) =>
     move((state) => {
       if (onStoppingMachine(state)) return {};
@@ -471,13 +486,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   markExited: (id) => set((state) => ({ tabs: updateTab(state.tabs, id, { exited: true }) })),
   files: [],
   shownFile: null,
-  openFile: (path) =>
-    move((state) => {
-      const workspaceId = state.activeWorkspaceId;
-      if (workspaceId === null) return {};
-      if (state.files.some(isFile(path, workspaceId))) return { shownFile: path };
-      return { shownFile: path, files: [...state.files, { path, workspaceId, source: false, paneId: panesOf(state).focused }] };
-    }),
+  openFile: (path) => move((state) => openedFile(state, path)),
   closeFile: (path) => move((state) => withoutFile(state, path)),
   drafts: {},
   setDraft: (path, draft) =>

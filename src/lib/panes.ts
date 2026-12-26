@@ -29,6 +29,8 @@ export interface Divider {
 }
 
 const MIN_SHARE = 0.15;
+// Code and diffs need more width than a shell.
+const LEFT_SHARE = 0.3;
 const WHOLE: Rect = { left: 0, top: 0, width: 1, height: 1 };
 
 export const paneIds = (layout: Layout): string[] => ("pane" in layout ? [layout.pane] : [...paneIds(layout.first), ...paneIds(layout.second)]);
@@ -40,6 +42,26 @@ export function splitPane(layout: Layout, pane: string, added: string, direction
   }
   if (layout.pane !== pane) return layout;
   return { id: added, direction, ratio: 0.5, first: layout, second: { pane: added } };
+}
+
+/** Puts `added` at one side of the whole area; the left side starts as the narrower one. */
+export function beside(layout: Layout, added: string, side: "left" | "right"): Layout {
+  const leaf = { pane: added };
+  const [first, second] = side === "left" ? [leaf, layout] : [layout, leaf];
+  return { id: added, direction: "right", ratio: LEFT_SHARE, first, second };
+}
+
+/** Puts `added` on top of `pane`, with the larger part of its height. */
+export function above(layout: Layout, pane: string, added: string): Layout {
+  if (!("pane" in layout)) return { ...layout, first: above(layout.first, pane, added), second: above(layout.second, pane, added) };
+  if (layout.pane !== pane) return layout;
+  return { id: added, direction: "down", ratio: 1 - LEFT_SHARE, first: { pane: added }, second: layout };
+}
+
+/** The highest of the panes furthest to the right, unless it reaches the left edge. */
+export function rightPane(layout: Layout): string | undefined {
+  const [found] = place(layout).panes.sort((a, b) => b.rect.left - a.rect.left || a.rect.top - b.rect.top);
+  return found.rect.left > 0 ? found.id : undefined;
 }
 
 /** `null` when nothing is left. */

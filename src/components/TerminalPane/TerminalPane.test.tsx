@@ -95,7 +95,7 @@ describe("TerminalPane with workspaces", () => {
     expect(ipc.ptySpawn).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the chosen file in place of the terminal, whose session stays", async () => {
+  it("shows the chosen file beside the terminal, whose session stays", async () => {
     useAppStore.setState(useAppStore.getInitialState());
     useAppStore.getState().addWorkspace("/code/api");
     useAppStore.getState().addTab();
@@ -105,8 +105,23 @@ describe("TerminalPane with workspaces", () => {
     act(() => useAppStore.getState().openFile("/code/api/a.ts"));
 
     expect(await screen.findByText("1 line")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
     act(() => useAppStore.getState().closeTab(useAppStore.getState().tabs[0].id));
     expect(screen.queryByText("No open terminals")).not.toBeInTheDocument();
+  });
+
+  it("names the terminal on view in the header while a file in another pane has the focus", async () => {
+    render(<TerminalPane />);
+    await spawned();
+
+    act(() => {
+      const state = useAppStore.getState();
+      state.splitPane("right");
+      state.openFile("/code/api/a.ts");
+      state.closeTab(useAppStore.getState().tabs[1].id);
+    });
+
+    expect(await screen.findByText("1 line")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Terminal 1");
   });
 });

@@ -11,16 +11,22 @@ const items = () => within(menu() as HTMLElement).getAllByRole("menuitem");
 const item = (name: RegExp) => within(menu() as HTMLElement).getByRole("menuitem", { name });
 const nameField = () => screen.queryByRole("textbox", { name: "Tab name" });
 
-/** Terminal 1, Terminal 2 and `notes.md`, the last in front. */
+/** Terminals 1 to 3 in one bar and `notes.md`, which has the focus, in another. */
 function open(): UserEvent {
   const user = userEvent.setup();
   const state = useAppStore.getState();
   state.addWorkspace("/code/api");
   state.addTab();
   state.addTab();
+  state.addTab();
   useAppStore.getState().setSession(useAppStore.getState().tabs[0].id, "ee8a9581-1111-2222-3333-444455556666");
   state.openFile("/code/api/notes.md");
-  render(<TabBar />);
+  render(
+    <>
+      <TabBar />
+      <TabBar pane={useAppStore.getState().files[0].paneId} />
+    </>,
+  );
   return user;
 }
 
@@ -69,10 +75,10 @@ describe("tab menu", () => {
   });
 
   it.each([
-    [/left/, ["Terminal 2", "notes.md"]],
-    [/right/, ["Terminal 1", "Terminal 2"]],
-    [/other/, ["Terminal 2"]],
-    [/^Close$/, ["Terminal 1", "notes.md"]],
+    [/left/, ["Terminal 2", "Terminal 3", "notes.md"]],
+    [/right/, ["Terminal 1", "Terminal 2", "notes.md"]],
+    [/other/, ["Terminal 2", "notes.md"]],
+    [/^Close$/, ["Terminal 1", "Terminal 3", "notes.md"]],
   ])("closes %s from the middle tab", async (what, left) => {
     const user = open();
     await choose(user, "Terminal 2", what);
@@ -85,8 +91,9 @@ describe("tab menu", () => {
 
     await choose(user, "Terminal 1", /other/);
 
-    expect(tabs()).toEqual(["Terminal 1"]);
-    expect([useAppStore.getState().shownFile, useAppStore.getState().activeTabId]).toEqual([null, first]);
+    expect(tabs()).toEqual(["Terminal 1", "notes.md"]);
+    expect(tab("Terminal 1")).toHaveAttribute("aria-selected", "true");
+    expect(useAppStore.getState().tabs[0].id).toBe(first);
   });
 
   it("leaves the tab in front where it was when it survives", async () => {

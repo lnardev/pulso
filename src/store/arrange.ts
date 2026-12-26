@@ -2,7 +2,7 @@
  * Keeps the panes of each project in step with its tabs. `activeTabId` and
  * `shownFile` are what the focused pane shows; the others remember their own.
  */
-import { type Layout, paneIds, removePane } from "../lib/panes";
+import { above, beside, type Layout, paneIds, removePane, rightPane } from "../lib/panes";
 
 export const FIRST_PANE = "main";
 
@@ -49,10 +49,37 @@ export function shownIn(state: Arranged, pane: string): Front {
   return panes.front[pane] ?? { tab: null, file: null };
 }
 
+/** The terminal the user is looking at: the focused one, else the one in front of the first pane that has any. */
+export function terminalInView(state: Arranged): string | null {
+  if (state.activeTabId !== null) return state.activeTabId;
+  const tabs = paneIds(panesOf(state).layout).map((pane) => shownIn(state, pane).tab);
+  return tabs.find((tab) => tab !== null) ?? null;
+}
+
 export const withPanes = (state: Arranged, change: Partial<Panes>): Record<string, Panes> => ({
   ...state.panes,
   [keyOf(state.activeWorkspaceId)]: { ...panesOf(state), ...change },
 });
+
+/** A maximized pane gives way when another one has to be seen. */
+export function reveal(state: Arranged, pane: string): { panes?: Record<string, Panes> } {
+  const { focused, maximized } = panesOf(state);
+  return maximized && pane !== focused ? { panes: withPanes(state, { maximized: false }) } : {};
+}
+
+/** The pane where a terminal or a file is opened: terminals and files never share one. `panes` is set when it has to be made or shown. */
+export function roomFor(state: Arranged, kind: "terminal" | "file"): { pane: string; panes?: Record<string, Panes> } {
+  const holding = (list: readonly Placed[]): Set<string> => new Set(list.filter((item) => item.workspaceId === state.activeWorkspaceId).map(paneOf));
+  const [own, others] = kind === "file" ? [holding(state.files), holding(state.tabs)] : [holding(state.tabs), holding(state.files)];
+  const { layout, focused } = panesOf(state);
+  const ids = paneIds(layout);
+  const pane = own.has(focused) ? focused : (ids.find((id) => own.has(id)) ?? ids.find((id) => !others.has(id)));
+  if (pane !== undefined) return { pane, ...reveal(state, pane) };
+  const added = crypto.randomUUID();
+  const under = kind === "file" ? rightPane(layout) : undefined;
+  const grown = under === undefined ? beside(layout, added, kind === "file" ? "right" : "left") : above(layout, under, added);
+  return { pane: added, panes: withPanes(state, { layout: grown, maximized: false }) };
+}
 
 /** Drops the panes left empty, and leaves every other one showing something of its own. */
 function settle(state: Arranged): Partial<Arranged> {

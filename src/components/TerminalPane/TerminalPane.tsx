@@ -1,5 +1,6 @@
 import { baseName } from "../../lib/paths";
 import { isMacOs } from "../../lib/platform";
+import { terminalInView } from "../../store/arrange";
 import { activeRoot, tabLabel, useAppStore } from "../../store/useAppStore";
 import { PanelToggle } from "../PanelToggle";
 import { GitButton } from "./GitButton";
@@ -11,10 +12,10 @@ export function TerminalPane() {
   const rightCollapsed = useAppStore((state) => state.rightCollapsed);
 
   const tabs = useAppStore((state) => state.tabs);
-  const activeTabId = useAppStore((state) => state.activeTabId);
+  const shownTabId = useAppStore(terminalInView);
   const workspaces = useAppStore((state) => state.workspaces);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
-  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const shownTab = tabs.find((tab) => tab.id === shownTabId);
   const workspace = workspaces.find((entry) => entry.id === activeWorkspaceId);
   const repo = useAppStore((state) => (workspace ? activeRoot(workspace, state.repos) : null));
   const machine = useAppStore((state) => state.machines.find((entry) => entry.id === state.activeWorkspaceId));
@@ -26,7 +27,7 @@ export function TerminalPane() {
         className={`@container relative z-20 flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 ${leftCollapsed && isMacOs ? "pl-20" : ""}`}
       >
         {leftCollapsed && <PanelToggle side="left" />}
-        <h1 className="truncate text-sm">{activeTab ? tabLabel(activeTab) : "Pulso"}</h1>
+        <h1 className="truncate text-sm">{shownTab ? tabLabel(shownTab) : "Pulso"}</h1>
         {(workspace ?? machine) && <span className="truncate text-sm text-muted">{(workspace ?? machine)?.name}</span>}
         <div className="ml-auto flex min-w-0 items-center gap-2">
           {/* A window left open for one repository must not carry over to another. */}
