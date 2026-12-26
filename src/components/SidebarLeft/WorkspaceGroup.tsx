@@ -9,6 +9,7 @@ import { MachineDetails } from "./MachineDetails";
 import { MachineMenu, takeUp } from "./MachineMenu";
 import { Whereabouts, WorktreeWhereabouts } from "./Whereabouts";
 import { WorkspaceMenu, type WorktreeDialog } from "./WorkspaceMenu";
+import { DeleteWorktreeDialog } from "./DeleteWorktreeDialog";
 import { NewWorktreeDialog } from "./NewWorktreeDialog";
 import { WorktreesDialog } from "./WorktreesDialog";
 import { baseName } from "../../lib/paths";
@@ -164,6 +165,7 @@ export function WorkspaceGroup({ id, name, path, remote, nested }: ProjectProps)
       {menu && workspace && <WorkspaceMenu workspace={workspace} at={menu} onRename={() => rename(menu.key)} onClose={close} onWorktree={setWorktrees} />}
       {worktrees === "new" && workspace && <NewWorktreeDialog workspace={workspace} onClose={() => setWorktrees(null)} />}
       {worktrees === "list" && workspace && <WorktreesDialog workspace={workspace} onClose={() => setWorktrees(null)} onNew={() => setWorktrees("new")} />}
+      {worktrees === "delete" && workspace && <DeleteWorktreeDialog workspace={workspace} onClose={() => setWorktrees(null)} />}
       {menu && machine && <MachineMenu machine={machine} at={menu} onDetails={() => setDetails(true)} onClose={close} />}
       {details && machine && <MachineDetails machine={machine} onClose={() => setDetails(false)} />}
     </div>

@@ -180,6 +180,14 @@ impl PtyManager {
         }
     }
 
+    /// Like `kill`, returning only once nothing of a local one runs.
+    pub fn end(&self, id: &str) -> Result<(), String> {
+        if self.remotes().kill(id) {
+            return Ok(());
+        }
+        self.sessions.end(id)
+    }
+
     pub fn kill(&self, id: &str) -> Result<(), String> {
         if self.remotes().kill(id) {
             return Ok(());
@@ -298,6 +306,12 @@ pub fn pty_detach(manager: State<'_, PtyManager>, session_id: String) -> Result<
 #[tauri::command]
 pub fn pty_kill(manager: State<'_, PtyManager>, session_id: String) -> Result<(), String> {
     manager.kill(&session_id)
+}
+
+/// It waits for processes to die, so it runs apart from the interface.
+#[tauri::command(async)]
+pub fn pty_end(manager: State<'_, PtyManager>, session_id: String) -> Result<(), String> {
+    manager.end(&session_id)
 }
 
 // These rely on Unix programs and permissions.

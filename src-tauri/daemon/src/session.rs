@@ -132,8 +132,15 @@ impl Default for ChildPoll {
     }
 }
 
+/// How long ending a session waits for its processes, and when it stops asking nicely.
+const END_TIMEOUT: Duration = Duration::from_secs(5);
+const END_GRACE: Duration = Duration::from_secs(1);
+
 struct Session {
     generation: u64,
+    pid: Option<u32>,
+    /// Disconnects once the shell has been waited for.
+    reaped: Option<Receiver<()>>,
     master: Box<dyn MasterPty + Send>,
     input: Sender<Vec<u8>>,
     supervisor: Sender<Wake>,
@@ -222,6 +229,8 @@ impl Sessions {
             .spawn_command(shell_command(&launch))
             .map_err(|error| error.to_string())?;
 
+        let pid = child.process_id();
+        let (reaping, reaped) = channel::<()>();
         let input = spawn_writer(writer);
         let flow = Arc::new(Flow::default());
         let sink: Arc<dyn PtySink> = Arc::new(sink);
@@ -242,6 +251,8 @@ impl Sessions {
             id.to_string(),
             Session {
                 generation,
+                pid,
+                reaped: Some(reaped),
                 master: pty.master,
                 input,
                 supervisor,
@@ -251,7 +262,7 @@ impl Sessions {
 
         let registry = Arc::clone(&self.open);
         let id = id.to_string();
-        supervise(child, wakes, self.child_poll.0, drained, flow, move || {
+        supervise(child, wakes, self.child_poll.0, drained, flow, reaping, move || {
             let mut sessions = lock(&registry);
             if sessions
                 .get(&id)
@@ -304,12 +315,83 @@ impl Sessions {
             .map_err(|error| error.to_string())
     }
 
+    /// Kills the session and returns once the shell and everything it started
+    /// have ended. One that is already over is not an error.
+    pub fn end(&self, id: &str) -> Result<(), String> {
+        let Some(mut session) = lock(&self.open).remove(id) else {
+            return Ok(());
+        };
+        // Listed while the shell lives, since its children are handed over when it dies.
+        let started = session.pid.map(descendants).transpose()?.unwrap_or_default();
+        let reaped = session.reaped.take();
+        drop(session);
+        if reaped.is_some_and(|reaped| reaped.recv_timeout(END_TIMEOUT) == Err(RecvTimeoutError::Timeout)) {
+            return Err("the terminal did not end".into());
+        }
+        outlive(started)
+    }
+
     pub fn kill(&self, id: &str) -> Result<(), String> {
         lock(&self.open)
             .remove(id)
             .map(drop)
             .ok_or_else(|| "unknown session".to_string())
     }
+}
+
+/// Each process with its parent, leaving out those that only wait to be reaped.
+#[cfg(unix)]
+fn processes() -> Result<Vec<(u32, u32)>, String> {
+    let said = std::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid=,stat="])
+        .output()
+        .map_err(|error| format!("cannot list processes: {error}"))?;
+    let alive = |line: &str| {
+        let mut fields = line.split_whitespace();
+        let (pid, parent, state) = (fields.next()?, fields.next()?, fields.next()?);
+        (!state.starts_with('Z')).then_some(())?;
+        Some((pid.parse().ok()?, parent.parse().ok()?))
+    };
+    Ok(String::from_utf8_lossy(&said.stdout).lines().filter_map(alive).collect())
+}
+
+/// Windows has no `ps`; only the shell itself is waited for there.
+#[cfg(windows)]
+fn processes() -> Result<Vec<(u32, u32)>, String> {
+    Ok(Vec::new())
+}
+
+fn descendants(root: u32) -> Result<Vec<u32>, String> {
+    let all = processes()?;
+    let mut found = vec![root];
+    let mut next = 0;
+    while let Some(&parent) = found.get(next) {
+        found.extend(all.iter().filter(|(_, of)| *of == parent).map(|(pid, _)| *pid));
+        next += 1;
+    }
+    found.remove(0);
+    Ok(found)
+}
+
+/// Waits until none of them runs, killing those that are still there after a while.
+fn outlive(mut pids: Vec<u32>) -> Result<(), String> {
+    let started = Instant::now();
+    let mut forced = false;
+    while !pids.is_empty() {
+        let running = processes()?;
+        pids.retain(|pid| running.iter().any(|(found, _)| found == pid));
+        if started.elapsed() > END_TIMEOUT && !pids.is_empty() {
+            return Err("some processes of the terminal are still running".into());
+        }
+        if !forced && started.elapsed() > END_GRACE && !pids.is_empty() {
+            forced = true;
+            let targets = pids.iter().map(u32::to_string);
+            // Some may have ended since they were listed, which is what is wanted.
+            let _ = std::process::Command::new("kill").arg("-KILL").args(targets).status();
+        }
+        thread::sleep(REAP_POLL);
+    }
+    Ok(())
 }
 
 pub fn resolve_shell(configured: Option<&str>) -> String {
@@ -456,6 +538,7 @@ fn supervise(
     child_poll: Duration,
     drained: Receiver<()>,
     flow: Arc<Flow>,
+    reaping: Sender<()>,
     on_exit: impl FnOnce() + Send + 'static,
 ) {
     thread::spawn(move || {
@@ -476,6 +559,7 @@ fn supervise(
             let _ = child.kill();
         }
         let _ = child.wait();
+        drop(reaping);
         flow.release();
         // Background jobs can keep the terminal open, so the drain is bounded.
         let _ = drained.recv_timeout(OUTPUT_DRAIN);
@@ -505,6 +589,43 @@ mod tests {
         fn exit(&self) {
             let _ = self.send(Event::Exit);
         }
+    }
+
+    /// Whether the process still runs; one that is only waiting to be reaped does not.
+    fn running(pid: u32) -> bool {
+        let said = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().expect("ps");
+        let state = String::from_utf8_lossy(&said.stdout).trim().to_string();
+        !state.is_empty() && !state.starts_with('Z')
+    }
+
+    #[test]
+    fn ending_a_session_waits_for_what_it_started_even_if_that_ignores_hangup() {
+        let sessions = Sessions::default();
+        let (sink, events) = channel();
+        let cwd = std::env::temp_dir().canonicalize().expect("temp");
+        let launch = Launch { shell: "/bin/sh", cwd: &cwd, cols: 80, rows: 24, notice: None, env: Vec::new() };
+        sessions.spawn("a", launch, sink).expect("spawn");
+        sessions.write("a", "sh -c 'trap \"\" HUP TERM; echo pid=$$=; sleep 30'\n").expect("write");
+
+        let started = Instant::now();
+        let mut said = String::new();
+        let pid = loop {
+            assert!(started.elapsed() < TIMEOUT, "no pid in {said:?}");
+            if let Ok(Event::Output(bytes)) = events.recv_timeout(TIMEOUT) {
+                said.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            let found = said.split("pid=").skip(1).find_map(|rest| rest.split_once('=').and_then(|(number, _)| number.parse::<u32>().ok()));
+            if let Some(found) = found {
+                break found;
+            }
+        };
+        assert!(running(pid));
+
+        sessions.end("a").expect("end");
+
+        assert!(!running(pid));
+        assert_eq!(sessions.write("a", "x"), Err("unknown session".into()));
+        assert_eq!(sessions.end("a"), Ok(()));
     }
 
     #[test]
@@ -676,6 +797,7 @@ mod tests {
             Duration::from_millis(10),
             drained,
             Arc::default(),
+            channel().0,
             move || {
                 let _ = ended.send(());
             },

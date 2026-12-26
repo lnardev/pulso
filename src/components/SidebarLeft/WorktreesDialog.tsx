@@ -1,16 +1,47 @@
 import { useEffect, useState } from "react";
 import { openWorktree } from "../../lib/openProject";
-import { relativePath, slashed } from "../../lib/paths";
-import { gitWorktreeList, type Workspace, type Worktree } from "../../lib/tauri";
+import { isInside, slashed } from "../../lib/paths";
+import { gitWorktreeList, gitWorktreePrune, type Workspace, type Worktree } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import { BUTTON, Modal } from "../TerminalPane/Modal";
 
-const inside = (folder: string, path: string): boolean => path === folder || relativePath(folder, path) !== path;
-
 /** The deepest worktree holding `path`, since one may sit inside another. */
 function holderOf(trees: readonly Worktree[], path: string): Worktree | undefined {
-  const written = slashed(path);
-  return trees.filter((tree) => inside(slashed(tree.path), written)).sort((a, b) => b.path.length - a.path.length)[0];
+  return trees.filter((tree) => isInside(tree.path, path)).sort((a, b) => b.path.length - a.path.length)[0];
+}
+
+/** Forgets the records of folders that are gone, once they have been named. */
+function Cleanup({ stale, onPrune }: { stale: Worktree[]; onPrune: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  if (stale.length === 0) return null;
+  if (!asking) {
+    return (
+      <button type="button" className={`${BUTTON} self-start`} onClick={() => setAsking(true)}>
+        Clean up missing…
+      </button>
+    );
+  }
+  const count = `${stale.length} ${stale.length === 1 ? "record" : "records"}`;
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-border p-2 text-xs text-muted">
+      <p>Git forgets these, and their branches are kept. A folder that was only moved is recovered with git worktree repair, before doing this.</p>
+      <ul className="font-mono text-fg">
+        {stale.map((tree) => (
+          <li key={tree.path} className="break-all">
+            {tree.path}
+          </li>
+        ))}
+      </ul>
+      <div className="flex justify-end gap-2">
+        <button type="button" autoFocus className={BUTTON} onClick={() => setAsking(false)}>
+          Cancel
+        </button>
+        <button type="button" className={`${BUTTON} text-red-400`} onClick={(event) => event.detail <= 1 && void onPrune().then(() => setAsking(false))}>
+          Forget {count}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 interface Props {
@@ -24,6 +55,8 @@ interface Props {
 export function WorktreesDialog({ workspace, onClose, onNew }: Props) {
   const [trees, setTrees] = useState<Worktree[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // Raised after pruning, so that the list is read again.
+  const [reading, setReading] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -33,7 +66,7 @@ export function WorktreesDialog({ workspace, onClose, onNew }: Props) {
     return () => {
       current = false;
     };
-  }, [workspace.path]);
+  }, [workspace.path, reading]);
 
   const choose = (tree: Worktree): void => {
     const { workspaces } = useAppStore.getState();
@@ -46,6 +79,11 @@ export function WorktreesDialog({ workspace, onClose, onNew }: Props) {
     openWorktree(openOn(tree)?.path ?? tree.path, tree.main ? undefined : project);
     onClose();
   };
+
+  const prune = (): Promise<void> =>
+    gitWorktreePrune(workspace.path)
+      .then(() => setReading((count) => count + 1))
+      .catch((reason: unknown) => setFailure(String(reason)));
 
   return (
     <Modal title="Worktrees" onClose={onClose}>
@@ -69,6 +107,7 @@ export function WorktreesDialog({ workspace, onClose, onNew }: Props) {
           </li>
         ))}
       </ul>
+      <Cleanup stale={(trees ?? []).filter((tree) => tree.prunable)} onPrune={prune} />
       <div className="flex justify-end">
         <button type="button" className={BUTTON} onClick={onNew}>
           New worktree…

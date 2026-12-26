@@ -35,6 +35,9 @@ export function relativePath(root: string, path: string): string {
   return inside ? path.slice(base.length + 1) : path;
 }
 
+/** Whether `path` is `folder` or sits inside it. */
+export const isInside = (folder: string, path: string): boolean => path === folder || relativePath(slashed(folder), slashed(path)) !== slashed(path);
+
 /** `path` with the home directory written as `~`; an empty `home` leaves it as it is. */
 export function homePath(home: string, path: string): string {
   const inside = home ? relativePath(home, path) : path;

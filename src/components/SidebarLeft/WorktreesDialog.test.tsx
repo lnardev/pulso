@@ -1,15 +1,15 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { WorktreesDialog } from "./WorktreesDialog";
 
-const ipc = vi.hoisted(() => ({ gitWorktreeList: vi.fn() }));
+const ipc = vi.hoisted(() => ({ gitWorktreeList: vi.fn(), gitWorktreePrune: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 
 const onClose = vi.fn();
 const onNew = vi.fn();
-const tree = (path: string, branch: string | null, more: { main?: boolean; missing?: boolean } = {}) => ({ path, branch, commit: "abc1234", main: false, missing: false, ...more });
+const tree = (path: string, branch: string | null, more: { main?: boolean; missing?: boolean; prunable?: boolean; locked?: string } = {}) => ({ path, branch, commit: "abc1234", main: false, missing: false, locked: null, prunable: false, ...more });
 const row = (name: RegExp) => screen.findByRole("button", { name });
 const state = () => useAppStore.getState();
 const paths = () => state().workspaces.map((workspace) => workspace.path);
@@ -29,7 +29,7 @@ describe("worktrees", () => {
       tree("/code/api", "main", { main: true }),
       tree("/elsewhere/fix", "fix"),
       tree("/code/api.worktrees/loose", null),
-      tree("/code/api.worktrees/gone", "gone", { missing: true }),
+      tree("/code/api.worktrees/gone", "gone", { missing: true, prunable: true }),
     ]);
   });
 
@@ -87,6 +87,31 @@ describe("worktrees", () => {
     await user.click(await row(/New worktree/));
 
     expect(onNew).toHaveBeenCalled();
+  });
+
+  it("forgets the missing ones only after naming them", async () => {
+    ipc.gitWorktreePrune.mockResolvedValue(undefined);
+    const user = await open();
+
+    await user.click(await row(/Clean up missing/));
+    expect(screen.getByRole("dialog")).toHaveTextContent("git worktree repair");
+    await user.click(await row(/^Cancel$/));
+    expect(ipc.gitWorktreePrune).not.toHaveBeenCalled();
+
+    await user.click(await row(/Clean up missing/));
+    ipc.gitWorktreeList.mockResolvedValue([tree("/code/api", "main", { main: true })]);
+    await user.click(await row(/^Forget/));
+
+    expect(ipc.gitWorktreePrune).toHaveBeenCalledWith("/code/api");
+    await waitFor(() => expect(screen.queryByRole("button", { name: /gone/ })).not.toBeInTheDocument());
+  });
+
+  it("offers no cleaning when nothing is missing", async () => {
+    ipc.gitWorktreeList.mockResolvedValue([tree("/code/api", "main", { main: true }), tree("/usb/away", "away", { missing: true, locked: "usb" })]);
+    await open();
+
+    await row(/away/);
+    expect(screen.queryByRole("button", { name: /Clean up missing/ })).not.toBeInTheDocument();
   });
 
   it("shows why they could not be read", async () => {

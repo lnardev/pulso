@@ -1,8 +1,8 @@
-import { Archive, Circle, Copy, FolderGit2, FolderOpen, GitBranchPlus, Pencil, Pin, PinOff, SquareCheck, X } from "lucide-react";
+import { Archive, Circle, Copy, FolderGit2, FolderOpen, GitBranchPlus, Pencil, Pin, PinOff, SquareCheck, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { confirmAndArchive, confirmAndClose } from "../../lib/confirmAndArchive";
 import { copy } from "../../lib/copy";
-import { gitBranches, openInFileManager, type Workspace } from "../../lib/tauri";
+import { gitBranches, gitWorktreeLinked, openInFileManager, type Workspace } from "../../lib/tauri";
 import { ARCHIVE_KEYS, useArchiveKeys } from "../../lib/useArchiveShortcut";
 import { useAppStore } from "../../store/useAppStore";
 import { ContextMenu, MenuItem } from "../ContextMenu";
@@ -38,13 +38,30 @@ function useRepository(path: string): Repository {
   return repository;
 }
 
+/** Whether git says the folder is a linked worktree; `null` when it is gone. */
+function useLinked(path: string): boolean | null {
+  const [linked, setLinked] = useState<boolean | null>(false);
+
+  useEffect(() => {
+    let current = true;
+    gitWorktreeLinked(path)
+      .then((found) => current && setLinked(found))
+      .catch(() => current && setLinked(false));
+    return () => {
+      current = false;
+    };
+  }, [path]);
+
+  return linked;
+}
+
 function reveal(path: string): void {
   openInFileManager(path).catch((error: unknown) => {
     useAppStore.getState().setNotice(`Could not open the folder. ${String(error)}`);
   });
 }
 
-export type WorktreeDialog = "new" | "list";
+export type WorktreeDialog = "new" | "list" | "delete";
 
 interface Props {
   workspace: Workspace;
@@ -58,6 +75,7 @@ export function WorkspaceMenu({ workspace, at, onRename, onClose, onWorktree }: 
   const { id, name, path, pinned } = workspace;
   const inFront = useAppStore((state) => state.activeWorkspaceId === id);
   const { branch, commits } = useRepository(path);
+  const linked = useLinked(path);
   const then = (action: () => void) => (): void => {
     onClose();
     action();
@@ -81,6 +99,7 @@ export function WorkspaceMenu({ workspace, at, onRename, onClose, onWorktree }: 
       <MenuItem icon={SquareCheck} label="Select" onPick={then(() => toggleSelected(id))} />
       <MenuItem icon={Archive} label="Archive" hint={inFront ? ARCHIVE_KEYS : undefined} onPick={archive} />
       <MenuItem icon={X} label="Close workspace" onPick={then(() => void confirmAndClose(id, name))} />
+      {(linked === true || (linked === null && workspace.worktreeOf !== undefined)) && <MenuItem icon={Trash2} label="Delete worktree…" onPick={then(() => onWorktree("delete"))} />}
     </ContextMenu>
   );
 }

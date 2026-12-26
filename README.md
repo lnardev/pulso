@@ -110,6 +110,12 @@ Known limitation: a `localhost` link of a remote terminal opens on this computer
 
 Known limitation: if you close a tab while the machine is unreachable and then quit the app, the session keeps running there.
 
+## Worktrees
+
+Right-click a project to work on several branches at once. **New worktree…** creates a branch in its own folder, `<repository>.worktrees/<branch>`, and lists it under the project. Ignored files such as `.env` and `node_modules` are not copied. **Worktrees…** lists every worktree of the repository, including those made by other tools, and can forget the ones whose folder is gone.
+
+**Delete worktree…** removes the folder and keeps the branch. It names the ignored files that go with it, asks a second time when there are uncommitted changes, and never deletes the main checkout.
+
 ## Shortcuts
 
 | Action | macOS | Linux and Windows |
