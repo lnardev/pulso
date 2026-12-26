@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import { DeleteWorktreeDialog } from "./DeleteWorktreeDialog";
 
-const ipc = vi.hoisted(() => ({ gitWorktreeInspect: vi.fn(), gitWorktreeRemove: vi.fn(), ptyEnd: vi.fn() }));
+const ipc = vi.hoisted(() => ({ gitWorktreeContains: vi.fn(), gitWorktreeInspect: vi.fn(), gitWorktreeRemove: vi.fn(), ptyEnd: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 
 const onClose = vi.fn();
@@ -32,6 +32,7 @@ describe("delete worktree", () => {
     ipc.gitWorktreeInspect.mockResolvedValue(leftovers());
     ipc.gitWorktreeRemove.mockResolvedValue(undefined);
     ipc.ptyEnd.mockResolvedValue(undefined);
+    ipc.gitWorktreeContains.mockImplementation(async (root: string, paths: string[]) => paths.map((path) => path === root || path.startsWith(`${root}/`)));
   });
 
   it("names what goes and what stays, with the keyboard on Cancel", async () => {
@@ -43,6 +44,22 @@ describe("delete worktree", () => {
     expect(dialog()).toHaveTextContent("The branch fix is kept");
     expect(dialog()).toHaveTextContent("terminals");
     expect(await button("Cancel")).toHaveFocus();
+  });
+
+  it("says which processes are not looked for", async () => {
+    await open();
+
+    expect(dialog()).toHaveTextContent("detached from its terminal");
+    expect(dialog()).toHaveTextContent("a shell that had already ended, is not detected");
+  });
+
+  it("says on Windows that only the shell is waited for", async () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows NT 10.0");
+    await open();
+
+    expect(dialog()).toHaveTextContent("only the shell itself is waited for");
+    expect(dialog()).not.toHaveTextContent("detached from its terminal");
+    agent.mockRestore();
   });
 
   it("closes its terminals, deletes it and takes its workspace off the list", async () => {
@@ -140,6 +157,37 @@ describe("delete worktree", () => {
     await user.click(await button("Delete"));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("still running");
+    expect(ipc.gitWorktreeRemove).not.toHaveBeenCalled();
+    expect(state().tabs).toHaveLength(1);
+  });
+
+  it("takes along what leads into the folder by another name, asked while it still exists", async () => {
+    const order: string[] = [];
+    ipc.gitWorktreeContains.mockImplementation(async (_root: string, paths: string[]) => (order.push("contains"), paths.map((path) => path.startsWith("/link"))));
+    ipc.gitWorktreeRemove.mockImplementation(async () => void order.push("remove"));
+    const user = await open();
+    state().addWorkspace("/code/web");
+    const web = state().activeWorkspaceId!;
+    state().addFolder(web, "/link/docs");
+    state().addWorkspace("/link/app");
+    state().addTab();
+
+    await user.click(await button("Delete"));
+
+    expect(paths()).toEqual(["/code/api", "/code/web"]);
+    expect(state().workspaces.find((workspace) => workspace.id === web)!.folders ?? []).toEqual([]);
+    expect(state().tabs).toEqual([]);
+    expect(order.at(-1)).toBe("remove");
+    expect(order).toContain("contains");
+  });
+
+  it("deletes nothing when it cannot tell what is inside", async () => {
+    const user = await open();
+    ipc.gitWorktreeContains.mockRejectedValue("no such command");
+
+    await user.click(await button("Delete"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("no such command");
     expect(ipc.gitWorktreeRemove).not.toHaveBeenCalled();
     expect(state().tabs).toHaveLength(1);
   });

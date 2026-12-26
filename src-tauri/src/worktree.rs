@@ -218,6 +218,13 @@ fn same_folder(one: &Path, other: &Path) -> bool {
     one.canonicalize().ok().is_some_and(|found| other.canonicalize().ok() == Some(found))
 }
 
+/// Which of `paths` are `root` or sit inside it, however each is spelled.
+fn contains(root: &Path, paths: &[String]) -> Vec<bool> {
+    let inside = |path: &Path| path.ancestors().any(|above| same_folder(above, root));
+    // As written, and as it resolves: a link may lead straight to a subfolder.
+    paths.iter().map(Path::new).map(|path| inside(path) || path.canonicalize().is_ok_and(|real| inside(&real))).collect()
+}
+
 /// Whether a commit would be lost with whatever points at it from a worktree.
 fn only_here(cwd: &Path, commit: &str) -> Result<bool, String> {
     Ok(text(cwd, &["for-each-ref", "--count=1", "--contains", commit, "refs/heads", "refs/remotes", "refs/tags"])?.is_empty())
@@ -407,6 +414,11 @@ pub fn worktree_inspect(cwd: String) -> Result<Option<Leftovers>, String> {
     inspect(Path::new(&cwd))
 }
 
+#[tauri::command(async)]
+pub fn worktree_contains(root: String, paths: Vec<String>) -> Vec<bool> {
+    contains(Path::new(&root), &paths)
+}
+
 #[tauri::command]
 pub async fn worktree_remove(running: State<'_, Running>, manager: State<'_, PtyManager>, cwd: String, force: bool) -> Result<(), String> {
     act(running, manager, cwd, move |repo| remove(repo, force)).await
@@ -455,6 +467,28 @@ mod tests {
 
     fn head(dir: &str) -> String {
         text(Path::new(dir), &["symbolic-ref", "--short", "HEAD"]).expect("head").trim_end().to_string()
+    }
+
+    #[test]
+    fn a_path_that_leads_inside_by_another_name_is_inside() {
+        let dir = empty_dir("wt-contains");
+        let root = dir.join("fix");
+        for folder in ["fix/app", "fix-2"] {
+            std::fs::create_dir_all(dir.join(folder)).expect("folder");
+        }
+        std::os::unix::fs::symlink(root.join("app"), dir.join("link")).expect("link");
+        let within = |path: &str| contains(&root, &[dir.join(path).display().to_string()]) == [true];
+
+        for inside in ["fix", "fix/app", "fix/gone", "link"] {
+            assert!(within(inside), "{inside}");
+        }
+        for outside in ["fix-2", "gone", ""] {
+            assert!(!within(outside), "{outside:?}");
+        }
+        // Only where the file system takes both spellings for one folder.
+        if dir.join("FIX").exists() {
+            assert!(within("FIX/app"));
+        }
     }
 
     #[test]

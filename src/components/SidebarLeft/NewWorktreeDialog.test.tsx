@@ -78,6 +78,21 @@ describe("new worktree", () => {
     expect(screen.queryByRole("combobox", { name: "Agent" })).not.toBeInTheDocument();
   });
 
+  it("says the task was not sent where no agent starts", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows NT 10.0");
+    const user = userEvent.setup();
+    state().addWorkspace("/code/api");
+    render(<NewWorktreeDialog workspace={state().workspaces[0]!} onClose={onClose} instruction="fix the login" />);
+    await screen.findByRole("option", { name: "dev" });
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("Claude starts with the task");
+
+    await user.type(field(), "login");
+    await user.click(create());
+
+    expect(state().notice).toContain("The task was not sent");
+    expect(state().tabs.filter((tab) => tab.startInput)).toEqual([]);
+  });
+
   it("shows what git refused and keeps what was typed", async () => {
     ipc.gitWorktreeCreate.mockRejectedValue("fatal: a branch named 'login' already exists");
     const user = await open();

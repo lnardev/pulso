@@ -24,11 +24,11 @@ export function NewWorktreeDialog({ workspace, onClose, initialBranch = "", inst
   const { branches, error } = useBranches(workspace.path);
   const [branch, setBranch] = useState(initialBranch);
   const [chosenBase, setBase] = useState("");
-  const [program, setProgram] = useState(instruction === undefined ? "" : "claude");
-  const [creating, setCreating] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
   // The commands are written for a POSIX shell, which Windows does not start.
   const agents = navigator.userAgent.includes("Windows") ? [] : FOLDER_AGENTS;
+  const [program, setProgram] = useState(instruction === undefined || agents.length === 0 ? "" : "claude");
+  const [creating, setCreating] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const base = chosenBase || (branches?.current ?? "");
   const listed = branches ? [...branches.local, ...branches.remote] : [];
   // A detached head is on no branch, and can still be the starting point.
@@ -46,6 +46,7 @@ export function NewWorktreeDialog({ workspace, onClose, initialBranch = "", inst
         openWorktree(path, workspace.worktreeOf ?? workspace.id, command ?? undefined);
         const { setNotice } = useAppStore.getState();
         if (command === null) setNotice("The task was not sent to Claude: it has control characters or is too long.");
+        if (instruction !== undefined && agents.length === 0) setNotice("The task was not sent: no agent is started on Windows.");
         if (warning !== null) setNotice(`The worktree was created, but git reported a failure. ${warning}`);
         onCreated?.();
         onClose();

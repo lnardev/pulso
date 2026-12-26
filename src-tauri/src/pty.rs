@@ -6,7 +6,7 @@ use pulso_daemon::{
     is_valid_id, resolve_shell, Launch, Link, RemoteSession, RemoteSink, Sessions, Timing,
 };
 pub use pulso_daemon::{Foreground, PtySink};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::remote::{self, Place, Remotes};
 use crate::{agents, config, hooks};
@@ -309,9 +309,11 @@ pub fn pty_kill(manager: State<'_, PtyManager>, session_id: String) -> Result<()
 }
 
 /// It waits for processes to die, so it runs apart from the interface.
-#[tauri::command(async)]
-pub fn pty_end(manager: State<'_, PtyManager>, session_id: String) -> Result<(), String> {
-    manager.end(&session_id)
+#[tauri::command]
+pub async fn pty_end(app: AppHandle, session_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<PtyManager>().end(&session_id))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 // These rely on Unix programs and permissions.

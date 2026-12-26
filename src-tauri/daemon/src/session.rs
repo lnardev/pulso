@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -136,6 +136,46 @@ impl Default for ChildPoll {
 const END_TIMEOUT: Duration = Duration::from_secs(5);
 const END_GRACE: Duration = Duration::from_secs(1);
 
+struct EndTiming {
+    timeout: Duration,
+    grace: Duration,
+}
+
+impl Default for EndTiming {
+    fn default() -> Self {
+        Self { timeout: END_TIMEOUT, grace: END_GRACE }
+    }
+}
+
+/// One process, told apart from a later one with the same number by when it started.
+#[derive(Clone, Debug, PartialEq)]
+struct Process {
+    pid: u32,
+    parent: u32,
+    tty: String,
+    started: String,
+}
+
+/// What a session that is being ended has still to see die.
+#[derive(Default)]
+struct Ending {
+    /// Disconnects once the shell has been waited for.
+    reaped: Option<Receiver<()>>,
+    left: Vec<Process>,
+}
+
+impl Ending {
+    fn finish(&mut self, timing: &EndTiming) -> Result<(), String> {
+        if let Some(reaped) = &self.reaped {
+            if reaped.recv_timeout(timing.timeout) == Err(RecvTimeoutError::Timeout) {
+                return Err("the terminal did not end".into());
+            }
+            self.reaped = None;
+        }
+        outlive(&mut self.left, timing)
+    }
+}
+
 struct Session {
     generation: u64,
     pid: Option<u32>,
@@ -184,6 +224,9 @@ pub struct Sessions {
     open: Registry,
     next_generation: AtomicU64,
     child_poll: ChildPoll,
+    end_timing: EndTiming,
+    /// By session id, until everything of it is seen dead.
+    ending: Mutex<HashMap<String, Arc<Mutex<Ending>>>>,
 }
 
 impl Sessions {
@@ -315,20 +358,43 @@ impl Sessions {
             .map_err(|error| error.to_string())
     }
 
-    /// Kills the session and returns once the shell and everything it started
-    /// have ended. One that is already over is not an error.
+    /// Kills the session and returns once the shell, what it started and what
+    /// holds its terminal have ended. One that is already over is not an error.
+    /// After a failure, calling again waits for the same processes.
     pub fn end(&self, id: &str) -> Result<(), String> {
-        let Some(mut session) = lock(&self.open).remove(id) else {
+        let found = self.still_running(id)?;
+        let ending = {
+            let mut pending = self.ending.lock().unwrap_or_else(PoisonError::into_inner);
+            let session = lock(&self.open).remove(id);
+            // The shell may have ended by itself since the listing, which keeps its worth.
+            if session.is_some() || !found.is_empty() {
+                let entry = pending.entry(id.to_string()).or_default();
+                let mut ending = entry.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(mut session) = session {
+                    ending.reaped = session.reaped.take();
+                }
+                ending.left.extend(found);
+            }
+            pending.get(id).cloned()
+        };
+        let Some(ending) = ending else {
             return Ok(());
         };
-        // Listed while the shell lives, since its children are handed over when it dies.
-        let started = session.pid.map(descendants).transpose()?.unwrap_or_default();
-        let reaped = session.reaped.take();
-        drop(session);
-        if reaped.is_some_and(|reaped| reaped.recv_timeout(END_TIMEOUT) == Err(RecvTimeoutError::Timeout)) {
-            return Err("the terminal did not end".into());
-        }
-        outlive(started)
+        ending.lock().unwrap_or_else(PoisonError::into_inner).finish(&self.end_timing)?;
+        self.ending.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+        Ok(())
+    }
+
+    /// Listed while the session stays open: its children are handed over when the
+    /// shell dies, and the name of its terminal cannot be taken by another.
+    fn still_running(&self, id: &str) -> Result<Vec<Process>, String> {
+        let (pid, tty) = match lock(&self.open).get(id) {
+            Some(Session { pid: Some(pid), reaped: Some(reaped), master, .. }) if reaped.try_recv() != Err(TryRecvError::Disconnected) => {
+                (*pid, terminal_name(master.as_ref()))
+            }
+            _ => return Ok(Vec::new()),
+        };
+        Ok(of_the_terminal(processes()?, pid, tty.as_deref(), std::process::id()))
     }
 
     pub fn kill(&self, id: &str) -> Result<(), String> {
@@ -339,53 +405,67 @@ impl Sessions {
     }
 }
 
-/// Each process with its parent, leaving out those that only wait to be reaped.
+/// Every process, leaving out those that only wait to be reaped.
 #[cfg(unix)]
-fn processes() -> Result<Vec<(u32, u32)>, String> {
-    let said = std::process::Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,stat="])
-        .output()
-        .map_err(|error| format!("cannot list processes: {error}"))?;
+fn processes() -> Result<Vec<Process>, String> {
+    listed(std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,stat=,tty=,lstart="]))
+}
+
+#[cfg(unix)]
+fn listed(command: &mut std::process::Command) -> Result<Vec<Process>, String> {
+    let said = command.output().map_err(|error| format!("cannot list processes: {error}"))?;
+    if !said.status.success() {
+        return Err(format!("cannot list processes: {}", said.status));
+    }
     let alive = |line: &str| {
         let mut fields = line.split_whitespace();
-        let (pid, parent, state) = (fields.next()?, fields.next()?, fields.next()?);
+        let (pid, parent) = (fields.next()?.parse().ok()?, fields.next()?.parse().ok()?);
+        let (state, tty) = (fields.next()?, fields.next()?.to_string());
         (!state.starts_with('Z')).then_some(())?;
-        Some((pid.parse().ok()?, parent.parse().ok()?))
+        Some(Process { pid, parent, tty, started: fields.collect::<Vec<_>>().join(" ") })
     };
     Ok(String::from_utf8_lossy(&said.stdout).lines().filter_map(alive).collect())
 }
 
 /// Windows has no `ps`; only the shell itself is waited for there.
 #[cfg(windows)]
-fn processes() -> Result<Vec<(u32, u32)>, String> {
+fn processes() -> Result<Vec<Process>, String> {
     Ok(Vec::new())
 }
 
-fn descendants(root: u32) -> Result<Vec<u32>, String> {
-    let all = processes()?;
-    let mut found = vec![root];
+/// The shell, what descends from it and what holds its terminal, however it got
+/// there; never `own`, the process that asks.
+fn of_the_terminal(all: Vec<Process>, shell: u32, tty: Option<&str>, own: u32) -> Vec<Process> {
+    // `ps` says `??` or `?` for a process that has no terminal.
+    let tty = tty.filter(|name| !name.is_empty() && !name.starts_with('?'));
+    let mut found: Vec<u32> = all
+        .iter()
+        .filter(|process| process.pid == shell || tty == Some(process.tty.as_str()))
+        .map(|process| process.pid)
+        .collect();
     let mut next = 0;
     while let Some(&parent) = found.get(next) {
-        found.extend(all.iter().filter(|(_, of)| *of == parent).map(|(pid, _)| *pid));
+        let children: Vec<u32> = all.iter().filter(|p| p.parent == parent && !found.contains(&p.pid)).map(|p| p.pid).collect();
+        found.extend(children);
         next += 1;
     }
-    found.remove(0);
-    Ok(found)
+    all.into_iter().filter(|process| process.pid != own && found.contains(&process.pid)).collect()
 }
 
-/// Waits until none of them runs, killing those that are still there after a while.
-fn outlive(mut pids: Vec<u32>) -> Result<(), String> {
+/// Waits until none of them runs, killing those that are still there after a
+/// while. What is left in `pids` after a failure still runs.
+fn outlive(pids: &mut Vec<Process>, timing: &EndTiming) -> Result<(), String> {
     let started = Instant::now();
     let mut forced = false;
     while !pids.is_empty() {
         let running = processes()?;
-        pids.retain(|pid| running.iter().any(|(found, _)| found == pid));
-        if started.elapsed() > END_TIMEOUT && !pids.is_empty() {
+        pids.retain(|process| running.iter().any(|found| found.pid == process.pid && found.started == process.started));
+        if started.elapsed() > timing.timeout && !pids.is_empty() {
             return Err("some processes of the terminal are still running".into());
         }
-        if !forced && started.elapsed() > END_GRACE && !pids.is_empty() {
+        if !forced && started.elapsed() > timing.grace && !pids.is_empty() {
             forced = true;
-            let targets = pids.iter().map(u32::to_string);
+            let targets = pids.iter().map(|process| process.pid.to_string());
             // Some may have ended since they were listed, which is what is wanted.
             let _ = std::process::Command::new("kill").arg("-KILL").args(targets).status();
         }
@@ -454,6 +534,19 @@ fn foreground_pid(master: &dyn MasterPty) -> Option<i32> {
 /// Windows has no foreground process group to ask for.
 #[cfg(windows)]
 fn foreground_pid(_master: &dyn MasterPty) -> Option<i32> {
+    None
+}
+
+/// The terminal as `ps` names it.
+#[cfg(unix)]
+fn terminal_name(master: &dyn MasterPty) -> Option<String> {
+    let path = master.tty_name()?;
+    let name = path.to_str()?;
+    Some(name.strip_prefix("/dev/").unwrap_or(name).to_string())
+}
+
+#[cfg(windows)]
+fn terminal_name(_master: &dyn MasterPty) -> Option<String> {
     None
 }
 
@@ -626,6 +719,90 @@ mod tests {
         assert!(!running(pid));
         assert_eq!(sessions.write("a", "x"), Err("unknown session".into()));
         assert_eq!(sessions.end("a"), Ok(()));
+    }
+
+    /// Types `command`, which prints `pid=<number>=`, and returns the number.
+    fn pid_said(sessions: &Sessions, id: &str, events: &Receiver<Event>, command: &str) -> u32 {
+        sessions.write(id, format!("{command}\n")).expect("write");
+        let started = Instant::now();
+        let mut said = String::new();
+        loop {
+            assert!(started.elapsed() < TIMEOUT, "no pid in {said:?}");
+            if let Ok(Event::Output(bytes)) = events.recv_timeout(TIMEOUT) {
+                said.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            let found = said.split("pid=").skip(1).find_map(|rest| rest.split_once('=').and_then(|(number, _)| number.parse::<u32>().ok()));
+            if let Some(found) = found {
+                return found;
+            }
+        }
+    }
+
+    fn force_kill(pid: u32) {
+        std::process::Command::new("kill").args(["-KILL".to_string(), pid.to_string()]).status().expect("kill");
+    }
+
+    #[test]
+    fn ending_a_session_reaches_a_job_its_parent_left_behind() {
+        let sessions = Sessions::default();
+        let events = start(&sessions, "a");
+        let pid = pid_said(&sessions, "a", &events, "(nohup sleep 40 >/dev/null 2>&1 & echo pid=$!=)");
+        assert!(running(pid));
+
+        let ended = sessions.end("a");
+        let survived = running(pid);
+        if survived {
+            force_kill(pid);
+        }
+
+        assert_eq!(ended, Ok(()));
+        assert!(!survived);
+    }
+
+    #[test]
+    fn a_failed_end_is_not_forgotten() {
+        let sessions = Sessions {
+            end_timing: EndTiming { timeout: Duration::from_millis(800), grace: Duration::from_secs(60) },
+            ..Sessions::default()
+        };
+        let events = start(&sessions, "a");
+        let pid = pid_said(&sessions, "a", &events, "sh -c 'trap \"\" HUP TERM; echo pid=$$=; exec sleep 30'");
+
+        let first = sessions.end("a");
+        let second = sessions.end("a");
+        force_kill(pid);
+        let third = sessions.end("a");
+
+        assert!(first.is_err(), "{first:?}");
+        assert!(second.is_err(), "{second:?}");
+        assert_eq!(third, Ok(()));
+    }
+
+    #[test]
+    fn a_listing_that_fails_is_not_taken_for_no_processes() {
+        let failed = listed(&mut std::process::Command::new("false"));
+
+        assert!(failed.is_err(), "{failed:?}");
+    }
+
+    #[test]
+    fn what_belongs_to_a_terminal_is_found_by_descent_and_by_its_name() {
+        let process = |pid, parent, tty: &str| Process { pid, parent, tty: tty.to_string(), started: "then".to_string() };
+        let all = vec![
+            process(10, 1, "ttys7"),
+            process(11, 10, "??"),
+            process(20, 1, "ttys7"),
+            process(21, 20, "??"),
+            process(30, 1, "??"),
+            process(40, 1, "ttys8"),
+            process(50, 1, "ttys7"),
+        ];
+        let pids = |tty: Option<&str>| of_the_terminal(all.clone(), 10, tty, 50).iter().map(|p| p.pid).collect::<Vec<_>>();
+
+        assert_eq!(pids(Some("ttys7")), [10, 11, 20, 21]);
+        for unusable in [None, Some(""), Some("??")] {
+            assert_eq!(pids(unusable), [10, 11], "{unusable:?}");
+        }
     }
 
     #[test]

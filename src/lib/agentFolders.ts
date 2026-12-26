@@ -12,8 +12,11 @@ export type FolderAgent = (typeof FOLDER_AGENTS)[number];
 const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/;
 const typable = (folders: readonly string[]): boolean => !folders.some((folder) => CONTROLS.test(folder));
 
-/** One literal argument of a POSIX shell. */
-const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
+/** One literal argument of sh, zsh or fish: fish reads `'` and `\` as escapable even between single quotes. */
+const quoted = (text: string): string => `'${text.replace(/['\\]/g, (escaped) => `'\\${escaped}'`)}'`;
+
+/** A folder as an agent reads it in a message: no shell does, so its backslashes stay. */
+const named = (folder: string): string => `'${folder.replaceAll("'", `'\\''`)}'`;
 
 /** A line typed before the shell reads it is cut at 1024 bytes on macOS. */
 const LONGEST_LINE = 1000;
@@ -41,5 +44,5 @@ export function launchCommand(agent: FolderAgent, folders: readonly string[], in
 
 /** What tells a running agent, whichever it is, where to work; `null` when a folder cannot be typed. */
 export function folderNote(folders: readonly string[]): string | null {
-  return typable(folders) ? `This workspace spans several folders, work across all of them: ${folders.map(quoted).join(" ")} ` : null;
+  return typable(folders) ? `This workspace spans several folders, work across all of them: ${folders.map(named).join(" ")} ` : null;
 }

@@ -108,6 +108,7 @@ pub fn run() {
             worktree::worktree_create,
             worktree::worktree_linked,
             worktree::worktree_inspect,
+            worktree::worktree_contains,
             worktree::worktree_remove,
             worktree::worktree_prune,
             hosting::pr_prefill,

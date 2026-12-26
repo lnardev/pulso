@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { isInside } from "../../lib/paths";
-import { gitWorktreeInspect, gitWorktreeRemove, ptyEnd, type Leftovers, type Workspace } from "../../lib/tauri";
+import { gitWorktreeContains, gitWorktreeInspect, gitWorktreeRemove, ptyEnd, type Leftovers, type Workspace } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import { BUTTON, Modal } from "../TerminalPane/Modal";
 
@@ -9,10 +8,21 @@ interface Props {
   onClose: () => void;
 }
 
-/** The workspaces that go with the folder: this one and any opened inside it. */
-function goingWith(workspace: Workspace, root: string | undefined): string[] {
+/** What goes with the folder: the workspaces, and the extra folders of the others. */
+interface Going {
+  ids: string[];
+  folders: { id: string; path: string }[];
+}
+
+/** This workspace and whatever leads inside the folder. Asked while it exists, which is when a path can be followed. */
+async function goingWith(own: string, root: string): Promise<Going> {
   const { workspaces } = useAppStore.getState();
-  return workspaces.filter((entry) => entry.id === workspace.id || (root !== undefined && isInside(root, entry.path))).map((entry) => entry.id);
+  const folders = workspaces.flatMap(({ id, folders = [] }) => folders.map((path) => ({ id, path })));
+  const within = await gitWorktreeContains(root, [...workspaces, ...folders].map((entry) => entry.path));
+  return {
+    ids: workspaces.filter((entry, index) => entry.id === own || within[index]).map((entry) => entry.id),
+    folders: folders.filter((_, index) => within[workspaces.length + index]),
+  };
 }
 
 /** Ends what runs in the folder, and waits, so that nothing writes there any more. Answers whether there was any. */
@@ -25,12 +35,10 @@ async function endTerminals(ids: readonly string[]): Promise<boolean> {
 }
 
 /** Takes off the list what was in a folder that is gone. */
-function forget(ids: readonly string[], root: string): void {
-  const { removeWorkspace, removeFolder, workspaces } = useAppStore.getState();
+function forget({ ids, folders }: Going): void {
+  const { removeWorkspace, removeFolder } = useAppStore.getState();
   ids.forEach(removeWorkspace);
-  for (const other of workspaces) {
-    for (const folder of (other.folders ?? []).filter((entry) => isInside(root, entry))) removeFolder(other.id, folder);
-  }
+  for (const { id, path } of folders) removeFolder(id, path);
 }
 
 /** Whether there is something to lose or to say that was not on screen. */
@@ -44,18 +52,24 @@ function useRemoval({ workspace, onClose }: Props) {
   // Raised with each new question, which puts the focus back on Cancel.
   const [question, setQuestion] = useState(0);
   const [running, setRunning] = useState(false);
+  const [going, setGoing] = useState<Going>({ ids: [workspace.id], folders: [] });
   const [ended, setEnded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
     gitWorktreeInspect(workspace.path)
-      .then((read) => current && setFound(read))
+      .then(async (read) => {
+        const among = read && read.refusal === null ? await goingWith(workspace.id, read.root) : null;
+        if (!current) return;
+        if (among) setGoing(among);
+        setFound(read);
+      })
       .catch((reason: unknown) => current && setError(String(reason)));
     return () => {
       current = false;
     };
-  }, [workspace.path]);
+  }, [workspace.id, workspace.path]);
 
   /** The folder as it is now, or `null` when the user has to look at it again first. */
   const confirmed = async (shown: Leftovers | null | undefined): Promise<Leftovers | null> => {
@@ -75,13 +89,14 @@ function useRemoval({ workspace, onClose }: Props) {
     try {
       const agreed = await confirmed(found);
       if (!agreed) return setRunning(false);
-      const ids = goingWith(workspace, agreed.root);
-      if (await endTerminals(ids)) setEnded(true);
+      const among = await goingWith(workspace.id, agreed.root);
+      setGoing(among);
+      if (await endTerminals(among.ids)) setEnded(true);
       // They may have written something while they were ending.
       const last = await confirmed(agreed);
       if (!last) return setRunning(false);
       await gitWorktreeRemove(workspace.path, last.changes.length > 0);
-      forget(ids, last.root);
+      forget(among);
       onClose();
     } catch (failure) {
       setError(String(failure));
@@ -89,13 +104,15 @@ function useRemoval({ workspace, onClose }: Props) {
     }
   };
 
-  return { found, asking, question, ended, running, error, remove };
+  return { found, going, asking, question, ended, running, error, remove };
 }
 
+const NOT_DETECTED = "A program that detached from its terminal, or was left by a shell that had already ended, is not detected. Stop it first.";
+const ONLY_THE_SHELL = "On Windows only the shell itself is waited for. Stop the programs it started first.";
+
 /** What is about to be lost and what stays. */
-function Consequences({ workspace, found, asking, ended }: { workspace: Workspace; found: Leftovers; asking: boolean; ended: boolean }) {
+function Consequences({ ids, found, asking, ended }: { ids: readonly string[]; found: Leftovers; asking: boolean; ended: boolean }) {
   const { tabs, files, drafts } = useAppStore.getState();
-  const ids = goingWith(workspace, found.root);
   const running = tabs.some((tab) => tab.workspaceId !== null && ids.includes(tab.workspaceId) && !tab.exited);
   const unsaved = files.filter((file) => ids.includes(file.workspaceId) && file.path in drafts).length;
 
@@ -118,6 +135,7 @@ function Consequences({ workspace, found, asking, ended }: { workspace: Workspac
         </div>
       )}
       {running && <p>Its running terminals are closed.</p>}
+      <p>{navigator.userAgent.includes("Windows") ? ONLY_THE_SHELL : NOT_DETECTED}</p>
       {ended && <p>Its terminals have been closed, and Cancel does not bring them back.</p>}
       {unsaved > 0 && <p className="text-red-400">{unsaved} unsaved in the editor will be lost.</p>}
       {asking && (
@@ -140,7 +158,7 @@ function Consequences({ workspace, found, asking, ended }: { workspace: Workspac
 
 /** Deletes a linked worktree, asking a second time when that would lose changes. */
 export function DeleteWorktreeDialog({ workspace, onClose }: Props) {
-  const { found, asking, question, ended, running, error, remove } = useRemoval({ workspace, onClose });
+  const { found, going, asking, question, ended, running, error, remove } = useRemoval({ workspace, onClose });
   const gone = found === null;
   const failure = found?.refusal ?? error;
   const close = (): void => {
@@ -152,7 +170,7 @@ export function DeleteWorktreeDialog({ workspace, onClose }: Props) {
     <Modal title={`Delete worktree ${workspace.name}?`} onClose={onClose} locked={running}>
       {found === undefined && !error && <p className="text-sm text-muted">Reading…</p>}
       {gone && <p className="text-sm text-muted">This folder is no longer a linked worktree. Only the workspace is closed.</p>}
-      {found && found.refusal === null && <Consequences workspace={workspace} found={found} asking={asking} ended={ended} />}
+      {found && found.refusal === null && <Consequences ids={going.ids} found={found} asking={asking} ended={ended} />}
       {failure && (
         <p role="alert" className="max-h-24 select-text overflow-auto whitespace-pre-wrap break-words text-xs text-red-400">
           {failure}

@@ -118,6 +118,8 @@ A task on the task board can also **Start in a worktree**: the branch is propose
 
 **Delete worktree…** removes the folder and keeps the branch. It names the ignored files that go with it, asks a second time when there are uncommitted changes, and never deletes the main checkout.
 
+Before deleting, its terminals are closed, along with what they started and what still holds them. A program that detached from its terminal (`setsid`), or was left by a shell that had already ended, is not detected: stop it first. On Windows only the shell itself is waited for.
+
 ## Shortcuts
 
 | Action | macOS | Linux and Windows |

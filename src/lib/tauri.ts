@@ -310,6 +310,8 @@ export const gitWorktreeLinked = (cwd: string): Promise<boolean | null> => invok
 /** `null` when the folder is gone or is not a linked worktree. */
 export const gitWorktreeInspect = (cwd: string): Promise<Leftovers | null> => invoke("worktree_inspect", { cwd });
 
+export const gitWorktreeContains = (root: string, paths: string[]): Promise<boolean[]> => invoke("worktree_contains", { root, paths });
+
 export const gitWorktreeRemove = (cwd: string, force: boolean): Promise<void> => invoke("worktree_remove", { cwd, force });
 
 export const gitWorktreePrune = (cwd: string): Promise<void> => invoke("worktree_prune", { cwd });
