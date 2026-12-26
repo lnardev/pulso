@@ -46,6 +46,14 @@ describe("WorkspaceList", () => {
     expect(screen.getByRole("button", { name: "Workspaces" })).toHaveTextContent("Workspaces2");
   });
 
+  it("titles the worktrees of a project once, above the first", () => {
+    withWorktree("/code/api.worktrees/login");
+    act(() => useAppStore.getState().addWorkspace("/code/api.worktrees/logout", useAppStore.getState().workspaces[0]!.id));
+
+    expect(within(group("login")).getByText("Worktrees")).toBeInTheDocument();
+    expect(screen.getAllByText("Worktrees")).toHaveLength(1);
+  });
+
   it.each([
     ["login", "feature/x", true],
     ["feature-x", "feature/x", false],

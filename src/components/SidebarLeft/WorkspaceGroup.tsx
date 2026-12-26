@@ -31,6 +31,8 @@ interface ProjectProps {
   remote?: boolean;
   /** A worktree listed under its project. */
   nested?: boolean;
+  /** The first of them, which says what they are. */
+  first?: boolean;
 }
 
 /** A dot would read as the unread mark, so a label is a short bar. */
@@ -130,7 +132,7 @@ function RowAction({ id, name, remote }: { id: string; name: string; remote?: bo
 }
 
 /** A project or machine: its name and, for a folder of this computer, where it stands. */
-export function WorkspaceGroup({ id, name, path, remote, nested }: ProjectProps) {
+export function WorkspaceGroup({ id, name, path, remote, nested, first }: ProjectProps) {
   const { workspace, machine, row, named, menu, renaming, close, rename } = useProjectMenu(id);
   const active = useAppStore((state) => state.activeWorkspaceId === id);
   const selecting = useAppStore((state) => state.selection !== null);
@@ -148,6 +150,7 @@ export function WorkspaceGroup({ id, name, path, remote, nested }: ProjectProps)
 
   return (
     <div role="group" aria-label={name} className={`mb-1 ${nested ? "ml-3 border-l border-border pl-1" : ""}`}>
+      {first && <p className="px-1 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted">Worktrees</p>}
       <div className={`group rounded-lg hover:bg-hover ${active ? "bg-hover" : ""}`} {...(selecting ? {} : row)}>
         <div className="flex items-center">
           {title()}

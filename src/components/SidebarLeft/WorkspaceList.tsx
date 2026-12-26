@@ -46,7 +46,7 @@ export function WorkspaceList() {
   const others = visible.filter((workspace) => !workspace.pinned);
   const group = (workspace: Workspace) => {
     const { id, name, path } = workspace;
-    return <WorkspaceGroup key={id} id={id} name={name} path={path} nested={isNested(workspace, workspaces)} />;
+    return <WorkspaceGroup key={id} id={id} name={name} path={path} nested={isNested(workspace, workspaces)} first={isNested(workspace, workspaces) && !isNested(visible[visible.indexOf(workspace) - 1]!, workspaces)} />;
   };
   const projects = (listed: Workspace[]): number => listed.filter((workspace) => !isNested(workspace, workspaces)).length;
   // One list, so a project that is pinned moves without being mounted again.
