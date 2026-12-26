@@ -15,9 +15,28 @@ const typable = (folders: readonly string[]): boolean => !folders.some((folder) 
 /** One literal argument of a POSIX shell. */
 const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
-/** The command that starts the agent with the extra folders, or `null` when one cannot be typed. */
-export function launchCommand(agent: FolderAgent, folders: readonly string[]): string | null {
-  return typable(folders) ? [agent.program, ...folders.map((folder) => `${agent.flag} ${quoted(folder)}`)].join(" ") : null;
+/** A line typed before the shell reads it is cut at 1024 bytes on macOS. */
+const LONGEST_LINE = 1000;
+
+/** `text` as an argument claude can only take for a prompt. */
+function message(text: string, options: boolean): string {
+  // A lone word could name one of its commands, and a space keeps it from doing so.
+  const said = quoted(/\s/.test(text) ? text : `${text} `);
+  // After `--` nothing is an option, nor one more folder of the flag before.
+  return options || text.startsWith("-") ? `-- ${said}` : said;
+}
+
+/**
+ * The command that starts the agent with the extra folders and, for Claude, a
+ * first message; `null` when it cannot be typed.
+ */
+export function launchCommand(agent: FolderAgent, folders: readonly string[], instruction?: string): string | null {
+  const said = agent.program === "claude" ? instruction : undefined;
+  if (!typable(said === undefined ? folders : [...folders, said])) return null;
+  const parts = [agent.program, ...folders.map((folder) => `${agent.flag} ${quoted(folder)}`)];
+  if (said === undefined) return parts.join(" ");
+  const command = [...parts, message(said, folders.length > 0)].join(" ");
+  return new TextEncoder().encode(command).length > LONGEST_LINE ? null : command;
 }
 
 /** What tells a running agent, whichever it is, where to work; `null` when a folder cannot be typed. */

@@ -7,7 +7,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { useTodoStore } from "../../store/useTodoStore";
 import { TodoBoard } from "./TodoBoard";
 
-const ipc = vi.hoisted(() => ({ todoLoad: vi.fn(), todoSave: vi.fn() }));
+const ipc = vi.hoisted(() => ({ todoLoad: vi.fn(), todoSave: vi.fn(), gitBranches: vi.fn(), gitWorktreeCreate: vi.fn() }));
 vi.mock("../../lib/tauri", () => ipc);
 
 const task = (text: string, rest: Partial<TodoTask> = {}): TodoTask => ({ id: text, text, done: false, workspaceId: null, column: "today", ...rest });
@@ -133,5 +133,86 @@ describe("TodoBoard", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent("invalid todo.json");
     for (const input of screen.getAllByRole("textbox")) expect(input).toBeDisabled();
+  });
+
+  describe("starting a task in a worktree", () => {
+    const start = (text: string) => screen.getByRole("button", { name: `Start ${text} in a worktree` });
+    const branch = () => screen.getByRole("textbox", { name: "New branch" });
+    const onClose = vi.fn();
+
+    async function openWith(text: string, more: Partial<TodoTask> = {}) {
+      const [api] = projects();
+      saved(task(text, { workspaceId: api, column: "backlog", ...more }));
+      await useTodoStore.getState().load();
+      render(<TodoBoard onClose={onClose} />);
+      return api;
+    }
+
+    beforeEach(() => {
+      ipc.gitBranches.mockResolvedValue({ current: "main", local: ["main"], remote: [] });
+      ipc.gitWorktreeCreate.mockResolvedValue({ path: "/code/api.worktrees/x", warning: null });
+    });
+
+    it("starts a task in a worktree", async () => {
+      const api = await openWith("Arreglar el inicio de sesión");
+
+      await userEvent.click(start("Arreglar el inicio de sesión"));
+      expect(branch()).toHaveValue("arreglar-el-inicio-de-sesion");
+      expect(screen.getByRole("combobox", { name: "Agent" })).toHaveValue("claude");
+      await userEvent.click(await screen.findByRole("button", { name: "Create worktree" }));
+
+      expect(useAppStore.getState().tabs.at(-1)).toMatchObject({ startInput: "claude 'Arreglar el inicio de sesión'" });
+      expect(useTodoStore.getState().list.now).toBe("Arreglar el inicio de sesión");
+      expect(stored()[0]).toMatchObject({ workspaceId: api, column: "today" });
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it.each([
+      ["修复登录", ""],
+      ["one two three four five six seven eight nine ten eleven twelve", "one-two-three-four-five-six-seven-eight-nine-ten"],
+    ])("proposes a branch for %s that can be used: %j", async (text, proposed) => {
+      await openWith(text);
+
+      await userEvent.click(start(text));
+
+      expect(branch()).toHaveValue(proposed);
+    });
+
+    it("leaves the task as it was on cancelling, or when creating fails", async () => {
+      ipc.gitWorktreeCreate.mockRejectedValue("fatal: no");
+      await openWith("ship it");
+      const before = stored();
+
+      await userEvent.click(start("ship it"));
+      await userEvent.click(await screen.findByRole("button", { name: "Create worktree" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("fatal: no");
+      await userEvent.keyboard("{Escape}");
+
+      expect(screen.queryByRole("textbox", { name: "New branch" })).not.toBeInTheDocument();
+      expect(screen.getByRole("dialog", { name: "Task board" })).toBeInTheDocument();
+      expect(stored()).toEqual(before);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("opens the worktree and says so when the task cannot be typed", async () => {
+      const long = "word ".repeat(300).trim();
+      await openWith(long);
+
+      await userEvent.click(start(long));
+      await userEvent.click(await screen.findByRole("button", { name: "Create worktree" }));
+
+      expect(useAppStore.getState().tabs.filter((tab) => tab.startInput)).toEqual([]);
+      expect(useAppStore.getState().notice).toContain("not sent");
+    });
+
+    it.each([
+      ["has no project", { workspaceId: null }],
+      ["belongs to a project that is gone", { workspaceId: "gone" }],
+    ])("cannot start one that %s, and says why", async (_case, more) => {
+      await openWith("loose", more);
+
+      expect(start("loose")).toBeDisabled();
+      expect(start("loose")).toHaveAttribute("title", "Choose an open project to start it");
+    });
   });
 });

@@ -11,14 +11,20 @@ const FIELD = "rounded-md border border-border bg-surface p-2 text-sm text-fg";
 interface Props {
   workspace: Workspace;
   onClose: () => void;
+  /** What the new branch is proposed as. */
+  initialBranch?: string;
+  /** What Claude, then the agent proposed, is told first. */
+  instruction?: string;
+  /** Called once it exists, before closing. */
+  onCreated?: () => void;
 }
 
 /** Asks for the new branch, what it starts from and who works on it. */
-export function NewWorktreeDialog({ workspace, onClose }: Props) {
+export function NewWorktreeDialog({ workspace, onClose, initialBranch = "", instruction, onCreated }: Props) {
   const { branches, error } = useBranches(workspace.path);
-  const [branch, setBranch] = useState("");
+  const [branch, setBranch] = useState(initialBranch);
   const [chosenBase, setBase] = useState("");
-  const [program, setProgram] = useState("");
+  const [program, setProgram] = useState(instruction === undefined ? "" : "claude");
   const [creating, setCreating] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   // The commands are written for a POSIX shell, which Windows does not start.
@@ -36,8 +42,12 @@ export function NewWorktreeDialog({ workspace, onClose }: Props) {
     gitWorktreeCreate(workspace.path, branch.trim(), base)
       .then(({ path, warning }) => {
         const agent = agents.find((entry) => entry.program === program);
-        openWorktree(path, workspace.worktreeOf ?? workspace.id, (agent && launchCommand(agent, [])) ?? undefined);
-        if (warning !== null) useAppStore.getState().setNotice(`The worktree was created, but git reported a failure. ${warning}`);
+        const command = agent ? launchCommand(agent, [], instruction) : undefined;
+        openWorktree(path, workspace.worktreeOf ?? workspace.id, command ?? undefined);
+        const { setNotice } = useAppStore.getState();
+        if (command === null) setNotice("The task was not sent to Claude: it has control characters or is too long.");
+        if (warning !== null) setNotice(`The worktree was created, but git reported a failure. ${warning}`);
+        onCreated?.();
         onClose();
       })
       .catch((reason: unknown) => {
@@ -76,6 +86,7 @@ export function NewWorktreeDialog({ workspace, onClose }: Props) {
             </select>
           </label>
         )}
+        {instruction !== undefined && program === "claude" && <p className="text-xs text-muted">Claude starts with the task as its first message.</p>}
         <p className="text-xs text-muted">A new folder beside the repository. Ignored files such as .env and node_modules are not copied.</p>
         {failure && (
           <p role="alert" className="select-text whitespace-pre-wrap break-words text-xs text-red-400">
