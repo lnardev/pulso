@@ -1,11 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -32 576 576" width="1024" height="1024" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-84 -84 1192 1192" width="1024" height="1024">
   <!-- The view box leaves the margin macOS icons keep around their square. -->
-  <rect x="24" y="24" width="464" height="464" rx="108" fill="#121212" stroke="#242424" stroke-width="4"/>
-  <g transform="translate(256, 256) skewX(-11) translate(-256, -256)">
-    <rect x="176" y="104" width="160" height="304" rx="52" fill="#F74C00"/>
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1C1D22"/>
+      <stop offset="100%" stop-color="#111215"/>
+    </linearGradient>
+    <linearGradient id="orange-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF520D"/>
+      <stop offset="100%" stop-color="#FF4500"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg-grad)"/>
+  <rect x="33.5" y="33.5" width="957" height="957" rx="214.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="3"/>
+  <g transform="translate(512, 512) skewX(-12.5)">
+    <path d="M -40 -330 L 100 -330 A 75 75 0 0 1 175 -255 L 175 195 A 135 135 0 0 1 40 330 L -100 330 A 75 75 0 0 1 -175 255 L -175 -195 A 135 135 0 0 1 -40 -330 Z" fill="url(#orange-grad)"/>
   </g>
-  <g stroke="#121212" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M214 176 L246 202 L214 228"/>
-    <line x1="268" y1="228" x2="306" y2="228"/>
+  <g fill="none" stroke="#141518" stroke-width="50" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 416 360 L 490 416 L 416 472"/>
+    <line x1="548" y1="472" x2="632" y2="472"/>
   </g>
 </svg>
