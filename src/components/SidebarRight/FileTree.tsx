@@ -11,7 +11,7 @@ import { ContextMenu, MenuItem } from "../ContextMenu";
 import { EntryMenu } from "./EntryMenu";
 import { FileSearch } from "./FileSearch";
 import { FileToolbar } from "./FileToolbar";
-import type { EntryKind } from "./NewEntry";
+import { type EntryKind, NewEntry } from "./NewEntry";
 import { NOTE, TreeFolder } from "./TreeFolder";
 import { baseName, parentPath, relativePath } from "../../lib/paths";
 
@@ -27,12 +27,17 @@ function useFolders(root: string) {
     setExpanded(next);
     setTarget(closing ? parentPath(path) : path);
   };
+  /** Opens a folder, so that what goes into it can be seen. */
+  const reveal = (path: string): void => {
+    if (path !== root) setExpanded((current) => new Set(current).add(path));
+    setTarget(path);
+  };
   const collapse = (): void => {
     setExpanded(new Set());
     setTarget(root);
   };
 
-  return { expanded, target, setTarget, toggle, collapse };
+  return { expanded, target, setTarget, toggle, reveal, collapse };
 }
 
 const NO_MARKS: ReadonlyMap<string, TreeMark> = new Map();
@@ -91,9 +96,9 @@ function FolderTitle({ folder, open, onToggle, onMenu }: { folder: string; open:
 }
 
 export function FileTree({ root, folders, workspaceId, statuses = NO_STATUSES }: Props) {
-  const { expanded, target, setTarget, toggle, collapse } = useFolders(root);
+  const { expanded, target, setTarget, toggle, reveal, collapse } = useFolders(root);
   const [version, setVersion] = useState(0);
-  const [creating, setCreating] = useState<EntryKind | null>(null);
+  const [creating, setCreating] = useState<{ kind: EntryKind; folder: string } | null>(null);
   const entryMenu = useContextMenu();
   const [entry, setEntry] = useState<FileNode | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -132,9 +137,29 @@ export function FileTree({ root, folders, workspaceId, statuses = NO_STATUSES }:
     if (!next.delete(folder)) next.add(folder);
     setFolded(next);
   };
+  const startNew = (kind: EntryKind, folder: string): void => {
+    reveal(folder);
+    setFolded((current) => new Set([...current].filter((entry) => entry !== rootOf(folder))));
+    setCreating({ kind, folder });
+  };
+  // Only the field that answers is closed: another may have been opened meanwhile.
+  const endNew = (): void => setCreating((current) => (current === creating ? null : current));
+  const field = creating && (
+    <NewEntry
+      key={`${creating.kind} ${creating.folder}`}
+      kind={creating.kind}
+      folder={creating.folder}
+      onCancel={endNew}
+      onCreated={(path) => {
+        endNew();
+        setVersion((current) => current + 1);
+        if (creating.kind === "file") openFile(path);
+      }}
+    />
+  );
   const header = (
     <>
-      <FileToolbar folder={target} creating={creating} onCreating={setCreating} onAddFolder={addFolder} onRefresh={() => setVersion((current) => current + 1)} onCollapse={collapse} />
+      <FileToolbar onCreate={(kind) => startNew(kind, target)} onAddFolder={addFolder} onRefresh={() => setVersion((current) => current + 1)} onCollapse={collapse} />
       {error && (
         <p role="alert" className={`${NOTE} px-3 text-red-400`}>
           {error}
@@ -144,14 +169,14 @@ export function FileTree({ root, folders, workspaceId, statuses = NO_STATUSES }:
   );
 
   return (
-    <FileSearch root={root} folders={folders} toolbar={header}>
+    <FileSearch root={root} folders={folders} toolbar={header} browsing={creating !== null}>
       <div className="min-h-0 flex-1 overflow-auto pb-2">
         {roots.map((folder) => (
           <section key={folder} aria-label={baseName(folder)}>
             {folders.length > 0 && (
               <FolderTitle folder={folder} open={!folded.has(folder)} onToggle={() => toggleFolded(folder)} onMenu={folder === root ? undefined : (x, y) => setLeaving({ folder, x, y })} />
             )}
-            {!folded.has(folder) && <TreeFolder path={folder} tree={{ expanded, version: version + diskVersion, showHidden, shown, root: folder, marks: marks.get(folder) ?? NO_MARKS, toggle, open: openFile, menu: showMenu, renaming, endRename }} />}
+            {!folded.has(folder) && <TreeFolder path={folder} tree={{ expanded, version: version + diskVersion, showHidden, shown, root: folder, marks: marks.get(folder) ?? NO_MARKS, toggle, open: openFile, menu: showMenu, renaming, endRename, creating: creating && { ...creating, field } }} />}
           </section>
         ))}
       </div>
@@ -172,10 +197,7 @@ export function FileTree({ root, folders, workspaceId, statuses = NO_STATUSES }:
           entry={entry}
           root={rootOf(entry.path)}
           at={entryMenu.menu}
-          onNew={(kind, folder) => {
-            setTarget(folder);
-            setCreating(kind);
-          }}
+          onNew={startNew}
           onRename={() => setRenaming(entry.path)}
           onChanged={() => setVersion((current) => current + 1)}
           onClose={entryMenu.close}

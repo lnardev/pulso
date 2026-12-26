@@ -1,11 +1,12 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { TreeMark } from "../../lib/changes";
 import { fileIcon } from "../../lib/fileIcons";
 import { relativePath, slashed } from "../../lib/paths";
 import { NameField } from "../NameField";
 import { STATUS } from "./Changes/ChangeList";
 import { Indent } from "./Indent";
+import type { EntryKind } from "./NewEntry";
 import { type FileNode, fsReadDir } from "../../lib/tauri";
 
 export interface TreeState {
@@ -22,6 +23,8 @@ export interface TreeState {
   open: (path: string) => void;
   /** A right click on an entry, at the pointer. */
   menu: (node: FileNode, x: number, y: number) => void;
+  /** The row where something new is being named, and where it goes. */
+  creating: { folder: string; kind: EntryKind; field: ReactNode } | null;
   /** The path of the entry whose name is being written. */
   renaming: string | null;
   /** `name` is `null` when nothing is to change. */
@@ -59,31 +62,40 @@ function useEntries(path: string, version: number) {
 export function TreeFolder({ path, tree }: { path: string; tree: TreeState }) {
   const { nodes, error } = useEntries(path, tree.version);
 
+  const creating = tree.creating?.folder === path ? tree.creating : null;
+
   if (error) {
     return (
-      <p role="alert" className={`${NOTE} break-words text-red-400`}>
-        {error}
-      </p>
+      <>
+        {creating?.field}
+        <p role="alert" className={`${NOTE} break-words text-red-400`}>
+          {error}
+        </p>
+      </>
     );
   }
   if (!nodes) return null;
   const shown = tree.showHidden ? nodes : nodes.filter((node) => !node.name.startsWith("."));
-  if (shown.length === 0) return <p className={`${NOTE} text-muted`}>{nodes.length === 0 ? "Empty folder" : "Only hidden files"}</p>;
+  if (shown.length === 0 && !creating) return <p className={`${NOTE} text-muted`}>{nodes.length === 0 ? "Empty folder" : "Only hidden files"}</p>;
 
-  return (
-    <ul>
-      {shown.map((node) => (
-        <li key={node.path}>
-          <Row node={node} tree={tree} />
-          {node.isDir && tree.expanded.has(node.path) && (
-            <Indent arrow={ARROW}>
-              <TreeFolder path={node.path} tree={tree} />
-            </Indent>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
+  const rows = shown.map((node) => (
+    <li key={node.path}>
+      <Row node={node} tree={tree} />
+      {node.isDir && tree.expanded.has(node.path) && (
+        <Indent arrow={ARROW}>
+          <TreeFolder path={node.path} tree={tree} />
+        </Indent>
+      )}
+    </li>
+  ));
+  if (creating) {
+    // Folders are listed first: a new one heads them, and a new file heads the files.
+    const files = shown.findIndex((node) => !node.isDir);
+    const at = creating.kind === "folder" ? 0 : files < 0 ? shown.length : files;
+    rows.splice(at, 0, <li key="new">{creating.field}</li>);
+  }
+
+  return <ul>{rows}</ul>;
 }
 
 /** A folder shows only its arrow; a file, the icon of its kind in the same place. */
