@@ -136,7 +136,8 @@ interface AppState extends AppConfig {
   setAddingProject: (open: boolean) => void;
   setIde: (ide: string | null) => void;
   setShell: (shell: string | null) => void;
-  addWorkspace: (path: string) => void;
+  /** `worktreeOf` names the project of a new one that is a worktree. */
+  addWorkspace: (path: string, worktreeOf?: string) => void;
   selectWorkspace: (id: string | null) => void;
   /** Hides the workspace and closes its terminals. */
   archiveWorkspace: (id: string) => void;
@@ -374,12 +375,12 @@ export const useAppStore = create<AppState>()((set, get) => {
   setAddingProject: (addingProject) => set({ addingProject }),
   setIde: (ide) => set({ ide }),
   setShell: (shell) => set({ shell }),
-  addWorkspace: (path) =>
+  addWorkspace: (path, worktreeOf) =>
     move((state) => {
       const known = state.workspaces.find((workspace) => workspace.path === path);
       if (known?.archived) return { workspaces: updateWorkspace(state.workspaces, known.id, { archived: false }), ...activate(state, state.tabs, known.id) };
       if (known) return activate(state, state.tabs, known.id);
-      const workspace: Workspace = { id: crypto.randomUUID(), name: baseName(path), path, archived: false };
+      const workspace: Workspace = { id: crypto.randomUUID(), name: baseName(path), path, archived: false, worktreeOf };
       return { workspaces: [...state.workspaces, workspace], ...activate(state, state.tabs, workspace.id) };
     }),
   selectWorkspace: (id) => move((state) => ({ workspaces: seen(state.workspaces, id), ...activate(state, state.tabs, id) })),

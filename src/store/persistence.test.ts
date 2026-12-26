@@ -33,6 +33,19 @@ describe("config sync", () => {
     stop();
   });
 
+  it("keeps which project a worktree belongs to", async () => {
+    const worktree = { id: "w2", name: "fix", path: "/code/api.worktrees/fix", archived: false, worktreeOf: "w1" };
+    configLoad.mockResolvedValue({ ...saved, workspaces: [...saved.workspaces, worktree] });
+    const stop = await startConfigSync();
+
+    useAppStore.getState().addWorkspace("/code/web", "w1");
+
+    expect(configSave).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaces: [saved.workspaces[0], worktree, expect.objectContaining({ path: "/code/web", worktreeOf: "w1" })] }),
+    );
+    stop();
+  });
+
   it("writes the machines it is told about", async () => {
     configLoad.mockResolvedValue(saved);
     const stop = await startConfigSync();

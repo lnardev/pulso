@@ -17,6 +17,8 @@ export interface Workspace {
   unread?: boolean;
   /** Ids from `LABELS`. */
   labels?: string[];
+  /** The workspace this one is a worktree of, which it is listed under. */
+  worktreeOf?: string;
   /** More folders shown beside `path`. */
   folders?: string[];
 }
@@ -275,6 +277,29 @@ export const confirmAbortMerge = (): Promise<boolean> =>
   confirm("Abort the merge? The branch goes back to how it was before it, and what you did during it is lost: solved conflicts and staged changes, new files included.", { title: "Abort merge", kind: "warning" });
 
 export const gitAbortMerge = (cwd: string): Promise<string> => invoke("git_abort_merge", { cwd });
+
+export interface Worktree {
+  path: string;
+  /** `null` on a detached head. */
+  branch: string | null;
+  /** The short hash of what is checked out. */
+  commit: string;
+  main: boolean;
+  /** Git has it registered and its folder is gone. */
+  missing: boolean;
+}
+
+export const gitWorktreeList = (cwd: string): Promise<Worktree[]> => invoke("worktree_list", { cwd });
+
+export interface CreatedWorktree {
+  /** The folder to open. */
+  path: string;
+  /** What git complained about after making it, such as a failing hook. */
+  warning: string | null;
+}
+
+/** Creates the branch in a folder of its own. */
+export const gitWorktreeCreate = (cwd: string, branch: string, base: string): Promise<CreatedWorktree> => invoke("worktree_create", { cwd, branch, base });
 
 export interface BranchList {
   current: string;
