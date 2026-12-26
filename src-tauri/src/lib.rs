@@ -18,6 +18,7 @@ mod remote;
 mod tree;
 mod update;
 mod watch;
+mod worktree;
 
 use tauri::Manager;
 
@@ -102,6 +103,8 @@ pub fn run() {
             git_actions::git_update_from_main,
             git_actions::git_merge_locally,
             git_actions::git_abort_merge,
+            worktree::worktree_list,
+            worktree::worktree_create,
             hosting::pr_prefill,
             hosting::pr_create,
             hosting::pr_current,

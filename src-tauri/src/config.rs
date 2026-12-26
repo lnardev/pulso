@@ -21,6 +21,9 @@ pub struct Workspace {
     /// More folders shown beside `path`, such as the other half of a project.
     #[serde(default)]
     pub folders: Vec<String>,
+    /// The workspace this one is a worktree of, which it is listed under.
+    #[serde(default, rename = "worktreeOf", skip_serializing_if = "Option::is_none")]
+    pub worktree_of: Option<String>,
 }
 
 /// Another computer, reached over ssh.
@@ -139,6 +142,7 @@ mod tests {
                 unread: false,
                 labels: Vec::new(),
                 folders: Vec::new(),
+                worktree_of: None,
             }],
             ide: Some("zed".into()),
             shell: Some("/bin/zsh".into()),
@@ -186,6 +190,19 @@ mod tests {
 
         fs::write(&path, r#"{"workspaces":[{"id":"w1","name":"api","path":"/a"}]}"#).expect("write");
         assert!(load(&path).expect("load").workspaces[0].folders.is_empty());
+    }
+
+    #[test]
+    fn the_project_of_a_worktree_is_kept_and_none_in_a_file_that_does_not_say() {
+        let path = temp_dir("worktree").join("config.json");
+        let mut config = sample();
+        config.workspaces[0].worktree_of = Some("w0".into());
+        save(&path, &config).expect("save");
+        assert!(fs::read_to_string(&path).expect("read").contains(r#""worktreeOf": "w0""#));
+        assert_eq!(load(&path), Ok(config));
+
+        fs::write(&path, r#"{"workspaces":[{"id":"w1","name":"api","path":"/a"}]}"#).expect("write");
+        assert_eq!(load(&path).expect("load").workspaces[0].worktree_of, None);
     }
 
     #[test]
